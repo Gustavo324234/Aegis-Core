@@ -15,6 +15,14 @@ const DEFAULT_TENANT_DB_POOL_SIZE: usize = 64;
 const TENANT_DB_IDLE_TTL: Duration = Duration::from_secs(15 * 60);
 
 type PoolCacheKey = (String, String);
+type PersonRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+    String,
+);
 
 struct PooledEntry {
     key: PoolCacheKey,
@@ -2705,7 +2713,7 @@ pub fn normalize_birthday(raw: &str) -> Option<String> {
     }
 
     let parts: Vec<&str> = trimmed
-        .split(|c: char| c == '/' || c == '-' || c == '.')
+        .split(['/', '-', '.'])
         .filter(|p| !p.is_empty())
         .collect();
     if parts.len() == 2 {
@@ -2721,7 +2729,7 @@ pub fn normalize_birthday(raw: &str) -> Option<String> {
             let year = parts[0].parse::<u32>().ok()?;
             let month = month_number(parts[1])?;
             let day = parts[2].parse::<u32>().ok()?;
-            if !(1..=31).contains(&day) || year < 1900 || year > 2100 {
+            if !(1..=31).contains(&day) || !(1900..=2100).contains(&year) {
                 return None;
             }
             return Some(format!("{:04}-{:02}-{:02}", year, month, day));
@@ -2730,7 +2738,7 @@ pub fn normalize_birthday(raw: &str) -> Option<String> {
             let day = parts[0].parse::<u32>().ok()?;
             let month = month_number(parts[1])?;
             let year = parts[2].parse::<u32>().ok()?;
-            if !(1..=31).contains(&day) || year < 1900 || year > 2100 {
+            if !(1..=31).contains(&day) || !(1900..=2100).contains(&year) {
                 return None;
             }
             return Some(format!("{:04}-{:02}-{:02}", year, month, day));
@@ -2922,14 +2930,7 @@ fn extract_name_from_fact(fact: &str) -> Option<String> {
 
 impl TenantDB {
     fn load_person_record(&self, id: i64) -> Result<Option<PersonRecord>> {
-        let row: Option<(
-            String,
-            Option<String>,
-            Option<String>,
-            String,
-            String,
-            String,
-        )> = self
+        let row: Option<PersonRow> = self
             .connection
             .query_row(
                 "SELECT canonical_name, relationship, notes, source,
@@ -3161,7 +3162,7 @@ impl TenantDB {
                     .map(|a| a.trim())
             })
             .or_else(|| (!clean_name.is_empty()).then_some(clean_name.as_str()))
-            .or_else(|| clean_relationship.as_deref());
+            .or(clean_relationship.as_deref());
 
         let target = match merge_hint {
             Some(hint) => self.resolve_person(hint)?,

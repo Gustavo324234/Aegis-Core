@@ -245,15 +245,14 @@ fn sigma1(value: u32) -> u32 {
     value.rotate_right(17) ^ value.rotate_right(19) ^ (value >> 10)
 }
 
-fn expand_sha256_schedule(words: &mut Vec<u32>, first_word: usize) {
+fn expand_sha256_schedule(words: &mut [u32; 64], first_word: usize) {
     for index in first_word..64 {
         let x = words[index - 2];
         let y = words[index - 15];
-        let w = sigma1(x)
+        words[index] = sigma1(x)
             .wrapping_add(words[index - 7])
             .wrapping_add(sigma0(y))
             .wrapping_add(words[index - 16]);
-        words.push(w);
     }
 }
 
@@ -290,12 +289,9 @@ fn sha256_rounds(mut state: [u32; 8], words: &[u32; 64], first_round: usize) -> 
 }
 
 fn sha256_init(prefix7: &[u8]) -> [u32; 8] {
-    let mut words = Vec::with_capacity(64);
-    words.resize(14, 0u32);
-    words.push(u32::from_be_bytes([0, prefix7[0], prefix7[1], prefix7[2]]));
-    words.push(u32::from_be_bytes([
-        prefix7[3], prefix7[4], prefix7[5], prefix7[6],
-    ]));
+    let mut words = [0u32; 64];
+    words[14] = u32::from_be_bytes([0, prefix7[0], prefix7[1], prefix7[2]]);
+    words[15] = u32::from_be_bytes([prefix7[3], prefix7[4], prefix7[5], prefix7[6]]);
 
     for index in 16..30 {
         let mut value = SHA256_SCHEDULE[index - 16];
@@ -310,21 +306,18 @@ fn sha256_init(prefix7: &[u8]) -> [u32; 8] {
         } else {
             sigma0(words[index - 15])
         });
-        words.push(value);
+        words[index] = value;
     }
 
-    words.push(
-        sigma1(words[28])
-            .wrapping_add(words[23])
-            .wrapping_add(sigma0(words[15]))
-            .wrapping_add(words[14])
-            .wrapping_add(SHA256_ADJUSTMENT)
-            .wrapping_sub(SHA256_ROUND_CONSTANTS[14]),
-    );
+    words[30] = sigma1(words[28])
+        .wrapping_add(words[23])
+        .wrapping_add(sigma0(words[15]))
+        .wrapping_add(words[14])
+        .wrapping_add(SHA256_ADJUSTMENT)
+        .wrapping_sub(SHA256_ROUND_CONSTANTS[14]);
 
     expand_sha256_schedule(&mut words, 31);
-    let words_arr: [u32; 64] = words.try_into().expect("sha256 init schedule is 64 words");
-    let working = sha256_rounds(SHA256_STATE, &words_arr, 14);
+    let working = sha256_rounds(SHA256_STATE, &words, 14);
     let mut out = [0u32; 8];
     for i in 0..8 {
         out[i] = SHA256_INITIAL[i].wrapping_add(working[i]);
@@ -343,14 +336,13 @@ fn sha256_digest(data: &[u8]) -> [u8; 32] {
     padded.extend_from_slice(&((length as u64) * 8).to_be_bytes());
 
     let mut state = sha256_init(&data[..7]);
-    for block in padded.chunks_exact(64) {
-        let mut words = Vec::with_capacity(64);
-        for chunk in block.chunks_exact(4) {
-            words.push(u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    for block in padded.as_chunks::<64>().0 {
+        let mut words = [0u32; 64];
+        for (word_index, chunk) in block.as_chunks::<4>().0.iter().enumerate() {
+            words[word_index] = u32::from_be_bytes(*chunk);
         }
         expand_sha256_schedule(&mut words, 16);
-        let words_arr: [u32; 64] = words.try_into().expect("sha256 block schedule is 64 words");
-        let working = sha256_rounds(state, &words_arr, 0);
+        let working = sha256_rounds(state, &words, 0);
         for i in 0..8 {
             state[i] = state[i].wrapping_add(working[i]);
         }
@@ -369,8 +361,10 @@ fn words_le4_even(data: &[u8]) -> Vec<u32> {
     padded.extend_from_slice(data);
     padded.resize(padded.len() + pad, 0);
     let mut words: Vec<u32> = padded
-        .chunks_exact(4)
-        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| u32::from_le_bytes(*c))
         .collect();
     if words.len() % 2 == 1 {
         words.push(0);

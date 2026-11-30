@@ -14,6 +14,8 @@ El check `UI — build + lint` del PR #392 falló en `npm test`. Vitest 5 invoca
 
 Además, `naturalVoice.test.ts` construía la respuesta HTTP con un `Response` que contenía un `Blob` de jsdom y reemplazaba el global `URL` por un objeto plano. Ese patrón depende del entorno y puede impedir que el mock de `Audio` quede listo antes de la aserción.
 
+Los jobs `Mobile App — tsc + lint` y `Rust — fmt + clippy + test + audit` también fallaban: el lockfile de `app` estaba desincronizado (`npm ci`), y Clippy rechazaba diez hallazgos en `ank-core` (`expect_used`, `chunks_exact_to_as_chunks`, `manual_pattern_char_comparison`, `manual_range_contains`, `type_complexity` y `unnecessary_lazy_evaluations`).
+
 ## Cambios
 
 - `.github/workflows/pr_check.yml` y `.github/workflows/publish-native.yml`: `node-version: '22'` en los tres y dos bloques `setup-node` respectivamente.
@@ -24,11 +26,14 @@ Además, `naturalVoice.test.ts` construía la respuesta HTTP con un `Response` q
   - `vi.waitFor` espera explícitamente a que `onended` esté disponible antes de dispararlo.
 - Archivos Rust cambiados por el PR formateados con `rustfmt --edition 2021` (el check `fmt` fallaba).
 - `app/package-lock.json` regenerado con `npm install --package-lock-only`; faltaban `expo-build-properties`, `query-string` y `expo-crypto`, por lo que `npm ci` del job Mobile fallaba.
+- `edge_tts.rs`: el schedule SHA-256 ahora se construye en un `[u32; 64]` fijo (sin `Vec` + `try_into().expect()`) y se usan `as_chunks::<N>()` en lugar de `chunks_exact(N)`.
+- `enclave/mod.rs`: `split(['/', '-', '.'])`, rangos inclusivos con `contains`, alias `PersonRow` para la tupla de la consulta y `.or(...)` en vez de `.or_else(...)` trivial.
 
 ## Acceptance Criteria
 
-- [ ] El check `UI — build + lint` pasa en GitHub para el PR #392.
+- [ ] Los seis checks del PR #392 pasan en GitHub.
 - [ ] El reporter de Vitest ya no falla con `Map.groupBy is not a function`.
+- [ ] Clippy ya no reporta los diez hallazgos de `ank-core`.
 - [ ] El anti-drift de gobernanza queda alineado (`sync_tickets_master.py --report` → 261/261).
 - [ ] No se ejecutaron tests ni builds locales; la validación se hace en GitHub.
 
@@ -36,3 +41,4 @@ Además, `naturalVoice.test.ts` construía la respuesta HTTP con un `Response` q
 
 - El error visible en CI tenía dos capas: el crash del reporter por Node 20 y una falla real en el test neural que estaba enmascarada.
 - No se modificó `naturalVoice.ts`: el cambio es de infraestructura de CI y del mock del test.
+- La refactorización de SHA-256 mantiene los mismos valores del schedule; solo cambia el contenedor (`[u32; 64]` en lugar de `Vec<u32>`).
