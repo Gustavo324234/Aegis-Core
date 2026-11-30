@@ -28,12 +28,13 @@ Los jobs `Mobile App — tsc + lint` y `Rust — fmt + clippy + test + audit` ta
 - `app/package-lock.json` regenerado con `npm install --package-lock-only`; faltaban `expo-build-properties`, `query-string` y `expo-crypto`, por lo que `npm ci` del job Mobile fallaba.
 - `edge_tts.rs`: el schedule SHA-256 ahora se construye en un `[u32; 64]` fijo (sin `Vec` + `try_into().expect()`) y se usan `as_chunks::<N>()` en lugar de `chunks_exact(N)`.
 - `enclave/mod.rs`: `split(['/', '-', '.'])`, rangos inclusivos con `contains`, alias `PersonRow` para la tupla de la consulta y `.or(...)` en vez de `.or_else(...)` trivial.
+- `ank-http/src/routes/status.rs`: `sanitize_client_field` ya no compila tres regex en `OnceLock` con `expect`; usa un escáner determinista (`redact_secrets` + `secret_token_len`) con los mismos delimitadores y longitudes. Se agregaron dos tests de redacción. No hay `#[allow]`, `panic!` ni fallback que deje pasar secretos.
 
 ## Acceptance Criteria
 
 - [ ] Los seis checks del PR #392 pasan en GitHub.
 - [ ] El reporter de Vitest ya no falla con `Map.groupBy is not a function`.
-- [ ] Clippy ya no reporta los diez hallazgos de `ank-core`.
+- [ ] Clippy ya no reporta los hallazgos de `expect_used` en `ank-core` ni en `ank-http`.
 - [ ] El anti-drift de gobernanza queda alineado (`sync_tickets_master.py --report` → 261/261).
 - [ ] No se ejecutaron tests ni builds locales; la validación se hace en GitHub.
 
@@ -42,3 +43,4 @@ Los jobs `Mobile App — tsc + lint` y `Rust — fmt + clippy + test + audit` ta
 - El error visible en CI tenía dos capas: el crash del reporter por Node 20 y una falla real en el test neural que estaba enmascarada.
 - No se modificó `naturalVoice.ts`: el cambio es de infraestructura de CI y del mock del test.
 - La refactorización de SHA-256 mantiene los mismos valores del schedule; solo cambia el contenedor (`[u32; 64]` en lugar de `Vec<u32>`).
+- La redacción de secretos conserva la semántica de las tres regex originales: `setup_token=` hasta `&`, espacio, `"` o `'`; `cst_` con al menos un carácter `[A-Za-z0-9_-]`; `sk-` con al menos ocho.

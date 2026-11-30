@@ -566,27 +566,79 @@ pub struct ClientLogPayload {
     pub meta: Option<String>,
 }
 
-pub(crate) fn sanitize_client_field(raw: &str, max_chars: usize) -> String {
-    static SETUP_TOKEN_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    static CITADEL_TOKEN_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    static API_KEY_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+/// Longitud en bytes de una secuencia de caracteres válidos para token
+/// (`[A-Za-z0-9_-]`), empezando por el inicio de `input`.
+fn secret_token_len(input: &str) -> usize {
+    input
+        .chars()
+        .take_while(|&c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        .map(char::len_utf8)
+        .sum()
+}
 
+/// Redacta los tres formatos de secreto que pueden llegar en logs del frontend.
+/// Se escanea directamente en vez de compilar regex en caliente, para que la
+/// sanitización no tenga ningún punto de panic.
+fn redact_secrets(input: &str) -> String {
+    const SETUP_PREFIX: &str = "setup_token=";
+    const CITADEL_PREFIX: &str = "cst_";
+    const API_PREFIX: &str = "sk-";
+
+    let mut out = String::with_capacity(input.len());
+    let mut index = 0usize;
+
+    while index < input.len() {
+        let tail = &input[index..];
+
+        if let Some(after) = tail.strip_prefix(SETUP_PREFIX) {
+            let value_len: usize = after
+                .chars()
+                .take_while(|&c| !matches!(c, '&' | '"' | '\'') && !c.is_whitespace())
+                .map(char::len_utf8)
+                .sum();
+            if value_len > 0 {
+                out.push_str("setup_token=[REDACTED]");
+                index += SETUP_PREFIX.len() + value_len;
+                continue;
+            }
+        }
+
+        if let Some(after) = tail.strip_prefix(CITADEL_PREFIX) {
+            let token_len = secret_token_len(after);
+            if token_len > 0 {
+                out.push_str("cst_[REDACTED]");
+                index += CITADEL_PREFIX.len() + token_len;
+                continue;
+            }
+        }
+
+        if let Some(after) = tail.strip_prefix(API_PREFIX) {
+            let token_len = secret_token_len(after);
+            if token_len >= 8 {
+                out.push_str("sk-[REDACTED]");
+                index += API_PREFIX.len() + token_len;
+                continue;
+            }
+        }
+
+        let Some(ch) = tail.chars().next() else {
+            break;
+        };
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+
+    out
+}
+
+pub(crate) fn sanitize_client_field(raw: &str, max_chars: usize) -> String {
     let truncated: String = raw
         .chars()
         .take(max_chars)
         .filter(|&c| c != '\r' && c != '\0')
         .collect();
 
-    let setup_re = SETUP_TOKEN_RE
-        .get_or_init(|| regex::Regex::new(r#"setup_token=[^&\s"']+"#).expect("valid regex"));
-    let citadel_re = CITADEL_TOKEN_RE
-        .get_or_init(|| regex::Regex::new(r"cst_[A-Za-z0-9_-]+").expect("valid regex"));
-    let api_re =
-        API_KEY_RE.get_or_init(|| regex::Regex::new(r"sk-[A-Za-z0-9_-]{8,}").expect("valid regex"));
-
-    let step1 = setup_re.replace_all(&truncated, "setup_token=[REDACTED]");
-    let step2 = citadel_re.replace_all(&step1, "cst_[REDACTED]");
-    api_re.replace_all(&step2, "sk-[REDACTED]").into_owned()
+    redact_secrets(&truncated)
 }
 
 pub(crate) fn is_loopback_non_proxied(peer_addr: Option<SocketAddr>, headers: &HeaderMap) -> bool {
@@ -800,6 +852,25 @@ mod tests {
     use super::*;
     use axum::http::HeaderValue;
     use std::net::{IpAddr, Ipv4Addr};
+
+    #[test]
+    fn sanitize_client_field_redacts_all_secret_formats() {
+        let raw = "setup_token=abc123&next cst_Ab9_x- sk-ABCDEFGH sk-short";
+        assert_eq!(
+            sanitize_client_field(raw, 2_000),
+            "setup_token=[REDACTED]&next cst_[REDACTED] sk-[REDACTED] sk-short"
+        );
+    }
+
+    #[test]
+    fn sanitize_client_field_respects_delimiters_and_truncation() {
+        let raw = "x setup_token=abc\"tail cst_ sk-1234567";
+        assert_eq!(
+            sanitize_client_field(raw, 2_000),
+            "x setup_token=[REDACTED]\"tail cst_ sk-1234567"
+        );
+        assert_eq!(sanitize_client_field("abcdef", 3), "abc");
+    }
 
     #[test]
     fn direct_local_cli_probe_accepts_loopback_localhost() {
