@@ -5,10 +5,13 @@ from pathlib import Path
 
 from tools.agent_sandbox.launch_web_server import (
     bootstrap_sandbox_env,
+    is_server_binary_stale,
+    is_ui_dist_stale,
     parse_env_vars,
     resolve_http_port,
     resolve_sandbox_env,
     select_ank_server_binary,
+    sync_sandbox_env,
 )
 
 
@@ -60,6 +63,28 @@ class LaunchWebServerTests(unittest.TestCase):
             self.assertEqual(bootstrapped, local_env)
             self.assertEqual(resolve_http_port(bootstrapped), 8090)
 
+    def test_sync_sandbox_env_heals_stale_paths_and_preserves_custom_port(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "kernel" / "config" / "agents").mkdir(parents=True, exist_ok=True)
+            (root / ".env").write_text("GROQ_API_KEYS=gsk_test_123\n", encoding="utf-8")
+            local_env = root / "tools" / "agent_sandbox" / ".env"
+            local_env.parent.mkdir(parents=True, exist_ok=True)
+            local_env.write_text(
+                'AEGIS_HTTP_PORT=8097\n'
+                'AEGIS_DATA_DIR="C:/Users/Tavo/.gemini/antigravity/brain/130de2ed/scratch/aegis_local_test"\n'
+                'AEGIS_AGENTS_CONFIG_DIR="e:/Aegis/Aegis-Core/config/agents"\n',
+                encoding="utf-8",
+            )
+
+            sync_sandbox_env(root, local_env)
+            parsed = parse_env_vars(local_env)
+            self.assertEqual(parsed["AEGIS_HTTP_PORT"], "8097")
+            self.assertTrue(parsed["AEGIS_DATA_DIR"].endswith("tools/agent_sandbox/server_data"))
+            self.assertTrue(parsed["AEGIS_AGENTS_CONFIG_DIR"].endswith("kernel/config/agents"))
+            self.assertEqual(parsed["GROQ_API_KEYS"], "gsk_test_123")
+            self.assertEqual(parsed["DEV_MODE"], "false")
+
     def test_select_ank_server_binary_prefers_newest_mtime(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -74,6 +99,38 @@ class LaunchWebServerTests(unittest.TestCase):
             os.utime(debug_bin, (2000, 2000))
 
             self.assertEqual(select_ank_server_binary(root), debug_bin)
+
+    def test_staleness_detection_for_ui_and_server_binary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ui_src = root / "shell" / "ui" / "src" / "App.tsx"
+            ui_dist = root / "shell" / "ui" / "dist" / "index.html"
+            ui_src.parent.mkdir(parents=True, exist_ok=True)
+            ui_dist.parent.mkdir(parents=True, exist_ok=True)
+            ui_src.write_text("export default function App() {}", encoding="utf-8")
+            ui_dist.write_text("<html></html>", encoding="utf-8")
+
+            os.utime(ui_src, (2000, 2000))
+            os.utime(ui_dist, (1000, 1000))
+            self.assertTrue(is_ui_dist_stale(root))
+
+            os.utime(ui_dist, (3000, 3000))
+            self.assertFalse(is_ui_dist_stale(root))
+
+            ext = ".exe" if os.name == "nt" else ""
+            rust_src = root / "kernel" / "crates" / "ank-http" / "src" / "lib.rs"
+            bin_path = root / "target" / "debug" / f"ank-server{ext}"
+            rust_src.parent.mkdir(parents=True, exist_ok=True)
+            bin_path.parent.mkdir(parents=True, exist_ok=True)
+            rust_src.write_text("pub fn ok() {}", encoding="utf-8")
+            bin_path.write_bytes(b"bin")
+
+            os.utime(rust_src, (2000, 2000))
+            os.utime(bin_path, (1000, 1000))
+            self.assertTrue(is_server_binary_stale(root, bin_path))
+
+            os.utime(bin_path, (3000, 3000))
+            self.assertFalse(is_server_binary_stale(root, bin_path))
 
 
 if __name__ == "__main__":

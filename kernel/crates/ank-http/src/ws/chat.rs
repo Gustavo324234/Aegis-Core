@@ -37,6 +37,98 @@ static MUSIC_CTRL_RE: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap_or_else(|_| panic!("FATAL: music control regex is invalid"))
 });
 
+/// CORE-421 (QA-1): cuántos mensajes se inyectan al PCB. Antes era un `12`
+/// fijo que hacía perder referencias dichas al principio de la conversación.
+/// El historial persistido NUNCA se recorta; solo la ventana del prompt.
+const DEFAULT_CHAT_HISTORY_LIMIT: usize = 60;
+const MAX_CHAT_HISTORY_LIMIT: usize = 200;
+
+static CHAT_HISTORY_LIMIT: LazyLock<usize> = LazyLock::new(|| {
+    std::env::var("AEGIS_CHAT_HISTORY_LIMIT")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(DEFAULT_CHAT_HISTORY_LIMIT)
+        .clamp(1, MAX_CHAT_HISTORY_LIMIT)
+});
+
+/// CORE-423 (QA-5): agradecimientos sueltos se responden en el kernel, sin
+/// llamar al router. Espejo de `shell/ui/src/utils/thanksReply.ts`; cualquier
+/// contenido adicional ("gracias, hacé tal cosa") sigue el flujo normal.
+#[allow(clippy::expect_used)]
+static PURE_THANKS_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:(?:muchas|muchisimas|muy|mil|un monton de|un millon de)\s+)*gracias(?:\s+por\s+(?:todo|todos|tu ayuda|la ayuda|la info|la informacion|el dato|los datos|ayudarme|avisarme|eso|ello|venir|contestar))?$",
+    )
+    .unwrap_or_else(|_| panic!("FATAL: pure thanks regex is invalid"))
+});
+
+#[allow(clippy::expect_used)]
+static PURE_THANKS_EN_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:thanks|thank you|thx|ty|cheers|many thanks|thanks a lot|thank you very much|thanks heaps|i appreciate it|appreciate it)$",
+    )
+    .unwrap_or_else(|_| panic!("FATAL: english thanks regex is invalid"))
+});
+
+fn normalize_thanks_text(raw: &str) -> String {
+    // Sin unicode-normalization: plegamos los acentos del español directamente.
+    let folded: String = raw
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            _ => c,
+        })
+        .collect();
+    folded
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `chatSlice.ts` antepone `[CONTEXT: Currently playing "..."]` cuando hay
+/// música; ese prefijo no debe convertir un "gracias" en un gasto de tokens.
+#[allow(clippy::expect_used)]
+static CONTEXT_PREFIX_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\[CONTEXT:[^\]\n]*\]\s*")
+        .unwrap_or_else(|_| panic!("FATAL: context prefix regex is invalid"))
+});
+
+fn is_pure_thanks(raw: &str) -> bool {
+    let normalized = normalize_thanks_text(CONTEXT_PREFIX_RE.replace(raw, "").as_ref());
+    !normalized.is_empty()
+        && (PURE_THANKS_RE.is_match(&normalized) || PURE_THANKS_EN_RE.is_match(&normalized))
+}
+
+fn thanks_reply(ui_lang: Option<&str>) -> &'static str {
+    const ES: [&str; 4] = [
+        "De nada 😊",
+        "Con gusto",
+        "No hay de qué",
+        "Encantado de ayudarte",
+    ];
+    const EN: [&str; 4] = [
+        "You're welcome 😊",
+        "Happy to help",
+        "No problem",
+        "Anytime",
+    ];
+    let is_en = ui_lang
+        .map(|l| l.trim().eq_ignore_ascii_case("en"))
+        .unwrap_or(false);
+    let replies = if is_en { &EN } else { &ES };
+    let now = chrono::Local::now().timestamp_millis().max(0) as usize;
+    replies[now % replies.len()]
+}
+
 /// CORE-189: tenants whose onboarding state is already settled (persona or
 /// step persisted). Lets reconnecting WebSocket sessions skip the SQLCipher
 /// enclave open during the onboarding check — the enclave init costs ~600ms
@@ -85,6 +177,8 @@ struct ChatAction {
     pid: Option<String>,
     #[serde(default)]
     model_override: Option<String>,
+    #[serde(default)]
+    ui_lang: Option<String>,
 }
 
 fn default_action() -> String {
@@ -169,17 +263,18 @@ async fn handle_chat(
         })
         .await;
         let greeting = "Hola! Soy tu nuevo asistente personal 👋\n¿Cómo querés que me llame?";
-        send_onboarding_message(&mut socket, greeting).await;
+        send_local_reply(&mut socket, greeting).await;
         let _ = append_to_chat_history(&tenant_id, "ASSISTANT", greeting).await;
     }
 
-    // CORE-260: Cache de historial de mensajes de la sesión WebSocket (máx. 20).
+    // CORE-260 + CORE-421: Cache de historial de la sesión WebSocket.
     // Al conectar/reconectar precarga los últimos turnos reales desde chat_history.log
     // (omitiendo recordatorios automáticos) para no perder el hilo si hubo F5 o sleep.
+    let history_window = *CHAT_HISTORY_LIMIT;
     let initial_history = crate::routes::chat_history::load_recent_session_messages(
         &state.config.data_dir,
         &tenant_id,
-        12,
+        history_window,
     )
     .await;
     let session_history: std::sync::Arc<
@@ -241,6 +336,7 @@ async fn handle_chat(
 
     // 4. Loop
     let mut last_failed_prompt: Option<String> = None;
+    let mut last_ui_lang = String::new();
     loop {
         // Forward pending workspace events for this tenant before waiting
         loop {
@@ -354,6 +450,19 @@ async fn handle_chat(
             }
         };
 
+        if let Some(ref lang_raw) = action.ui_lang {
+            let norm_lang = lang_raw.trim().to_ascii_lowercase();
+            if matches!(norm_lang.as_str(), "es" | "en") && norm_lang != last_ui_lang {
+                last_ui_lang = norm_lang.clone();
+                let _ = ank_core::enclave::TenantDB::with_async(
+                    tenant_id.clone(),
+                    hash.clone(),
+                    move |db| db.set_kv("ui_lang", &norm_lang),
+                )
+                .await;
+            }
+        }
+
         if action.action == "clear_history" {
             let mut history = session_history.lock().await;
             history.clear();
@@ -436,7 +545,7 @@ async fn handle_chat(
                         let clarify = "No te entendí bien 🙂 ¿Podés decirme \
                                        solo el nombre que querés que use? \
                                        Por ejemplo: \"Aegis\" o \"llamame Lucía\".";
-                        send_onboarding_message(&mut socket, clarify).await;
+                        send_local_reply(&mut socket, clarify).await;
                         let _ = append_to_chat_history(&tenant_id, "ASSISTANT", clarify).await;
                         continue;
                     }
@@ -465,7 +574,7 @@ async fn handle_chat(
                         name, name
                     );
                     let _ = append_to_chat_history(&tenant_id, "USER", &prompt).await;
-                    send_onboarding_message(&mut socket, &msg).await;
+                    send_local_reply(&mut socket, &msg).await;
                     let _ = append_to_chat_history(&tenant_id, "ASSISTANT", &msg).await;
                     continue;
                 }
@@ -511,12 +620,43 @@ async fn handle_chat(
                             friendly_style_label(&style_label_input)
                         );
                         let _ = append_to_chat_history(&tenant_id, "USER", &prompt).await;
-                        send_onboarding_message(&mut socket, &msg).await;
+                        send_local_reply(&mut socket, &msg).await;
                         let _ = append_to_chat_history(&tenant_id, "ASSISTANT", &msg).await;
                     }
                     continue;
                 }
                 _ => {}
+            }
+
+            // CORE-423 (QA-5): "gracias" suelto se responde acá, sin router ni tokens.
+            // Cubre voz, reintentos y clientes WS directos que no pasan por ChatTerminal.
+            // La UI ya no envía estos mensajes (atajo local), así que no hay duplicado.
+            if is_pure_thanks(&prompt) {
+                let reply = thanks_reply(action.ui_lang.as_deref());
+                let user_text = ank_core::chal::CognitiveHAL::mask_api_keys_in_text(&prompt);
+                let _ = append_to_chat_history(&tenant_id, "USER", &user_text).await;
+                send_local_reply(&mut socket, reply).await;
+                let _ = append_to_chat_history(&tenant_id, "ASSISTANT", reply).await;
+
+                let mut history = session_history.lock().await;
+                history.push_back(ChatMessage {
+                    role: ChatRole::User,
+                    content: Some(user_text),
+                    ..Default::default()
+                });
+                history.push_back(ChatMessage {
+                    role: ChatRole::Assistant,
+                    content: Some(reply.to_string()),
+                    ..Default::default()
+                });
+                while history.len() > history_window {
+                    history.pop_front();
+                }
+                drop(history);
+
+                last_failed_prompt = None;
+                tracing::info!(tenant = %tenant_id, event = "thanks_fast_path", "ws/chat: replied locally with zero router calls");
+                continue;
             }
 
             let _ = socket
@@ -671,11 +811,21 @@ async fn handle_chat(
             pcb.task_type = TaskType::Chat;
             pcb.chat_complexity = ank_core::pcb::infer_chat_complexity(&prompt);
 
-            // CORE-260: Inyectar historial de la sesión en el PCB (acotado a los últimos 12 mensajes)
+            // CORE-421 (QA-1): inyectar la ventana completa de la sesión en el PCB.
+            // El historial persistido no se toca; solo se acota lo que ve el modelo.
             {
                 let history = session_history.lock().await;
-                let skip = history.len().saturating_sub(12);
+                let skip = history.len().saturating_sub(history_window);
                 pcb.message_history = history.iter().skip(skip).cloned().collect();
+                if skip > 0 {
+                    tracing::info!(
+                        tenant = %tenant_id,
+                        injected = pcb.message_history.len(),
+                        omitted = skip,
+                        limit = history_window,
+                        "ws/chat: chat history window applied"
+                    );
+                }
             }
 
             // El guardado en historial se difiere hasta después del stream para evitar
@@ -798,7 +948,10 @@ async fn handle_chat(
                     content: Some(full_response.clone()),
                     ..Default::default()
                 });
-                while history.len() > 20 {
+                // CORE-421: mantener la caché al menos tan grande como la ventana
+                // inyectada, para que un mensaje antiguo no desaparezca antes de
+                // llegar al prompt.
+                while history.len() > history_window {
                     history.pop_front();
                 }
             } else {
@@ -1327,16 +1480,20 @@ fn friendly_style_label(input: &str) -> &str {
     }
 }
 
-/// Envía un mensaje de onboarding al WebSocket como si fuera el agente.
-async fn send_onboarding_message(socket: &mut WebSocket, text: &str) {
+/// Envía una respuesta local al WebSocket como si fuera el agente.
+/// La usan el onboarding y los atajos zero-token (CORE-423).
+async fn send_local_reply(socket: &mut WebSocket, text: &str) {
+    let pid = format!("onboard_{}", uuid::Uuid::new_v4().simple());
     let _ = socket
         .send(Message::Text(
-            json!({ "event": "kernel_event", "data": { "output": text } }).to_string(),
+            json!({ "event": "kernel_event", "pid": pid, "data": { "pid": pid, "output": text } })
+                .to_string(),
         ))
         .await;
     let _ = socket
         .send(Message::Text(
-            json!({ "event": "kernel_event", "data": {
+            json!({ "event": "kernel_event", "pid": pid, "data": {
+                "pid": pid,
                 "status_update": { "state": "STATE_COMPLETED" }
             }})
             .to_string(),
@@ -1347,6 +1504,41 @@ async fn send_onboarding_message(socket: &mut WebSocket, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // CORE-423: el atajo kernel coincide con el de la UI.
+    #[test]
+    fn pure_thanks_detection_matches_ui() {
+        for sample in [
+            "gracias",
+            "Gracias!",
+            "  muchas gracias 😊  ",
+            "muchísimas gracias",
+            "gracias por tu ayuda",
+            "thanks",
+            "Thank you very much!!",
+            "Mil gracias!!!",
+            "[CONTEXT: Currently playing \"Aegis Theme\"]\ngracias",
+        ] {
+            assert!(is_pure_thanks(sample), "debió detectar: {sample}");
+        }
+        for sample in [
+            "gracias, hacé tal cosa",
+            "gracias por avisarme de la reunión de mañana",
+            "no gracias",
+            "gracioso",
+            "",
+        ] {
+            assert!(!is_pure_thanks(sample), "no debió detectar: {sample}");
+        }
+    }
+
+    // CORE-421: default y clamp de la ventana configurable.
+    #[test]
+    fn chat_history_window_defaults_and_bounds() {
+        assert_eq!(DEFAULT_CHAT_HISTORY_LIMIT, 60);
+        assert!(DEFAULT_CHAT_HISTORY_LIMIT < MAX_CHAT_HISTORY_LIMIT);
+        assert!(*CHAT_HISTORY_LIMIT >= 1 && *CHAT_HISTORY_LIMIT <= MAX_CHAT_HISTORY_LIMIT);
+    }
 
     #[test]
     fn extract_name_single_token() {

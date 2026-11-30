@@ -4,6 +4,7 @@ import { Lock, User, Terminal, ChevronRight } from 'lucide-react';
 import { useAegisStore } from '../store/useAegisStore';
 import { AegisLogo } from './AegisLogo';
 import { useTranslation } from '../i18n';
+import { LanguageSwitcher } from './LanguageSwitcher';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -52,6 +53,9 @@ const LoginScreen: React.FC<{ onNeedsPasswordReset?: () => void; prefillTenantId
 
     return (
         <div className="min-h-screen bg-black flex items-center justify-center p-4 overflow-hidden relative">
+            <div className="absolute top-4 right-4 z-20">
+                <LanguageSwitcher />
+            </div>
             {/* Background Effect */}
             <div className="absolute inset-0 overflow-hidden pointer-events-none">
                 <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] bg-aegis-cyan/5 rounded-full blur-[120px]" />

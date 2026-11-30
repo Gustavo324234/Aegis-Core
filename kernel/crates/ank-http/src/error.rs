@@ -32,22 +32,32 @@ pub enum AegisHttpError {
 impl IntoResponse for AegisHttpError {
     fn into_response(self) -> Response {
         match self {
-            AegisHttpError::Citadel(e) => e.into_response(),
+            AegisHttpError::Citadel(e) => {
+                tracing::debug!(error = %e, "Citadel auth error");
+                e.into_response()
+            }
             AegisHttpError::BadRequest(m) => {
+                tracing::warn!(status = 400, detail = %m, "HTTP 400 BadRequest");
                 (StatusCode::BAD_REQUEST, Json(json!({ "error": m }))).into_response()
             }
             AegisHttpError::NotFound(m) => {
+                tracing::warn!(status = 404, detail = %m, "HTTP 404 NotFound");
                 (StatusCode::NOT_FOUND, Json(json!({ "error": m }))).into_response()
             }
             AegisHttpError::Forbidden(m) => {
+                tracing::warn!(status = 403, detail = %m, "HTTP 403 Forbidden");
                 (StatusCode::FORBIDDEN, Json(json!({ "error": m }))).into_response()
             }
-            AegisHttpError::Kernel(m) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": m })),
-            )
-                .into_response(),
+            AegisHttpError::Kernel(m) => {
+                tracing::error!(status = 500, detail = %m, "HTTP 500 KernelError");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": m })),
+                )
+                    .into_response()
+            }
             AegisHttpError::RateLimitExceeded(retry_after) => {
+                tracing::warn!(status = 429, retry_after, "HTTP 429 RateLimitExceeded");
                 let mut response = Json(json!({ "error": format!("Rate limit exceeded. Retry after {} seconds", retry_after) })).into_response();
                 response.headers_mut().insert(
                     axum::http::header::RETRY_AFTER,
@@ -56,13 +66,17 @@ impl IntoResponse for AegisHttpError {
                 (StatusCode::TOO_MANY_REQUESTS, response).into_response()
             }
             AegisHttpError::BadGateway(m) => {
+                tracing::warn!(status = 502, detail = %m, "HTTP 502 BadGateway");
                 (StatusCode::BAD_GATEWAY, Json(json!({ "error": m }))).into_response()
             }
-            AegisHttpError::Internal(e) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": e.to_string() })),
-            )
-                .into_response(),
+            AegisHttpError::Internal(e) => {
+                tracing::error!(status = 500, detail = ?e, "HTTP 500 InternalError");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e.to_string() })),
+                )
+                    .into_response()
+            }
         }
     }
 }

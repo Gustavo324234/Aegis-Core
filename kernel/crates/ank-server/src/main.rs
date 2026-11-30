@@ -122,8 +122,20 @@ pub(crate) async fn run_server_with_shutdown(
 
     info!("Aegis Core — Unified Binary Starting...");
 
-    // CORE-285: Advertir si no hay proveedor de IA configurado
-    if std::env::var("AEGIS_DEFAULT_API_KEY").is_err() {
+    // CORE-285 / CORE-418: Warn only when no AI provider key (default or pool env var) is configured
+    let has_env_ai_provider = [
+        "AEGIS_DEFAULT_API_KEY",
+        "OPENROUTER_API_KEYS",
+        "OPENROUTER_API_KEY",
+        "GEMINI_API_KEYS",
+        "GEMINI_API_KEY",
+        "GROQ_API_KEYS",
+        "GROQ_API_KEY",
+        "OLLAMA_API_KEY",
+    ]
+    .iter()
+    .any(|k| std::env::var(k).ok().is_some_and(|v| !v.trim().is_empty()));
+    if !has_env_ai_provider {
         warn!(
             "⚠️  No AI provider configured. Agents will not work correctly. \
              Configure a provider via the UI (Settings → Engine) or reinstall."
@@ -246,16 +258,26 @@ pub(crate) async fn run_server_with_shutdown(
     }));
 
     // 6. Setup Token
+    let setup_http_port: u16 = std::env::var("AEGIS_HTTP_PORT")
+        .or_else(|_| std::env::var("ANK_HTTP_PORT"))
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(8000);
+    let setup_url_file = data_dir.join("setup_url.txt");
     {
         let c = citadel.lock().await;
 
         if !c.enclave.admin_exists().await? {
             let token = uuid::Uuid::new_v4().to_string().replace("-", "");
-            c.enclave.store_setup_token(&token, 30).await?;
-            info!("╔══════════════════════════════════════════════════╗");
-            info!("║         AEGIS OS — FIRST TIME SETUP              ║");
-            info!("║  URL: http://localhost:8000?setup_token={} ║", token);
-            info!("╚══════════════════════════════════════════════════╝");
+            c.enclave.store_setup_token(&token, 120).await?;
+            let setup_url = format!("http://localhost:{}?setup_token={}", setup_http_port, token);
+            let _ = ank_core::enclave::write_secret_file(&setup_url_file, setup_url.as_bytes());
+            info!("╔══════════════════════════════════════════════════════════════╗");
+            info!("║               AEGIS OS — FIRST TIME SETUP                    ║");
+            info!("║  URL: {} ║", setup_url);
+            info!("╚══════════════════════════════════════════════════════════════╝");
+        } else {
+            let _ = std::fs::remove_file(&setup_url_file);
         }
     }
 
@@ -297,6 +319,10 @@ pub(crate) async fn run_server_with_shutdown(
 
     // 10. HAL & MCP Bootstrap
     let hal = Arc::new(CognitiveHAL::new(Arc::clone(&plugin_manager))?);
+    {
+        let enclave = citadel.lock().await.enclave.clone();
+        hal.set_master_enclave(enclave).await;
+    }
     {
         let mcp_registry_boot = hal.mcp_registry.clone();
         let mcp_cfg_path = data_dir.join("mcp_servers.json");

@@ -39,7 +39,10 @@ async fn list_prs(
     let prs = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<ManagedPr>> {
         let db = TenantDB::open(&auth.tenant_id, &auth.session_key_hash)?;
         let settings = WorkspaceConfig::load_all(&db)?;
-        let bridge = Arc::new(GitHubBridge::new(&settings)?);
+        let Ok(bridge) = GitHubBridge::new(&settings) else {
+            return Ok(Vec::new());
+        };
+        let bridge = Arc::new(bridge);
         let manager = PrManager::new(bridge, (*ws_tx).clone());
         manager.list_all(&auth.tenant_id, &auth.session_key_hash)
     })

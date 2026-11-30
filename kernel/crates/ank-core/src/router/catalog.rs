@@ -83,6 +83,14 @@ fn default_free_tier_eligible() -> bool {
 }
 
 impl ModelEntry {
+    /// CORE-422: capacidad real de tool-use para el turno. `supports_tools`
+    /// viene del catálogo (YAML / sync) pero un probe en caliente puede haber
+    /// marcado el modelo como `Degraded`; en ese caso NO debe ser elegido como
+    /// fallback de un turno con herramientas activas.
+    pub fn effective_supports_tools(&self) -> bool {
+        self.supports_tools && self.tool_use_support != ToolUseSupport::Degraded
+    }
+
     pub fn score_for(&self, task: TaskType) -> u8 {
         match task {
             TaskType::Chat => self.task_scores.chat,
@@ -385,6 +393,31 @@ mod tests {
             .update_tool_support("no-such-model", ToolUseSupport::Supported)
             .await;
         assert!(!missing, "unknown model must report false");
+        Ok(())
+    }
+
+    /// CORE-422: the effective flag is what the router/scorer must trust —
+    /// a curated `supports_tools: true` is not enough once runtime probing
+    /// degraded the model.
+    #[tokio::test]
+    async fn test_effective_supports_tools() -> anyhow::Result<()> {
+        let catalog = ModelCatalog::load_bundled_with_profile(ModelProfile::Hybrid)?;
+        let mut entry = catalog.find("openai/gpt-oss-120b").await.unwrap();
+        assert!(
+            entry.supports_tools,
+            "QA-2 model is curated as tool-capable"
+        );
+        assert!(entry.effective_supports_tools());
+
+        entry.supports_tools = false;
+        assert!(!entry.effective_supports_tools());
+
+        entry.supports_tools = true;
+        entry.tool_use_support = ToolUseSupport::Degraded;
+        assert!(
+            !entry.effective_supports_tools(),
+            "a runtime-degraded model must not be treated as tool-capable"
+        );
         Ok(())
     }
 

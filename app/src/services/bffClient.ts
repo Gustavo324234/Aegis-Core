@@ -7,16 +7,25 @@ function ensureProtocol(url: string): string {
 }
 
 function buildUrl(serverUrl: string, path: string): string {
-  const base = ensureProtocol(serverUrl).replace(/\/$/, '');
+  const base = ensureProtocol(serverUrl).replace(/\/+$/, '');
+  // CORE-424: la URL del QR puede traer /u/<tenant> y query; insertamos el
+  // endpoint antes del '?' en vez de concatenarlo después de la query.
+  const queryAt = base.indexOf('?');
+  if (queryAt >= 0) {
+    return `${base.slice(0, queryAt)}${path}${base.slice(queryAt)}`;
+  }
   return `${base}${path}`;
 }
 
 function buildWsUrl(serverUrl: string, path: string): string {
-  const base = ensureProtocol(serverUrl).replace(/\/$/, '');
-  if (base.startsWith('https://')) {
-    return base.replace('https://', 'wss://') + path;
-  }
-  return base.replace('http://', 'ws://') + path;
+  const base = ensureProtocol(serverUrl).replace(/\/+$/, '');
+  const queryAt = base.indexOf('?');
+  const prefix = queryAt >= 0 ? base.slice(0, queryAt) : base;
+  const query = queryAt >= 0 ? base.slice(queryAt) : '';
+  const wsBase = prefix.startsWith('https://')
+    ? prefix.replace('https://', 'wss://')
+    : prefix.replace('http://', 'ws://');
+  return `${wsBase}${path}${query}`;
 }
 
 // NOTE: No pre-hashing here. The ank-server (auth.rs) hashes the session_key
@@ -36,7 +45,8 @@ export async function login(
   
   if (!response.ok) {
     if (response.status === 401) throw new Error('AUTH_FAILURE');
-    throw new Error(`HTTP ${response.status}`);
+    const detail = (await response.text().catch(() => '')).slice(0, 200);
+    throw new Error(`HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
   }
   
   // The kernel returns {"message": "...", "status": "authenticated"}

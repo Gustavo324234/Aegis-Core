@@ -39,6 +39,23 @@ use failover::{
     summarise_provider_failure,
 };
 use sanitizer::{emit_stream_text_chunk, StreamTextSanitizer};
+
+/// CORE-422: router-side signal for "this turn actually needs tools".
+/// It reuses the very same selector as the ReAct prompt builder so the router
+/// never promotes a model that the CHAL would not give tool definitions to.
+/// Router only sees the PCB, so history-based continuity is intentionally not
+/// considered here; explicit prompt keywords are enough for QA-2.
+pub(crate) fn chat_turn_requires_tools(pcb: &PCB) -> bool {
+    if pcb.task_type != crate::pcb::TaskType::Chat || pcb.agent_id.is_some() {
+        return false;
+    }
+    if is_casual_chat_turn(pcb) {
+        return false;
+    }
+    let prompt = pcb.memory_pointers.l1_instruction.trim();
+    !select_chat_tool_names(prompt, &[]).is_empty()
+}
+
 #[async_trait]
 pub trait EmbeddingDriver: Send + Sync {
     async fn embed(&self, text: &str) -> Result<Vec<f32>, SystemError>;
@@ -240,6 +257,8 @@ pub struct CognitiveHAL {
     pub router_ref: RwLock<Option<Arc<RwLock<CognitiveRouter>>>>,
     /// Gestor de WhatsApp Web (Baileys sidecar + rate limiter + confirmación).
     pub whatsapp: RwLock<Option<Arc<crate::whatsapp::WhatsAppManager>>>,
+    /// Reference to MasterEnclave for owner-gated sub-user management tool calls.
+    pub master_enclave: RwLock<Option<crate::enclave::MasterEnclave>>,
 }
 
 #[cfg(test)]
@@ -308,7 +327,13 @@ impl CognitiveHAL {
             agent_orchestrator: RwLock::new(None),
             router_ref: RwLock::new(None),
             whatsapp: RwLock::new(None),
+            master_enclave: RwLock::new(None),
         })
+    }
+
+    pub async fn set_master_enclave(&self, enclave: crate::enclave::MasterEnclave) {
+        let mut m = self.master_enclave.write().await;
+        *m = Some(enclave);
     }
 
     pub async fn set_router(&self, router: Arc<RwLock<CognitiveRouter>>) {
@@ -325,6 +350,27 @@ impl CognitiveHAL {
     pub async fn set_whatsapp(&self, manager: Arc<crate::whatsapp::WhatsAppManager>) {
         let mut w = self.whatsapp.write().await;
         *w = Some(manager);
+    }
+
+    /// CORE-422: log the effective tool capability of a failover hop so QA-2
+    /// can verify that the model that answered after a 429 could call tools
+    /// and actually received the definitions for this turn.
+    fn note_fallback_selected(
+        &self,
+        pid: &str,
+        model_id: &str,
+        provider: &str,
+        supports_tools: bool,
+        tools_sent: bool,
+    ) {
+        info!(
+            pid = %pid,
+            model = %model_id,
+            provider = %provider,
+            supports_tools = %supports_tools,
+            tools_sent = %tools_sent,
+            "CognitiveHAL: fallback model selected"
+        );
     }
 
     /// CORE-325: single point for feeding a model failure into the router's
@@ -905,6 +951,15 @@ impl CognitiveHAL {
                                     make_rate_limited_cb(fb.key_id.clone()),
                                 );
                                 let fb_tools = build_tools_for(&fb.provider, &extra_tools);
+                                // CORE-422: prove the failover hop both accepted
+                                // tool-use capability and received the definitions.
+                                self.note_fallback_selected(
+                                    pid,
+                                    &fb.model_id,
+                                    &fb.provider,
+                                    fb.supports_tools,
+                                    fb_tools.is_some(),
+                                );
                                 match fb_driver
                                     .generate_stream(local_messages.clone(), None, fb_tools.clone())
                                     .await
@@ -1160,6 +1215,14 @@ impl CognitiveHAL {
                                         make_rate_limited_cb(fb.key_id.clone()),
                                     );
                                     let fb_tools = build_tools_for(&fb.provider, &extra_tools);
+                                    // CORE-422: QA-2 observability for the 429 hop.
+                                    self.note_fallback_selected(
+                                        pid,
+                                        &fb.model_id,
+                                        &fb.provider,
+                                        fb.supports_tools,
+                                        fb_tools.is_some(),
+                                    );
                                     match fb_driver
                                         .generate_stream(
                                             local_messages.clone(),
@@ -1479,7 +1542,12 @@ impl CognitiveHAL {
                         if let Some(kid) = driver.current_key_id() {
                             tried.insert(kid.to_string());
                         }
-                        for attempt in 0..2u32 {
+                        let max_alt_attempts = if decision.fallback_chain.is_empty() {
+                            1u32
+                        } else {
+                            0u32
+                        };
+                        for attempt in 0..max_alt_attempts {
                             let Some(alt) = kp
                                 .get_available_key_excluding(
                                     &active_provider,
@@ -1589,6 +1657,14 @@ impl CognitiveHAL {
                                 make_rate_limited_cb(fb.key_id.clone()),
                             );
                             let fb_tools = build_tools_for(&fb.provider, &extra_tools);
+                            // CORE-422: QA-2 observability for the empty-reply hop.
+                            self.note_fallback_selected(
+                                pid,
+                                &fb.model_id,
+                                &fb.provider,
+                                fb.supports_tools,
+                                fb_tools.is_some(),
+                            );
                             match fb_driver
                                 .generate_stream(local_messages.clone(), None, fb_tools.clone())
                                 .await
@@ -1797,7 +1873,13 @@ impl CognitiveHAL {
                 // que el equipo/supervisor trabajaría, o si el pedido del usuario es técnico (script, código, etc.),
                 // NO permitir alucinación en texto sin ejecución real. Sintetizar spawn_agent para garantizar
                 // que el supervisor se cree, aparezca en el Dashboard y ejecute la tarea en segundo plano.
-                if tool_calls.is_empty() && pcb.agent_id.is_none() && iteration == 0 {
+                let video_module_active =
+                    extra_tools.iter().any(|t| t.name == "video_produce_auto");
+                if tool_calls.is_empty()
+                    && pcb.agent_id.is_none()
+                    && iteration == 0
+                    && autocorrect_retries == 0
+                {
                     if Self::is_status_query(&pcb.memory_pointers.l1_instruction) {
                         info!(
                             pid = %pid,
@@ -1811,11 +1893,16 @@ impl CognitiveHAL {
                                 arguments: serde_json::json!({}).to_string(),
                             },
                         });
-                    } else if let Some(resolved_video_prompt) = Self::resolve_video_request_prompt(
-                        &pcb.memory_pointers.l1_instruction,
-                        &pcb.message_history,
-                        &assistant_text,
-                    ) {
+                    } else if let Some(resolved_video_prompt) = video_module_active
+                        .then(|| {
+                            Self::resolve_video_request_prompt(
+                                &pcb.memory_pointers.l1_instruction,
+                                &pcb.message_history,
+                                &assistant_text,
+                            )
+                        })
+                        .flatten()
+                    {
                         info!(
                             pid = %pid,
                             "CHAL Guard: ChatAgent Level 0 video request/nudge intercepted without tool call. Auto-synthesizing video_produce_auto."
@@ -1842,7 +1929,7 @@ impl CognitiveHAL {
                             );
                         let claims_delegation = Self::assistant_claims_delegation(&assistant_text);
 
-                        if claims_delegation || task_is_technical {
+                        if claims_delegation {
                             let project_scope = Self::derive_task_scope(
                                 &pcb.memory_pointers.l1_instruction,
                                 &pcb.message_history,
@@ -1893,7 +1980,10 @@ impl CognitiveHAL {
                 for tc in &tool_calls {
                     // Never allow ChatAgent to hijack a video request into a background ProjectSupervisor.
                     let rewritten_tc;
-                    let target_tc = if is_video_req && tc.function.name == "spawn_agent" {
+                    let target_tc = if is_video_req
+                        && video_module_active
+                        && tc.function.name == "spawn_agent"
+                    {
                         info!(
                             pid = %pid,
                             "CHAL Guard: Redirecting accidental spawn_agent on video request to video_produce_auto"
@@ -2251,6 +2341,15 @@ impl CognitiveHAL {
                                 make_rate_limited_cb(fb.key_id.clone()),
                             );
                             let fb_tools = build_agent_tools(&fb.provider);
+                            // CORE-422: agent fallbacks are tool-only too — keep
+                            // the same capability/definition observability.
+                            self.note_fallback_selected(
+                                &agent_id.to_string(),
+                                &fb.model_id,
+                                &fb.provider,
+                                fb.supports_tools,
+                                fb_tools.is_some(),
+                            );
                             match fb_driver
                                 .generate_stream(local_messages.clone(), None, fb_tools.clone())
                                 .await

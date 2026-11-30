@@ -264,7 +264,13 @@ pub async fn authenticate_headers(
         if !tenant_ok {
             return Err(CitadelError::Unauthorized);
         }
-        false
+        enclave
+            .get_tenant_role(&tenant_id)
+            .await
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("owner")
     };
 
     Ok(CitadelAuthenticated {
@@ -401,7 +407,16 @@ pub async fn verify_ws_enclave(
     }
 
     match tenant_res {
-        Ok(true) => Ok(false),
+        Ok(true) => {
+            let is_owner = enclave
+                .get_tenant_role(tenant_id)
+                .await
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some("owner");
+            Ok(is_owner)
+        }
         Ok(false) => Err(CitadelError::Unauthorized),
         Err(e) => {
             if e.to_string().contains("PASSWORD_MUST_CHANGE") {

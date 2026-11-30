@@ -16,6 +16,7 @@ const BOOTSTRAP_RATE_BUCKET: &str = "__bootstrap_setup__";
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/bootstrap-status", axum::routing::get(bootstrap_status))
         .route("/login", post(login))
         .route("/logout", post(logout))
         .route("/setup", post(setup))
@@ -119,10 +120,74 @@ pub struct QuickPersonalSetupRequest {
 pub struct QuickPersonalSetupResponse {
     pub status: String,
     pub tenant_id: String,
+    pub role: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_in_secs: Option<u64>,
+}
+
+#[derive(serde::Serialize, ToSchema)]
+pub struct BootstrapStatusResponse {
+    pub initialized: bool,
+    pub requires_setup_token: bool,
+}
+
+fn is_loopback_host_str(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    let bare = if let Some(bracketed) = h.strip_prefix('[') {
+        bracketed.split(']').next().unwrap_or("")
+    } else {
+        h.rsplit_once(':')
+            .map(|(left, _)| left)
+            .unwrap_or(h.as_str())
+    };
+    matches!(bare, "localhost" | "127.0.0.1" | "::1")
+}
+
+/// Returns true only when the bootstrap request originates directly from the
+/// local loopback interface without reverse-proxy headers or external origins.
+fn is_local_trusted_bootstrap(peer_addr: Option<SocketAddr>, headers: &HeaderMap) -> bool {
+    if !crate::routes::status::is_loopback_non_proxied(peer_addr, headers) {
+        return false;
+    }
+    if let Some(origin) = headers.get("origin").and_then(|v| v.to_str().ok()) {
+        let Ok(url) = reqwest::Url::parse(origin.trim()) else {
+            return false;
+        };
+        let Some(host) = url.host_str() else {
+            return false;
+        };
+        if !is_loopback_host_str(host) {
+            return false;
+        }
+    }
+    if let Some(host_hdr) = headers.get("host").and_then(|v| v.to_str().ok()) {
+        if !is_loopback_host_str(host_hdr) {
+            return false;
+        }
+    }
+    true
+}
+
+pub async fn bootstrap_status(
+    State(state): State<AppState>,
+    OptionalPeerAddr(peer_addr): OptionalPeerAddr,
+    headers: HeaderMap,
+) -> Result<Json<BootstrapStatusResponse>, AegisHttpError> {
+    let enclave = {
+        let citadel = state.citadel.lock().await;
+        citadel.enclave.clone()
+    };
+    let initialized = enclave
+        .admin_exists()
+        .await
+        .map_err(|e| AegisHttpError::Kernel(e.to_string()))?;
+    let local_trusted = is_local_trusted_bootstrap(peer_addr, &headers);
+    Ok(Json(BootstrapStatusResponse {
+        initialized,
+        requires_setup_token: !initialized && !local_trusted,
+    }))
 }
 
 fn client_ip(peer_addr: Option<SocketAddr>, headers: &HeaderMap) -> IpAddr {
@@ -288,6 +353,43 @@ pub async fn login(
         citadel.enclave.clone()
     };
 
+    match enclave.authenticate_tenant(&body.tenant_id, &hash).await {
+        Ok(true) => {
+            state.auth_rate_limiter.reset(ip, &body.tenant_id);
+            let tenant_role = enclave
+                .get_tenant_role(&body.tenant_id)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "tenant".to_string());
+            let is_owner = tenant_role == "owner"
+                || enclave
+                    .authenticate_master(&body.tenant_id, &hash)
+                    .await
+                    .unwrap_or(false);
+            let role_label = if is_owner { "owner" } else { "tenant" };
+            let (token, ttl) = state.session_store.issue(&body.tenant_id, &hash, is_owner);
+            return Ok(Json(LoginResponse {
+                message: "Citadel Handshake Successful".to_string(),
+                status: "authenticated".to_string(),
+                role: role_label.to_string(),
+                session_token: Some(token),
+                expires_in_secs: Some(ttl),
+            }));
+        }
+        Err(e) if e.to_string().contains("PASSWORD_MUST_CHANGE") => {
+            state.auth_rate_limiter.reset(ip, &body.tenant_id);
+            return Ok(Json(LoginResponse {
+                message: "Password rotation required".to_string(),
+                status: "password_must_change".to_string(),
+                role: "tenant".to_string(),
+                session_token: None,
+                expires_in_secs: None,
+            }));
+        }
+        _ => {}
+    }
+
     let is_master = enclave
         .authenticate_master(&body.tenant_id, &hash)
         .await
@@ -305,31 +407,7 @@ pub async fn login(
         }));
     }
 
-    match enclave.authenticate_tenant(&body.tenant_id, &hash).await {
-        Ok(true) => {
-            state.auth_rate_limiter.reset(ip, &body.tenant_id);
-            let (token, ttl) = state.session_store.issue(&body.tenant_id, &hash, false);
-            Ok(Json(LoginResponse {
-                message: "Citadel Handshake Successful".to_string(),
-                status: "authenticated".to_string(),
-                role: "tenant".to_string(),
-                session_token: Some(token),
-                expires_in_secs: Some(ttl),
-            }))
-        }
-        Ok(false) => Err(AegisHttpError::Citadel(CitadelError::Unauthorized)),
-        Err(e) if e.to_string().contains("PASSWORD_MUST_CHANGE") => {
-            state.auth_rate_limiter.reset(ip, &body.tenant_id);
-            Ok(Json(LoginResponse {
-                message: "Password rotation required".to_string(),
-                status: "password_must_change".to_string(),
-                role: "tenant".to_string(),
-                session_token: None,
-                expires_in_secs: None,
-            }))
-        }
-        Err(_) => Err(AegisHttpError::Citadel(CitadelError::Unauthorized)),
-    }
+    Err(AegisHttpError::Citadel(CitadelError::Unauthorized))
 }
 
 pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Json<LogoutResponse> {
@@ -372,6 +450,8 @@ pub async fn setup(
     )
     .await?;
 
+    let _ = std::fs::remove_file(state.config.data_dir.join("setup_url.txt"));
+
     Ok(Json(SetupResponse {
         status: "success".to_string(),
         message: "Master Admin initialized".to_string(),
@@ -411,6 +491,8 @@ pub async fn setup_token(
         &body.setup_token,
     )
     .await?;
+
+    let _ = std::fs::remove_file(state.config.data_dir.join("setup_url.txt"));
 
     Ok(Json(SetupTokenResponse {
         success: true,
@@ -473,6 +555,19 @@ pub async fn change_password(
             .reset_master_password(&body.tenant_id, &new_hash)
             .await
             .map_err(|e| AegisHttpError::Kernel(e.to_string()))?;
+        if enclave
+            .get_tenant_role(&body.tenant_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            enclave
+                .reset_tenant_password(&body.tenant_id, &new_hash)
+                .await
+                .map_err(|e| AegisHttpError::Kernel(e.to_string()))?;
+            ank_core::enclave::TenantDB::evict_tenant(&body.tenant_id);
+        }
         state.session_store.revoke_tenant(&body.tenant_id);
         state.auth_rate_limiter.reset(ip, &body.tenant_id);
         return Ok(Json(ChangePasswordResponse {
@@ -536,18 +631,17 @@ async fn execute_quick_personal_bootstrap(
             "Username cannot be empty".to_string(),
         ));
     }
+    if matches!(username.as_str(), "admin" | "root" | "default" | "system") {
+        return Err(AegisHttpError::BadRequest(
+            "Username is reserved".to_string(),
+        ));
+    }
 
     if raw_passphrase.chars().count() < 8 {
         return Err(AegisHttpError::BadRequest(
             "Passphrase must be at least 8 characters long".to_string(),
         ));
     }
-
-    // CORE-398: Siempre exigir setup_token válido (incluso en loopback y con proxy).
-    let tok = setup_token
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or(AegisHttpError::Citadel(CitadelError::Unauthorized))?;
 
     if enclave
         .admin_exists()
@@ -559,30 +653,42 @@ async fn execute_quick_personal_bootstrap(
         ));
     }
 
-    let valid = enclave
-        .validate_setup_token_only(tok)
-        .await
-        .map_err(|e| AegisHttpError::Kernel(e.to_string()))?;
-    if !valid {
+    // CORE-419: Direct non-proxied loopback installations skip manual setup_token;
+    // remote, proxied, or cross-origin requests still enforce a valid setup_token.
+    let provided_tok = setup_token.map(str::trim).filter(|s| !s.is_empty());
+    let consumed_tok = if let Some(tok) = provided_tok {
+        let valid = enclave
+            .validate_setup_token_only(tok)
+            .await
+            .map_err(|e| AegisHttpError::Kernel(e.to_string()))?;
+        if !valid {
+            return Err(AegisHttpError::Citadel(CitadelError::Unauthorized));
+        }
+        Some(tok)
+    } else if is_local_trusted_bootstrap(peer_addr, headers) {
+        None
+    } else {
         return Err(AegisHttpError::Citadel(CitadelError::Unauthorized));
-    }
+    };
 
     let hash = hash_passphrase(raw_passphrase);
 
     enclave
-        .initialize_master("admin", &hash)
+        .initialize_master(&username, &hash)
         .await
         .map_err(|e| AegisHttpError::Kernel(e.to_string()))?;
 
     enclave
-        .create_personal_tenant(&username, &hash)
+        .create_owner_tenant(&username, &hash)
         .await
         .map_err(|e| AegisHttpError::Kernel(e.to_string()))?;
 
-    enclave
-        .consume_setup_token(tok)
-        .await
-        .map_err(|e| AegisHttpError::Kernel(e.to_string()))?;
+    if let Some(tok) = consumed_tok {
+        enclave
+            .consume_setup_token(tok)
+            .await
+            .map_err(|e| AegisHttpError::Kernel(e.to_string()))?;
+    }
 
     rate_limiter.reset(ip, BOOTSTRAP_RATE_BUCKET);
     Ok((username, ip))
@@ -622,8 +728,10 @@ pub async fn quick_personal_setup(
     )
     .await?;
 
+    let _ = std::fs::remove_file(state.config.data_dir.join("setup_url.txt"));
+
     let hash = hash_passphrase(&body.passphrase);
-    let (session_token, expires_in_secs) = state.session_store.issue(&username, &hash, false);
+    let (session_token, expires_in_secs) = state.session_store.issue(&username, &hash, true);
 
     let canonical_provider = ank_core::router::normalize_provider_id(&body.provider);
     let has_key = body
@@ -717,6 +825,7 @@ pub async fn quick_personal_setup(
     Ok(Json(QuickPersonalSetupResponse {
         status: "READY".to_string(),
         tenant_id: username,
+        role: "owner".to_string(),
         session_token: Some(session_token),
         expires_in_secs: Some(expires_in_secs),
     }))
@@ -883,8 +992,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_quick_personal_setup_requires_setup_token_even_on_loopback() -> anyhow::Result<()>
-    {
+    async fn test_quick_personal_setup_loopback_zero_token_and_remote_enforcement(
+    ) -> anyhow::Result<()> {
         use axum::http::HeaderValue;
 
         let enclave = MasterEnclave::new_in_memory().await?;
@@ -893,24 +1002,26 @@ mod tests {
         let loopback = Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 50000));
         let empty = HeaderMap::new();
 
-        // Direct loopback without setup_token must fail with 401
-        let no_tok = execute_quick_personal_bootstrap(
+        // Cross-origin request from loopback must be rejected when setup_token is omitted
+        let mut cross_origin = HeaderMap::new();
+        cross_origin.insert("origin", HeaderValue::from_static("https://evil.example"));
+        let cross_err = execute_quick_personal_bootstrap(
             &enclave,
             &limiter,
             loopback,
-            &empty,
+            &cross_origin,
             "alex",
             "strongpass123",
             None,
         )
         .await;
         assert!(matches!(
-            no_tok,
+            cross_err,
             Err(AegisHttpError::Citadel(CitadelError::Unauthorized))
         ));
         assert!(!enclave.admin_exists().await?);
 
-        // Loopback with proxy headers without setup_token must also fail with 401
+        // Loopback with proxy headers without setup_token must fail with 401
         // and account rate-limit against the forwarded IP, not 127.0.0.1.
         let mut proxy_hdrs = HeaderMap::new();
         proxy_hdrs.insert("x-forwarded-for", HeaderValue::from_static("198.51.100.88"));
@@ -945,7 +1056,7 @@ mod tests {
             Err(AegisHttpError::RateLimitExceeded(_))
         ));
 
-        // Direct loopback with valid setup_token succeeds (different rate bucket) and consumes token
+        // Direct non-proxied loopback without setup_token succeeds and creates unified Owner
         let (created_user, used_ip) = execute_quick_personal_bootstrap(
             &enclave,
             &limiter,
@@ -953,17 +1064,21 @@ mod tests {
             &empty,
             "Alex",
             "strongpass123",
-            Some("SETUP-QUICK-VALID"),
+            None,
         )
         .await?;
         assert_eq!(created_user, "alex");
         assert_eq!(used_ip, IpAddr::V4(Ipv4Addr::LOCALHOST));
         assert!(enclave.admin_exists().await?);
         let hash = hash_passphrase("strongpass123");
-        assert!(enclave.authenticate_master("admin", &hash).await?);
+        assert!(enclave.authenticate_master("alex", &hash).await?);
         assert!(enclave.authenticate_tenant("alex", &hash).await?);
+        assert_eq!(
+            enclave.get_tenant_role("alex").await?.as_deref(),
+            Some("owner")
+        );
 
-        // Reusing consumed token fails with 403 Admin already initialized
+        // Second bootstrap attempt fails with 403 Admin already initialized
         let replay = execute_quick_personal_bootstrap(
             &enclave,
             &limiter,

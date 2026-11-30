@@ -242,7 +242,7 @@ export function mapHistoricalMessages(
     return items.map((m, idx) => ({
         id: `hist-${startIndex + idx}-${m.timestamp}`,
         role: m.role?.toLowerCase() === 'user' ? 'user' : 'assistant',
-        content: m.content,
+        content: typeof m.content === 'string' ? m.content : String(m.content ?? ''),
         timestamp: new Date(m.timestamp).getTime(),
         type: 'text',
     }));

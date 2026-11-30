@@ -77,3 +77,46 @@ impl SirenEngine for ElevenLabsDriver {
         Ok(bytes.to_vec())
     }
 }
+
+impl ElevenLabsDriver {
+    /// Synthesizes MP3 audio (`audio/mpeg`) for browser playback via HTTP.
+    pub async fn synthesize_mp3(&self, text: &str) -> Result<Vec<u8>> {
+        let url = format!(
+            "https://api.elevenlabs.io/v1/text-to-speech/{}?output_format=mp3_44100_128",
+            self.voice_id
+        );
+
+        let body = serde_json::json!({
+            "text": text,
+            "model_id": "eleven_multilingual_v2",
+            "voice_settings": {
+                "stability": 0.5,
+                "similarity_boost": 0.75
+            }
+        });
+
+        let response = self
+            .client
+            .post(&url)
+            .header("xi-api-key", &self.api_key)
+            .header("Content-Type", "application/json")
+            .header("Accept", "audio/mpeg")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| anyhow!("ElevenLabs network error: {}", e))?;
+
+        if !response.status().is_success() {
+            let status = response.status();
+            let err_body = response.text().await.unwrap_or_default();
+            return Err(anyhow!("ElevenLabs API error {}: {}", status, err_body));
+        }
+
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|e| anyhow!("Failed to read ElevenLabs MP3 response: {}", e))?;
+
+        Ok(bytes.to_vec())
+    }
+}

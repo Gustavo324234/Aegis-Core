@@ -138,9 +138,6 @@ impl CognitiveHAL {
             "invocar la herramienta",
             "preparando la invocacion",
             "a punto de invocar la herramienta",
-            "video produce auto",
-            "videoproduceauto",
-            "video create project",
             "voy a crearlo con la herramienta",
             "estoy creando tu nuevo proyecto",
             "creando tu video",
@@ -284,15 +281,51 @@ impl CognitiveHAL {
             return false;
         }
         let norm = Self::normalize_text(prompt);
-        let technical_keywords = [
+
+        let explicit_dev_signals = [
             "script",
             "codigo",
             "python",
             "rust",
             "javascript",
             "typescript",
-            "programa",
             "programar",
+            "refactor",
+            "bug",
+            "endpoint",
+            "clona",
+            "clonar",
+            "clones",
+            "repositorio",
+            "compila",
+            "compilar",
+            "depura",
+            "depurar",
+            "pull request",
+        ];
+
+        // Everyday personal assistant requests (reminders, expenses, memory) must not be
+        // hijacked as background engineering tasks unless an explicit code signal is present.
+        let personal_markers = [
+            "recordatorio",
+            "recordame",
+            "recorda ",
+            "agendame",
+            "alarma",
+            "gasto",
+            "gaste",
+        ];
+        if personal_markers.iter().any(|m| norm.contains(m))
+            && !explicit_dev_signals.iter().any(|kw| norm.contains(kw))
+        {
+            return false;
+        }
+
+        if explicit_dev_signals.iter().any(|kw| norm.contains(kw)) {
+            return true;
+        }
+
+        let generic_action_verbs = [
             "desarrollar",
             "desarrolla",
             "crea un",
@@ -309,20 +342,13 @@ impl CognitiveHAL {
             "corregir",
             "revisa",
             "revisar",
-            "refactor",
-            "bug",
-            "endpoint",
-            "clona",
-            "clonar",
-            "clones",
-            "repositorio",
-            "compila",
-            "compilar",
-            "depura",
-            "depurar",
-            "pull request",
         ];
-        technical_keywords.iter().any(|kw| norm.contains(kw))
+        let dev_objects = [
+            "archivo", "funcion", "api", "test", "tests", "repo", "backend", "frontend", "cli",
+            "sql", "json", "programa",
+        ];
+        generic_action_verbs.iter().any(|v| norm.contains(v))
+            && dev_objects.iter().any(|obj| norm.contains(obj))
     }
 
     pub(super) fn has_technical_context(prompt: &str, history: &[ChatMessage]) -> bool {
@@ -330,6 +356,26 @@ impl CognitiveHAL {
             || Self::is_video_production_request(prompt)
             || Self::is_video_advisory_or_followup_query(prompt)
         {
+            return false;
+        }
+        let norm = Self::normalize_text(prompt);
+        let casual_acks = [
+            "hola",
+            "buenas",
+            "buen dia",
+            "buenas tardes",
+            "buenas noches",
+            "hey",
+            "hi",
+            "hello",
+            "gracias",
+            "muchas gracias",
+            "ok",
+            "dale",
+            "listo",
+            "chau",
+        ];
+        if casual_acks.contains(&norm.as_str()) {
             return false;
         }
         if Self::is_technical_request(prompt) {

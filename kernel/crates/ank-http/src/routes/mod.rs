@@ -159,6 +159,53 @@ pub(crate) fn should_expose_openapi_docs(is_debug: bool, env_flag: Option<&str>)
     }
 }
 
+async fn log_http_diagnostics(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let method = req.method().clone();
+    // Never log req.uri().query(): query strings may contain setup_token or WS auth keys.
+    let path = req.uri().path().to_string();
+    let started = std::time::Instant::now();
+
+    let resp = next.run(req).await;
+    if path == "/api/system/client-log" {
+        return resp;
+    }
+
+    let status = resp.status().as_u16();
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    if status >= 500 {
+        tracing::error!(
+            target: "http_access",
+            %method,
+            %path,
+            status,
+            elapsed_ms,
+            "HTTP 5xx response"
+        );
+    } else if status >= 400 && status != 401 {
+        tracing::warn!(
+            target: "http_access",
+            %method,
+            %path,
+            status,
+            elapsed_ms,
+            "HTTP 4xx response"
+        );
+    } else if elapsed_ms >= 3000 {
+        tracing::info!(
+            target: "http_access",
+            %method,
+            %path,
+            status,
+            elapsed_ms,
+            "Slow HTTP request"
+        );
+    }
+    resp
+}
+
 pub fn build_router(state: AppState) -> Router {
     let cors = build_cors_layer(state.config.port);
 
@@ -203,6 +250,7 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/api/mcp", mcp_api::router())
         .nest("/api/memory", memory_api::router())
         .nest("/api/personal", personal::router())
+        .nest("/api/people", personal::people_router())
         .route("/api/chronos/events", get(personal::get_chronos_events))
         // WebSocket Routes
         .nest("/ws/chat", ws::chat::router())
@@ -210,6 +258,7 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/ws/agents", ws::agents::router())
         // Static Files (Catch-all)
         .fallback(static_files::spa_handler)
+        .layer(axum::middleware::from_fn(log_http_diagnostics))
         .layer(cors)
         .with_state(state)
 }

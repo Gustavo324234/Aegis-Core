@@ -110,6 +110,24 @@ function concatInt16Chunks(chunks: Int16Array[]): Int16Array {
     return out;
 }
 
+async function createAudioContext16kOrNative(): Promise<AudioContext> {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    let ctx: AudioContext;
+    try {
+        ctx = new AudioCtx({ sampleRate: 16000 });
+    } catch {
+        ctx = new AudioCtx();
+    }
+    if (ctx.state === 'suspended') {
+        try {
+            await ctx.resume();
+        } catch {
+            // Browser policy may ignore resume without user gesture
+        }
+    }
+    return ctx;
+}
+
 /**
  * Records a fixed duration sample at 16 kHz PCM16 mono for voice enrollment or live speaker testing.
  */
@@ -120,8 +138,7 @@ export async function recordFixedSamplePcm16(
     const stream = await navigator.mediaDevices.getUserMedia({
         audio: { sampleRate: 16000, channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new AudioCtx({ sampleRate: 16000 });
+    const ctx = await createAudioContext16kOrNative();
     const source = ctx.createMediaStreamSource(stream);
     const processor = ctx.createScriptProcessor(2048, 1, 1);
     const silentGain = ctx.createGain();
@@ -233,14 +250,13 @@ export function startBreathAwareUtteranceCapture(opts: {
         .getUserMedia({
             audio: { sampleRate: 16000, channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         })
-        .then((mediaStream) => {
+        .then(async (mediaStream) => {
             if (stopped) {
                 mediaStream.getTracks().forEach((t) => t.stop());
                 return;
             }
             stream = mediaStream;
-            const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-            ctx = new AudioCtx({ sampleRate: 16000 });
+            ctx = await createAudioContext16kOrNative();
             source = ctx.createMediaStreamSource(mediaStream);
             processor = ctx.createScriptProcessor(2048, 1, 1);
             silentGain = ctx.createGain();
@@ -316,6 +332,8 @@ export function startBreathAwareUtteranceCapture(opts: {
 export function startContinuousWakeMonitor(opts: {
     getHangoverMs: () => number;
     isPaused: () => boolean;
+    onReady?: () => void;
+    onSpeechStateChange?: (speaking: boolean) => void;
     onSegmentReady: (result: UtteranceResult) => void;
     onError: (err: Error) => void;
 }): CaptureHandle {
@@ -331,7 +349,7 @@ export function startContinuousWakeMonitor(opts: {
     const preRollChunks: Int16Array[] = [];
     const MAX_PREROLL_SAMPLES = 8000;
     let preRollSamples = 0;
-    let noiseEma = 0.007;
+    let noiseEma = 0.005;
     let consecutiveSpeech = 0;
     let speechStartAt = 0;
     let lastSpeechAt = 0;
@@ -349,6 +367,7 @@ export function startContinuousWakeMonitor(opts: {
     };
 
     const resetSpeech = () => {
+        if (inSpeech) opts.onSpeechStateChange?.(false);
         inSpeech = false;
         speechChunks = [];
         consecutiveSpeech = 0;
@@ -358,14 +377,17 @@ export function startContinuousWakeMonitor(opts: {
         .getUserMedia({
             audio: { sampleRate: 16000, channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         })
-        .then((mediaStream) => {
+        .then(async (mediaStream) => {
             if (stopped) {
                 mediaStream.getTracks().forEach((t) => t.stop());
                 return;
             }
             stream = mediaStream;
-            const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-            ctx = new AudioCtx({ sampleRate: 16000 });
+            ctx = await createAudioContext16kOrNative();
+            if (stopped) {
+                cleanup();
+                return;
+            }
             source = ctx.createMediaStreamSource(mediaStream);
             processor = ctx.createScriptProcessor(2048, 1, 1);
             silentGain = ctx.createGain();
@@ -384,7 +406,7 @@ export function startContinuousWakeMonitor(opts: {
                 const rms = Math.sqrt(sq / Math.max(1, data.length));
                 const pcm16 = downsampleTo16k(data, ctx ? ctx.sampleRate : 16000);
                 const now = Date.now();
-                const threshold = Math.max(0.013, noiseEma * 2.5);
+                const threshold = Math.max(0.009, noiseEma * 2.2);
 
                 if (!inSpeech) {
                     preRollChunks.push(pcm16);
@@ -401,6 +423,7 @@ export function startContinuousWakeMonitor(opts: {
                             speechStartAt = now;
                             lastSpeechAt = now;
                             speechChunks = [...preRollChunks];
+                            opts.onSpeechStateChange?.(true);
                         }
                     } else {
                         consecutiveSpeech = 0;
@@ -431,6 +454,7 @@ export function startContinuousWakeMonitor(opts: {
             source.connect(processor);
             processor.connect(silentGain);
             silentGain.connect(ctx.destination);
+            opts.onReady?.();
         })
         .catch((err) => {
             stopped = true;

@@ -16,9 +16,11 @@ import {
     Loader2,
     Check,
     Trash2,
-    Pencil
+    Pencil,
+    Users
 } from 'lucide-react';
 import { useAegisStore, AgentNodeSummary, AgentRole } from '../store/useAegisStore';
+import { apiDelete, apiGet } from '../utils/apiClient';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -40,6 +42,26 @@ interface PersonalFact {
     fact: string;
     source: string;
     created_at?: string;
+}
+
+/** CORE-420: ficha del Directorio de Personas Unificado (`/api/people`). */
+interface PersonRecord {
+    id: number | string;
+    name?: string;
+    canonical_name?: string;
+    relationship?: string | null;
+    notes?: string | null;
+    source?: string;
+    aliases?: string[];
+    fields?: Record<string, string>;
+    linked_facts?: PersonalFact[];
+    created_at?: string;
+    updated_at?: string;
+}
+
+interface PeopleResponse {
+    people?: PersonRecord[];
+    count?: number;
 }
 
 interface Reminder {
@@ -102,8 +124,10 @@ export const PersonalAssistantDrawer: React.FC<PersonalAssistantDrawerProps> = (
             agentTree: s.agentTree,
         })),
     );
-    const [activeTab, setActiveTab] = useState<'expenses' | 'memory' | 'background'>('expenses');
+    const [activeTab, setActiveTab] = useState<'expenses' | 'people' | 'memory' | 'background'>('expenses');
     const [loading, setLoading] = useState(false);
+    const [people, setPeople] = useState<PersonRecord[]>([]);
+    const [peopleLoading, setPeopleLoading] = useState(false);
     const [summary, setSummary] = useState<PersonalSummaryData | null>(null);
     const [isConsolidating, setIsConsolidating] = useState(false);
     const [message, setMessage] = useState<string | null>(null);
@@ -114,6 +138,7 @@ export const PersonalAssistantDrawer: React.FC<PersonalAssistantDrawerProps> = (
     const [editingFactText, setEditingFactText] = useState('');
     const [editingFactCategory, setEditingFactCategory] = useState('general');
     const [savingFact, setSavingFact] = useState(false);
+    const [factFilter, setFactFilter] = useState<'all' | 'people'>('all');
 
     const handleSendToAntigravity = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -178,6 +203,35 @@ export const PersonalAssistantDrawer: React.FC<PersonalAssistantDrawerProps> = (
             setLoading(false);
         }
     }, [tenantId, sessionKey]);
+
+    /** CORE-420: lee fichas tipadas; si el backend aún no está montado, degrada a lista vacía. */
+    const fetchPeople = useCallback(async () => {
+        if (!tenantId || !sessionKey) return;
+        setPeopleLoading(true);
+        try {
+            const data = await apiGet<PeopleResponse | PersonRecord[]>('/api/people');
+            setPeople(Array.isArray(data) ? data : (data.people ?? []));
+        } catch (e) {
+            console.error('Error fetching people directory:', e);
+            setPeople([]);
+        } finally {
+            setPeopleLoading(false);
+        }
+    }, [tenantId, sessionKey]);
+
+    const handleDeletePerson = async (person: PersonRecord) => {
+        const label = person.name || person.canonical_name || `ficha #${person.id}`;
+        if (!window.confirm(`¿Borrar la ficha de ${label}? Las notas originales se conservan.`)) return;
+        try {
+            await apiDelete(`/api/people/${person.id}`);
+            setMessage(`Ficha de ${label} eliminada.`);
+            await fetchPeople();
+        } catch (e) {
+            setMessage(e instanceof Error ? e.message : 'No se pudo eliminar la ficha.');
+        } finally {
+            setTimeout(() => setMessage(null), 3000);
+        }
+    };
 
     const handleConsolidateChronos = async () => {
         if (!tenantId || !sessionKey) return;
@@ -259,13 +313,24 @@ export const PersonalAssistantDrawer: React.FC<PersonalAssistantDrawerProps> = (
     useEffect(() => {
         if (isOpen) {
             void fetchSummary();
+            void fetchPeople();
         }
-    }, [isOpen, fetchSummary]);
+    }, [isOpen, fetchSummary, fetchPeople]);
 
     const totalAmount = summary?.ledger?.total ?? 0;
     const categoryTotals = summary?.ledger?.totals_by_category ?? {};
     const recentExpenses = summary?.ledger?.recent_entries ?? [];
     const facts = summary?.facts ?? [];
+    const personHints = [
+        'mi hija', 'mi hijo', 'mi pareja', 'mi esposa', 'mi marido',
+        'mi mamá', 'mi madre', 'mi papá', 'mi padre',
+        'hija', 'hijo', 'pareja', 'cumple', 'nacimiento', 'teléfono', 'telefono',
+    ];
+    const personFacts = facts.filter((fact) =>
+        fact.category === 'familia' ||
+        personHints.some((hint) => fact.fact.toLowerCase().includes(hint)),
+    );
+    const visibleFacts = factFilter === 'people' ? personFacts : facts;
     const reminders = summary?.reminders ?? [];
 
     return (
@@ -344,6 +409,18 @@ export const PersonalAssistantDrawer: React.FC<PersonalAssistantDrawerProps> = (
                             >
                                 <Brain className="w-3.5 h-3.5" />
                                 <span>Memoria</span>
+                            </button>
+                            <button
+                                onClick={() => setActiveTab('people')}
+                                className={cn(
+                                    "flex-1 py-3 text-xs font-mono tracking-wider uppercase border-b-2 flex items-center justify-center gap-2 transition-all",
+                                    activeTab === 'people'
+                                        ? "border-blue-400 text-blue-400 font-bold bg-blue-500/5"
+                                        : "border-transparent text-white/40 hover:text-white/80"
+                                )}
+                            >
+                                <Users className="w-3.5 h-3.5" />
+                                <span>Personas</span>
                             </button>
                             <button
                                 onClick={() => setActiveTab('background')}
@@ -453,6 +530,98 @@ export const PersonalAssistantDrawer: React.FC<PersonalAssistantDrawerProps> = (
                                 </div>
                             )}
 
+                            {/* TAB: CORE-420 — DIRECTORIO DE PERSONAS (fichas tipadas) */}
+                            {activeTab === 'people' && (
+                                <div className="space-y-4">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <div>
+                                            <h3 className="text-xs font-mono uppercase tracking-wider text-white/70 flex items-center gap-2">
+                                                <Users className="w-3.5 h-3.5 text-blue-400" />
+                                                Directorio ({people.length})
+                                            </h3>
+                                            <p className="text-[10px] font-mono text-white/40 mt-1">
+                                                Un registro por persona: vínculo, cumple, teléfono y alias.
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => void fetchPeople()}
+                                            disabled={peopleLoading}
+                                            className="p-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/5 transition-colors disabled:opacity-30"
+                                            title="Actualizar directorio"
+                                        >
+                                            <RefreshCw className={cn("w-4 h-4", peopleLoading && "animate-spin text-blue-400")} />
+                                        </button>
+                                    </div>
+
+                                    {people.length === 0 ? (
+                                        <div className="p-4 rounded-xl bg-white/5 border border-white/5 text-center text-xs text-white/40 font-mono">
+                                            Todavía no hay fichas de personas. Decile a Aegis, por ejemplo: "la fecha de nacimiento de mi hija es 5/3".
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-2.5">
+                                            {people.map((person) => {
+                                                const birthday = person.fields?.birthday;
+                                                const phone = person.fields?.phone;
+                                                const aliases = person.aliases ?? [];
+                                                return (
+                                                    <div
+                                                        key={person.id}
+                                                        className="p-3.5 rounded-xl bg-white/5 border border-white/5 space-y-2"
+                                                    >
+                                                        <div className="flex items-start justify-between gap-2">
+                                                            <div className="min-w-0">
+                                                                <div className="font-semibold text-sm text-white truncate">
+                                                                    {person.name || person.canonical_name || `Ficha #${person.id}`}
+                                                                </div>
+                                                                {person.relationship && (
+                                                                    <div className="text-[10px] font-mono text-blue-300/80 mt-0.5">
+                                                                        vínculo: mi {person.relationship.replace(/^mi\s+/i, '')}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => void handleDeletePerson(person)}
+                                                                className="p-1.5 rounded-lg text-white/30 hover:text-red-400 hover:bg-red-500/10 transition-colors shrink-0"
+                                                                title="Borrar ficha"
+                                                            >
+                                                                <Trash2 className="w-3.5 h-3.5" />
+                                                            </button>
+                                                        </div>
+                                                        <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
+                                                            <div className="p-2 rounded-lg bg-black/30 border border-white/5">
+                                                                <span className="text-white/40 block text-[9px] uppercase">Cumple</span>
+                                                                <span className="text-white/85">{birthday || '—'}</span>
+                                                            </div>
+                                                            <div className="p-2 rounded-lg bg-black/30 border border-white/5">
+                                                                <span className="text-white/40 block text-[9px] uppercase">Teléfono</span>
+                                                                <span className="text-white/85 break-all">{phone || '—'}</span>
+                                                            </div>
+                                                        </div>
+                                                        {aliases.length > 0 && (
+                                                            <div className="flex flex-wrap gap-1">
+                                                                {aliases.map((alias) => (
+                                                                    <span
+                                                                        key={alias}
+                                                                        className="px-1.5 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/20 text-[10px] font-mono text-blue-200/80"
+                                                                    >
+                                                                        {alias}
+                                                                    </span>
+                                                                ))}
+                                                            </div>
+                                                        )}
+                                                        {person.notes && (
+                                                            <p className="text-[11px] text-white/55">{person.notes}</p>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
                             {/* TAB 2: MEMORIA Y RECORDATORIOS */}
                             {activeTab === 'memory' && (
                                 <div className="space-y-6">
@@ -483,17 +652,50 @@ export const PersonalAssistantDrawer: React.FC<PersonalAssistantDrawerProps> = (
 
                                     {/* Learned Facts */}
                                     <div className="space-y-3">
-                                        <h3 className="text-xs font-mono uppercase tracking-wider text-white/60 flex items-center gap-2">
-                                            <Brain className="w-3.5 h-3.5 text-aegis-cyan" />
-                                            <span>Hechos Aprendidos ({facts.length})</span>
-                                        </h3>
-                                        {facts.length === 0 ? (
+                                        <div className="flex items-center justify-between gap-2">
+                                            <h3 className="text-xs font-mono uppercase tracking-wider text-white/60 flex items-center gap-2">
+                                                <Brain className="w-3.5 h-3.5 text-aegis-cyan" />
+                                                <span>Hechos Aprendidos ({visibleFacts.length})</span>
+                                            </h3>
+                                            <div className="flex gap-1 p-1 rounded-xl bg-white/5 border border-white/10">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setFactFilter('all')}
+                                                    className={cn(
+                                                        "px-2.5 py-1 rounded-lg text-[10px] font-mono transition-colors",
+                                                        factFilter === 'all'
+                                                            ? "bg-aegis-cyan/20 text-aegis-cyan border border-aegis-cyan/30"
+                                                            : "text-white/40 hover:text-white/80",
+                                                    )}
+                                                >
+                                                    Todas ({facts.length})
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setFactFilter('people')}
+                                                    className={cn(
+                                                        "px-2.5 py-1 rounded-lg text-[10px] font-mono transition-colors flex items-center gap-1",
+                                                        factFilter === 'people'
+                                                            ? "bg-aegis-cyan/20 text-aegis-cyan border border-aegis-cyan/30"
+                                                            : "text-white/40 hover:text-white/80",
+                                                    )}
+                                                >
+                                                    <Users className="w-3 h-3" />
+                                                    Personas ({personFacts.length})
+                                                </button>
+                                            </div>
+                                        </div>
+                                        {factFilter === 'people' && personFacts.length === 0 ? (
+                                            <div className="p-4 rounded-xl bg-white/5 border border-white/5 text-center text-xs text-white/40 font-mono">
+                                                Todavía no hay notas de personas. Contale a Aegis, por ejemplo: "mi hija se llama Ana, nació el 5/3 y su teléfono es +54 9 11 1234-5678".
+                                            </div>
+                                        ) : visibleFacts.length === 0 ? (
                                             <div className="p-4 rounded-xl bg-white/5 border border-white/5 text-center text-xs text-white/40 font-mono">
                                                 Aegis aún no ha registrado hechos sobre vos. Podés contarle cosas como "me gusta el café negro" o "mi cumpleaños es en mayo".
                                             </div>
                                         ) : (
                                             <div className="space-y-2">
-                                                {facts.map((item, idx) => {
+                                                {visibleFacts.map((item, idx) => {
                                                     const isEditing = editingFactId === item.id;
                                                     return (
                                                         <div 

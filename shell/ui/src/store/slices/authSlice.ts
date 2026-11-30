@@ -4,7 +4,7 @@ import {
     storeRuntime,
 } from '../shared';
 
-export type AuthSlice = Pick<AegisState, 'setHydrated' | 'setCurrentView' | 'setActiveAgentId' | 'setNeedsPasswordReset' | 'setAdminActiveTab' | 'startTelemetryPolling' | 'fetchSystemState' | 'changeOwnPassword' | 'setAuth' | 'authenticate' | 'logout' | 'setEngineConfigured' | 'setTaskType' | 'setLastRoutingInfo' | 'configureEngine'>;
+export type AuthSlice = Pick<AegisState, 'setHydrated' | 'setCurrentView' | 'setActiveAgentId' | 'setNeedsPasswordReset' | 'setAdminActiveTab' | 'setIsOwner' | 'startTelemetryPolling' | 'fetchSystemState' | 'changeOwnPassword' | 'setAuth' | 'authenticate' | 'logout' | 'setEngineConfigured' | 'setTaskType' | 'setLastRoutingInfo' | 'configureEngine'>;
 
 export const createAuthSlice = (set: StoreSet, get: StoreGet): AuthSlice => ({
     setHydrated: (val) => set({ _hydrated: val }),
@@ -12,6 +12,7 @@ export const createAuthSlice = (set: StoreSet, get: StoreGet): AuthSlice => ({
     setActiveAgentId: (agentId) => set({ activeAgentId: agentId }),
     setNeedsPasswordReset: (val) => set({ needsPasswordReset: val }),
     setAdminActiveTab: (tab) => set({ adminActiveTab: tab }),
+    setIsOwner: (val) => set({ isOwner: val }),
     startTelemetryPolling: (tenantId: string) => {
         if (storeRuntime.telemetryInterval) clearInterval(storeRuntime.telemetryInterval);
         const poll = async () => {
@@ -77,9 +78,9 @@ export const createAuthSlice = (set: StoreSet, get: StoreGet): AuthSlice => ({
             return false;
         } catch (e) { console.error('Change own password error:', e); return false; }
     },
-    setAuth: (tenantId, sessionKey) => {
+    setAuth: (tenantId, sessionKey, opts) => {
         try { sessionStorage.setItem(TAB_SESSION_KEY, sessionKey); } catch { /* ignore */ }
-        set({ tenantId, sessionKey, isAuthenticated: true });
+        set({ tenantId, sessionKey, isAuthenticated: true, isOwner: opts?.isOwner ?? false });
     },
 
     authenticate: async (tenantId, passphrase) => {
@@ -99,12 +100,20 @@ export const createAuthSlice = (set: StoreSet, get: StoreGet): AuthSlice => ({
                 };
                 if (data.status === 'password_must_change') {
                     try { sessionStorage.setItem(TAB_SESSION_KEY, passphrase); } catch { /* ignore */ }
-                    set({ tenantId, sessionKey: passphrase, isAuthenticated: true, isAdmin: false, needsPasswordReset: true, messages: [] });
+                    set({ tenantId, sessionKey: passphrase, isAuthenticated: true, isAdmin: false, isOwner: false, needsPasswordReset: true, messages: [] });
                     return 'password_must_change';
                 }
                 const activeCredential = data.session_token || passphrase;
                 try { sessionStorage.setItem(TAB_SESSION_KEY, activeCredential); } catch { /* ignore */ }
-                set({ tenantId, sessionKey: activeCredential, isAuthenticated: true, isAdmin: data.role === 'admin', needsPasswordReset: false, messages: [] });
+                set({
+                    tenantId,
+                    sessionKey: activeCredential,
+                    isAuthenticated: true,
+                    isAdmin: data.role === 'admin',
+                    isOwner: data.role === 'owner' || data.role === 'admin',
+                    needsPasswordReset: false,
+                    messages: [],
+                });
                 return 'authenticated';
             }
             return 'failed';
@@ -143,6 +152,7 @@ export const createAuthSlice = (set: StoreSet, get: StoreGet): AuthSlice => ({
         set({
             isAuthenticated: false,
             isAdmin: false,
+            isOwner: false,
             tenantId: null,
             sessionKey: null,
             socket: null,
@@ -158,6 +168,7 @@ export const createAuthSlice = (set: StoreSet, get: StoreGet): AuthSlice => ({
             lastSubmittedPrompt: null,
             pendingRetryPrompt: null,
             sttApiKey: '',
+            wakePhrase: null,
             agentTree: [],
             activeProjects: [],
             activeAgentId: null,

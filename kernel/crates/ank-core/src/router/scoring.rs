@@ -13,6 +13,10 @@ pub(crate) struct ScoreCtx<'a> {
     pub chat_complexity: ChatComplexity,
     /// CORE-320: merged success/failure outcomes (catalog + API id spaces).
     pub outcomes: ModelOutcomes,
+    /// CORE-422: the turn has active ChatAgent tools (prompt/tool_registry).
+    /// Chat scoring used to ignore tool-use entirely, so a 429 fallback could
+    /// land on a model that cannot call `manage_whatsapp`.
+    pub needs_tools: bool,
 }
 
 /// Computes the multi-factor routing score for a candidate model (CMR v4).
@@ -120,7 +124,7 @@ pub(crate) fn compute_model_score(
     };
 
     // ── 9. Complexity-aware Chat vs Subagents tiering ───────────────
-    let chat_subagent_factor = {
+    let mut chat_subagent_factor = {
         let is_chat = matches!(task_type, TaskType::Chat);
         let is_backup = entry.is_local
             || entry.provider == "ollama_cloud"
@@ -131,8 +135,7 @@ pub(crate) fn compute_model_score(
                 && entry.cost_input_per_mtok <= 0.5
                 && !entry.model_id.contains("pro")
                 && entry.model_id != "openrouter/auto");
-        let effective_tools = entry.supports_tools
-            && entry.tool_use_support != crate::router::catalog::ToolUseSupport::Degraded;
+        let effective_tools = entry.effective_supports_tools();
 
         if is_chat {
             if entry.model_id == "openrouter/auto" {
@@ -190,6 +193,19 @@ pub(crate) fn compute_model_score(
             2.0
         }
     };
+
+    // CORE-422: Chat turns with active tools must prefer a model that can
+    // actually emit tool_calls. The plain Chat tiering above deliberately
+    // favours cheap conversational models and never looked at tool-use —
+    // that is how a 429 fallback ended up answering "no tengo permisos"
+    // instead of invoking `manage_whatsapp(send_message)`.
+    if ctx.needs_tools && matches!(task_type, TaskType::Chat) {
+        chat_subagent_factor *= if entry.effective_supports_tools() {
+            1.5
+        } else {
+            0.02
+        };
+    }
 
     // ── 10. Observed reliability (CORE-320) ─────────────────────────
     let reliability_factor = {

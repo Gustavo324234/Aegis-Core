@@ -1,17 +1,20 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { X, RefreshCw, Smartphone, Globe, Shield, Download } from 'lucide-react';
+import { X, RefreshCw, Smartphone, Globe, Download } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore } from '../store/useAegisStore';
 import { ApiError, apiGet } from '../utils/apiClient';
 
 const ANDROID_APK_NIGHTLY_URL =
   'https://github.com/Gustavo324234/Aegis-Core/releases/download/nightly/aegis-android.apk';
+// CORE-425: build compilado en el sandbox, servido por el propio backend.
+const ANDROID_APK_LOCAL_PATH = '/api/system/apk';
 
 interface ConnectionInfo {
   local_url: string;
   tunnel_url: string | null;
-  tunnel_status: 'active' | 'connecting' | 'disabled';
+  tunnel_status: 'active' | 'connecting' | 'disabled' | 'local_only';
+  tunnel_message?: string | null;
   qr_url: string;
 }
 
@@ -23,6 +26,30 @@ export const ConnectionQR: React.FC<{ onClose: () => void }> = ({ onClose }) => 
   const [info, setInfo] = useState<ConnectionInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // El celular nunca puede alcanzar 127.0.0.1: es el propio teléfono, no el servidor Aegis.
+  const isLoopback = (raw?: string | null): boolean => {
+    if (!raw) return true;
+    try {
+      const host = new URL(raw).hostname.toLowerCase();
+      return host === 'localhost' || host === '::1' || host.startsWith('127.');
+    } catch {
+      return true;
+    }
+  };
+
+  // CORE-424: el backend reporta `local_only` cuando el relay es loopback;
+  // además lo verificamos acá para no confiar ciegamente en el estado remoto.
+  const hasLoopbackRelay = !!info?.tunnel_url && isLoopback(info.tunnel_url);
+  const relayIsLoopback = info?.tunnel_status === 'local_only' || hasLoopbackRelay;
+  const remoteUrl =
+    info?.tunnel_status === 'active' && info.tunnel_url && !relayIsLoopback
+      ? info.tunnel_url
+      : null;
+  const lanUrl = info?.local_url && !isLoopback(info.local_url) ? info.local_url : null;
+  // Con túnel local/inexistente el QR y la dirección SIEMPRE apuntan a la IP LAN.
+  const appServerUrl = remoteUrl || lanUrl || window.location.origin;
+  const usingRemote = !!remoteUrl;
 
   const fetchInfo = useCallback(
     async (signal?: AbortSignal) => {
@@ -105,7 +132,11 @@ export const ConnectionQR: React.FC<{ onClose: () => void }> = ({ onClose }) => 
             <>
               <div className="p-4 bg-white rounded-2xl shadow-inner">
                 <QRCodeSVG
-                  value={ANDROID_APK_NIGHTLY_URL}
+                  value={
+                    info?.local_url
+                      ? `${info.local_url}${ANDROID_APK_LOCAL_PATH}`
+                      : ANDROID_APK_NIGHTLY_URL
+                  }
                   size={192}
                   level="H"
                   includeMargin={false}
@@ -113,17 +144,26 @@ export const ConnectionQR: React.FC<{ onClose: () => void }> = ({ onClose }) => 
               </div>
               <div className="w-full space-y-3">
                 <a
-                  href={ANDROID_APK_NIGHTLY_URL}
+                  href={info?.local_url ? `${info.local_url}${ANDROID_APK_LOCAL_PATH}` : ANDROID_APK_LOCAL_PATH}
                   target="_blank"
                   rel="noreferrer"
                   className="w-full py-2.5 px-4 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
                 >
                   <Download className="w-4 h-4" />
-                  Descargar aegis-android.apk
+                  Descargar APK compilado acá (con cleartext)
+                </a>
+                <a
+                  href={ANDROID_APK_NIGHTLY_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-full py-2 px-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white/60 text-[11px] flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Alternativa: nightly de GitHub
                 </a>
                 <div className="p-3 bg-white/5 rounded-xl border border-white/10">
                   <p className="text-[11px] text-white/65 leading-snug">
-                    Escaneá este QR desde tu teléfono Android para instalar Aegis. Las futuras versiones se actualizan directo desde <strong className="text-white">Ajustes → Buscar Actualizaciones</strong> en la app.
+                    Escaneá el QR desde el celular para bajar el APK de esta PC (misma Wi‑Fi). Si no conecta, abrí <strong className="text-white">/health</strong> en el navegador del teléfono y confirmá la regla de firewall. Las futuras versiones se actualizan desde <strong className="text-white">Ajustes → Buscar Actualizaciones</strong>.
                   </p>
                 </div>
               </div>
@@ -140,7 +180,7 @@ export const ConnectionQR: React.FC<{ onClose: () => void }> = ({ onClose }) => 
             <>
               <div className="p-4 bg-white rounded-2xl shadow-inner">
                 <QRCodeSVG 
-                  value={info.qr_url} 
+                  value={appServerUrl} 
                   size={192}
                   level="H"
                   includeMargin={false}
@@ -153,28 +193,59 @@ export const ConnectionQR: React.FC<{ onClose: () => void }> = ({ onClose }) => 
                     <Globe className="w-4 h-4 text-white/40" />
                     <span className="text-sm text-white/70">Acceso Remoto</span>
                   </div>
-                  {info.tunnel_status === 'active' ? (
+                  {info.tunnel_status === 'active' && !relayIsLoopback ? (
                     <span className="text-[10px] font-bold uppercase tracking-wider bg-green-500/20 text-green-400 px-2 py-1 rounded-full border border-green-500/20">
                       Activo ✓
                     </span>
-                  ) : info.tunnel_status === 'connecting' ? (
+                  ) : info.tunnel_status === 'connecting' && !relayIsLoopback ? (
                     <span className="text-[10px] font-bold uppercase tracking-wider bg-yellow-500/20 text-yellow-400 px-2 py-1 rounded-full border border-yellow-500/20 flex items-center gap-1">
                       <RefreshCw className="w-2.5 h-2.5 animate-spin" />
                       Activando...
                     </span>
                   ) : (
-                    <span className="text-[10px] font-bold uppercase tracking-wider bg-white/10 text-white/40 px-2 py-1 rounded-full">
+                    <span className="text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-400 px-2 py-1 rounded-full border border-amber-500/20">
                       Solo LAN
                     </span>
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 p-3 bg-blue-500/10 rounded-xl border border-blue-500/20">
-                  <Shield className="w-4 h-4 text-blue-400 shrink-0" />
-                  <p className="text-[11px] text-blue-300/80 leading-snug">
-                    Escanea este código desde la app de Aegis para sincronizar tu cuenta automáticamente.
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 space-y-2">
+                  <p className="text-[10px] font-mono uppercase tracking-wider text-emerald-300/90">
+                    Dirección para la app ({usingRemote ? 'Acceso remoto' : 'Misma Wi-Fi'})
+                  </p>
+                  <div className="flex items-start gap-2">
+                    <code className="flex-1 text-[11px] text-white break-all select-all font-mono">
+                      {appServerUrl}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void navigator.clipboard?.writeText(appServerUrl)}
+                      className="shrink-0 px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[10px] font-mono text-white/70 transition-colors"
+                    >
+                      Copiar
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-white/50 leading-snug">
+                    En la app tocá la pestaña <strong className="text-white/80">LOCAL IP</strong> (no "AEGIS CONNECT") y pegá esta URL en <strong className="text-white/80">Server URL</strong>. En <strong className="text-white/80">Email / Tenant ID</strong> poné <strong className="text-white/80">tavo</strong> y tu contraseña de Aegis. El QR ya trae la dirección cargada.
+                  </p>
+                  <p className="text-[10px] text-white/35 leading-snug">
+                    Si la app dice <em>Login Failed</em>, abrí <code className="font-mono text-white/55">{appServerUrl}/health</code> en el navegador del celular: si responde <code className="font-mono text-white/55">{'{"status":"Online"}'}</code>, la red está bien y el problema es de la app; si no carga, es Wi‑Fi/firewall.
                   </p>
                 </div>
+
+                {info.tunnel_message && (
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 space-y-1.5">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300/90">
+                      Acceso remoto no disponible
+                    </p>
+                    <p className="text-[10px] text-amber-300/85 leading-snug">
+                      {info.tunnel_message}
+                    </p>
+                    <p className="text-[10px] text-amber-300/65 leading-snug">
+                      El acceso remoto requiere un relay público (<code className="font-mono">wss://...</code>) verificable desde otra red. Hasta entonces, usá la dirección LAN de arriba con el teléfono en la misma Wi-Fi.
+                    </p>
+                  </div>
+                )}
               </div>
             </>
           )}

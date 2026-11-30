@@ -1,14 +1,17 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Shield, Loader2, Sparkles, User, Lock, Key, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore } from '../store/useAegisStore';
+import { useTranslation } from '../i18n';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 interface PersonalQuickSetupProps {
     setupToken?: string | null;
+    onSwitchToEnterprise?: () => void;
 }
 
-const PROVIDERS = [
+const BASE_PROVIDERS = [
     { id: 'gemini', name: 'Google Gemini (Gratis AI Studio)', defaultModel: 'gemini-3.6-flash', requiresKey: true, placeholder: 'AIzaSy...' },
     { id: 'openrouter', name: 'OpenRouter (Gratis :free o Pagos)', defaultModel: 'openrouter/free', requiresKey: true, placeholder: 'sk-or-v1-...' },
     { id: 'groq', name: 'Groq (Gratis Ultra rápido)', defaultModel: 'openai/gpt-oss-120b', requiresKey: true, placeholder: 'gsk_...' },
@@ -18,7 +21,8 @@ const PROVIDERS = [
     { id: 'anthropic', name: 'Anthropic Claude (vía OpenRouter)', defaultModel: 'anthropic/claude-sonnet-4-6', requiresKey: true, placeholder: 'sk-or-v1-...' },
 ];
 
-export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupToken }) => {
+export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupToken, onSwitchToEnterprise }) => {
+    const { t } = useTranslation();
     const { setAuth, setEngineConfigured, fetchSystemState } = useAegisStore(
         useShallow((s) => ({
             setAuth: s.setAuth,
@@ -27,6 +31,10 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
         })),
     );
     const [token, setToken] = useState(setupToken ?? '');
+    const [autoDetectedToken, setAutoDetectedToken] = useState(Boolean(setupToken));
+    const [requiresSetupToken, setRequiresSetupToken] = useState(true);
+    const [showManualToken, setShowManualToken] = useState(false);
+    const [systemEngineReady, setSystemEngineReady] = useState(false);
     const [username, setUsername] = useState('');
     const [passphrase, setPassphrase] = useState('');
     const [provider, setProvider] = useState('gemini');
@@ -35,31 +43,91 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
     const [error, setError] = useState<string | null>(null);
     const [success, setSuccess] = useState(false);
 
-    const activeProvider = PROVIDERS.find(p => p.id === provider) || PROVIDERS[0];
+    useEffect(() => {
+        if (setupToken) {
+            setToken(setupToken);
+            setAutoDetectedToken(true);
+        }
+    }, [setupToken]);
+
+    useEffect(() => {
+        let active = true;
+        fetch('/api/auth/bootstrap-status')
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data: { requires_setup_token?: boolean } | null) => {
+                if (!active || !data) return;
+                if (data.requires_setup_token === false) {
+                    setRequiresSetupToken(false);
+                    setAutoDetectedToken(true);
+                }
+            })
+            .catch(() => {});
+        if (!setupToken) {
+            fetch('/__aegis_local_setup')
+                .then((res) => (res.ok ? res.json() : null))
+                .then((data: { setup_token?: string | null } | null) => {
+                    if (!active || !data?.setup_token) return;
+                    setToken((prev) => prev || data.setup_token || '');
+                    setAutoDetectedToken(true);
+                })
+                .catch(() => {});
+        }
+        fetch('/api/engine/status')
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data: { configured?: boolean } | null) => {
+                if (!active || !data?.configured) return;
+                setSystemEngineReady(true);
+                setProvider((prev) => (prev === 'gemini' ? 'system' : prev));
+            })
+            .catch(() => {});
+        return () => {
+            active = false;
+        };
+    }, [setupToken]);
+
+    const providers = systemEngineReady
+        ? [
+              {
+                  id: 'system',
+                  name: t('pqs_provider_system_env'),
+                  defaultModel: 'openrouter/free',
+                  requiresKey: false,
+                  placeholder: '',
+              },
+              ...BASE_PROVIDERS,
+          ]
+        : BASE_PROVIDERS;
+
+    const activeProvider = providers.find((p) => p.id === provider) || providers[0];
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setError(null);
 
         const cleanToken = token.trim();
-        if (!cleanToken) {
-            setError('Ingresá tu Setup Token (consola de inicio o "aegis setup-url").');
+        if (requiresSetupToken && !cleanToken) {
+            setError(t('pqs_err_token'));
+            setShowManualToken(true);
             return;
         }
 
         const cleanUsername = username.trim().toLowerCase();
         if (!cleanUsername) {
-            setError('Ingresá tu nombre o usuario.');
+            setError(t('pqs_err_username'));
+            return;
+        }
+        if (cleanUsername === 'admin') {
+            setError(t('pqs_err_reserved_admin'));
             return;
         }
 
         if (passphrase.length < 8) {
-            setError('La contraseña debe tener al menos 8 caracteres.');
+            setError(t('pqs_err_password_len'));
             return;
         }
 
         if (activeProvider.requiresKey && !apiKey.trim()) {
-            setError(`Ingresá tu API Key para ${activeProvider.name}.`);
+            setError(t('pqs_err_api_key', { name: activeProvider.name }));
             return;
         }
 
@@ -69,10 +137,12 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
             const payload: Record<string, unknown> = {
                 username: cleanUsername,
                 passphrase: passphrase,
-                provider: provider,
+                provider: provider === 'system' ? 'openrouter' : provider,
                 model_name: activeProvider.defaultModel,
-                setup_token: cleanToken,
             };
+            if (cleanToken) {
+                payload.setup_token = cleanToken;
+            }
 
             if (activeProvider.requiresKey) {
                 payload.api_key = apiKey.trim();
@@ -88,7 +158,7 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
                 const data = (await res.json().catch(() => ({}))) as { session_token?: string };
                 setSuccess(true);
                 // Iniciar sesión y marcar motor configurado
-                setAuth(cleanUsername, data.session_token || passphrase);
+                setAuth(cleanUsername, data.session_token || passphrase, { isOwner: true });
                 setEngineConfigured(true);
                 await fetchSystemState();
             } else {
@@ -96,11 +166,11 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
                 const detail = (data as { detail?: string; error?: string; message?: string }).detail ||
                                (data as { error?: string }).error ||
                                (data as { message?: string }).message ||
-                               'Error durante la configuración inicial.';
+                               t('pqs_err_generic');
                 setError(detail);
             }
         } catch {
-            setError('Error de comunicación con el servidor de Aegis.');
+            setError(t('pqs_err_network'));
         } finally {
             setIsSubmitting(false);
         }
@@ -117,9 +187,9 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
                     <div className="p-4 rounded-full bg-emerald-500/10">
                         <CheckCircle2 className="w-12 h-12 text-emerald-400" />
                     </div>
-                    <h1 className="text-xl font-bold tracking-wider uppercase text-white">¡Bienvenido a Aegis!</h1>
+                    <h1 className="text-xl font-bold tracking-wider uppercase text-white">{t('pqs_welcome_title')}</h1>
                     <p className="text-xs font-mono text-white/50 leading-relaxed">
-                        Tu asistente personal está listo. Entrando al chat...
+                        {t('pqs_welcome_desc')}
                     </p>
                 </motion.div>
             </div>
@@ -128,6 +198,10 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
 
     return (
         <div className="flex flex-col items-center justify-center min-h-screen bg-black p-6 relative overflow-hidden">
+            <div className="absolute top-4 right-4 z-20">
+                <LanguageSwitcher />
+            </div>
+
             {/* Ambient Background Glow */}
             <div className="absolute top-0 left-0 w-full h-full pointer-events-none">
                 <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[700px] bg-aegis-cyan/10 rounded-full blur-[140px]" />
@@ -149,7 +223,7 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
                         <span className="text-aegis-cyan">Personal</span>
                     </h1>
                     <p className="text-xs font-mono text-white/50 mt-1 max-w-xs">
-                        Configurá tu asistente en 1 solo paso y empezá a chatear.
+                        {t('pqs_subtitle')}
                     </p>
                 </div>
 
@@ -163,39 +237,55 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
                     )}
 
                     <form onSubmit={handleSubmit} className="space-y-4">
-                        {/* Setup Token */}
-                        <div className="space-y-1.5">
-                            <label className="text-[11px] font-mono uppercase tracking-wider text-white/60 flex items-center gap-1.5">
-                                <Shield className="w-3.5 h-3.5 text-aegis-cyan" />
-                                <span>Setup Token</span>
-                            </label>
-                            <input
-                                type="text"
-                                value={token}
-                                onChange={(e) => setToken(e.target.value)}
-                                placeholder="SETUP-XXXX-XXXX"
-                                required
-                                autoFocus={!setupToken}
-                                className="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/20 text-sm focus:outline-none focus:border-aegis-cyan transition-colors font-mono"
-                            />
-                            <p className="text-[10px] font-mono text-white/40">
-                                Obtené tu token en la consola de inicio o ejecutando <code className="text-white/60">aegis setup-url</code>.
-                            </p>
-                        </div>
+                        {/* Setup Token (auto-detected locally when available) */}
+                        {autoDetectedToken && !showManualToken ? (
+                            <div className="px-3.5 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between gap-2 text-[11px] font-mono text-emerald-300">
+                                <span className="flex items-center gap-2">
+                                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                                    <span>{t('pqs_local_verified')}</span>
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowManualToken(true)}
+                                    className="text-[10px] text-white/50 hover:text-white underline shrink-0"
+                                >
+                                    {t('pqs_edit_token')}
+                                </button>
+                            </div>
+                        ) : (
+                            <div className="space-y-1.5">
+                                <label className="text-[11px] font-mono uppercase tracking-wider text-white/60 flex items-center gap-1.5">
+                                    <Shield className="w-3.5 h-3.5 text-aegis-cyan" />
+                                    <span>{t('pqs_setup_token_label')}</span>
+                                </label>
+                                <input
+                                    type="text"
+                                    value={token}
+                                    onChange={(e) => setToken(e.target.value)}
+                                    placeholder="SETUP-XXXX-XXXX"
+                                    required
+                                    autoFocus={!token}
+                                    className="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/20 text-sm focus:outline-none focus:border-aegis-cyan transition-colors font-mono"
+                                />
+                                <p className="text-[10px] font-mono text-white/40">
+                                    {t('pqs_setup_token_hint')}
+                                </p>
+                            </div>
+                        )}
 
                         {/* Username */}
                         <div className="space-y-1.5">
                             <label className="text-[11px] font-mono uppercase tracking-wider text-white/60 flex items-center gap-1.5">
                                 <User className="w-3.5 h-3.5 text-aegis-cyan" />
-                                <span>Tu Nombre o Usuario</span>
+                                <span>{t('pqs_username_label')}</span>
                             </label>
                             <input
                                 type="text"
                                 value={username}
                                 onChange={(e) => setUsername(e.target.value)}
-                                placeholder="ej. alex"
+                                placeholder={t('pqs_username_placeholder')}
                                 required
-                                autoFocus={Boolean(setupToken)}
+                                autoFocus={autoDetectedToken && !showManualToken}
                                 className="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/20 text-sm focus:outline-none focus:border-aegis-cyan transition-colors"
                             />
                         </div>
@@ -204,7 +294,7 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
                         <div className="space-y-1.5">
                             <label className="text-[11px] font-mono uppercase tracking-wider text-white/60 flex items-center gap-1.5">
                                 <Lock className="w-3.5 h-3.5 text-aegis-cyan" />
-                                <span>Tu Contraseña (mínimo 8 caracteres)</span>
+                                <span>{t('pqs_password_label')}</span>
                             </label>
                             <input
                                 type="password"
@@ -221,21 +311,21 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
                         <div className="space-y-1.5">
                             <label className="text-[11px] font-mono uppercase tracking-wider text-white/60 flex items-center gap-1.5">
                                 <Sparkles className="w-3.5 h-3.5 text-aegis-purple" />
-                                <span>Proveedor de IA</span>
+                                <span>{t('pqs_provider_label')}</span>
                             </label>
                             <select
                                 value={provider}
                                 onChange={(e) => setProvider(e.target.value)}
                                 className="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-white text-sm focus:outline-none focus:border-aegis-cyan transition-colors"
                             >
-                                {PROVIDERS.map((p) => (
+                                {providers.map((p) => (
                                     <option key={p.id} value={p.id} className="bg-neutral-900 text-white">
                                         {p.name}
                                     </option>
                                 ))}
                             </select>
                             <p className="text-[10px] font-mono text-white/40 leading-relaxed">
-                                Tip: para empezar 100% gratis elegí Gemini + luego sumá Groq y OpenRouter (<code className="text-white/60">:free</code>). Para máxima inteligencia por centavos, usá OpenRouter con DeepSeek V4 Flash o GPT-5.6 Luna.
+                                {t('pqs_provider_tip')}
                             </p>
                         </div>
 
@@ -244,7 +334,7 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
                             <div className="space-y-1.5">
                                 <label className="text-[11px] font-mono uppercase tracking-wider text-white/60 flex items-center gap-1.5">
                                     <Key className="w-3.5 h-3.5 text-emerald-400" />
-                                    <span>API Key ({activeProvider.name})</span>
+                                    <span>{t('pqs_api_key_label', { name: activeProvider.name })}</span>
                                 </label>
                                 <input
                                     type="password"
@@ -266,12 +356,24 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
                             {isSubmitting ? (
                                 <>
                                     <Loader2 className="w-4 h-4 animate-spin" />
-                                    <span>Iniciando Asistente...</span>
+                                    <span>{t('pqs_starting')}</span>
                                 </>
                             ) : (
-                                <span>Comenzar Ahora</span>
+                                <span>{t('pqs_submit')}</span>
                             )}
                         </button>
+
+                        {onSwitchToEnterprise && (
+                            <div className="pt-1 text-center">
+                                <button
+                                    type="button"
+                                    onClick={onSwitchToEnterprise}
+                                    className="text-[10px] font-mono text-white/35 hover:text-white/70 transition-colors underline"
+                                >
+                                    {t('pqs_switch_enterprise')}
+                                </button>
+                            </div>
+                        )}
                     </form>
                 </div>
             </motion.div>

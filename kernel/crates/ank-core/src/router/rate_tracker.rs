@@ -158,7 +158,7 @@ impl ModelUsageTracker {
         {
             let mut map = self.minute_window.write().await;
             let queue = map.entry(model_id.to_string()).or_default();
-            let cutoff = now - Duration::from_secs(60);
+            let cutoff = now.checked_sub(Duration::from_secs(60)).unwrap_or(now);
             while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
                 queue.pop_front();
             }
@@ -179,7 +179,7 @@ impl ModelUsageTracker {
 
     async fn requests_last_minute(&self, model_id: &str) -> u32 {
         let now = Instant::now();
-        let cutoff = now - Duration::from_secs(60);
+        let cutoff = now.checked_sub(Duration::from_secs(60)).unwrap_or(now);
         let mut map = self.minute_window.write().await;
         let queue = map.entry(model_id.to_string()).or_default();
         while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
@@ -243,7 +243,7 @@ impl ModelUsageTracker {
         let now = Instant::now();
         let mut map = self.error_window.write().await;
         let queue = map.entry(model_id.to_string()).or_default();
-        let cutoff = now - Duration::from_secs(300);
+        let cutoff = now.checked_sub(Duration::from_secs(300)).unwrap_or(now);
         while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
             queue.pop_front();
         }
@@ -262,7 +262,7 @@ impl ModelUsageTracker {
     /// Returns the number of errors recorded in the last 5 minutes.
     pub async fn recent_errors(&self, model_id: &str) -> u32 {
         let now = Instant::now();
-        let cutoff = now - Duration::from_secs(300);
+        let cutoff = now.checked_sub(Duration::from_secs(300)).unwrap_or(now);
         let mut map = self.error_window.write().await;
         let queue = map.entry(model_id.to_string()).or_default();
         while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
@@ -355,7 +355,7 @@ impl ModelUsageTracker {
         let mut pf = self.provider_failures.write().await;
         let queue = pf.entry(provider.to_string()).or_default();
         // Keep last 5 minutes (300s) of failures to track exponential backoff.
-        let cutoff = now - Duration::from_secs(300);
+        let cutoff = now.checked_sub(Duration::from_secs(300)).unwrap_or(now);
         while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
             queue.pop_front();
         }
@@ -432,7 +432,7 @@ impl ModelUsageTracker {
         let queue = map.entry(provider.to_string()).or_default();
 
         // Clean up everything older than 5 minutes (300s)
-        let max_cutoff = now - Duration::from_secs(300);
+        let max_cutoff = now.checked_sub(Duration::from_secs(300)).unwrap_or(now);
         while queue.front().map(|t| *t < max_cutoff).unwrap_or(false) {
             queue.pop_front();
         }
@@ -540,7 +540,7 @@ impl ModelUsageTracker {
         let now = Instant::now();
         let mut map = self.empty_responses.write().await;
         let queue = map.entry(model_id.to_string()).or_default();
-        let cutoff = now - Duration::from_secs(300);
+        let cutoff = now.checked_sub(Duration::from_secs(300)).unwrap_or(now);
         while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
             queue.pop_front();
         }
@@ -550,7 +550,7 @@ impl ModelUsageTracker {
     /// Number of empty-response events for this model in the last 5 minutes.
     pub async fn empty_responses_recent(&self, model_id: &str) -> u32 {
         let now = Instant::now();
-        let cutoff = now - Duration::from_secs(300);
+        let cutoff = now.checked_sub(Duration::from_secs(300)).unwrap_or(now);
         let mut map = self.empty_responses.write().await;
         let queue = map.entry(model_id.to_string()).or_default();
         while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
@@ -567,7 +567,7 @@ impl ModelUsageTracker {
         let now = Instant::now();
         let mut map = self.model_unavailable.write().await;
         let queue = map.entry(model_id.to_string()).or_default();
-        let cutoff = now - Duration::from_secs(3600);
+        let cutoff = now.checked_sub(Duration::from_secs(3600)).unwrap_or(now);
         while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
             queue.pop_front();
         }
@@ -577,7 +577,7 @@ impl ModelUsageTracker {
     /// Whether this model had a hard-unavailable event in the last hour.
     pub async fn model_unavailable_recent(&self, model_id: &str) -> bool {
         let now = Instant::now();
-        let cutoff = now - Duration::from_secs(3600);
+        let cutoff = now.checked_sub(Duration::from_secs(3600)).unwrap_or(now);
         let mut map = self.model_unavailable.write().await;
         let queue = map.entry(model_id.to_string()).or_default();
         while queue.front().map(|t| *t < cutoff).unwrap_or(false) {

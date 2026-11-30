@@ -832,6 +832,14 @@ wait_and_show() {
         echo -e "${GREEN}################################################################${NC}"
         echo ""
         echo -e "  Log file: ${LOG_FILE}"
+
+        if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
+            if command -v xdg-open &>/dev/null; then
+                xdg-open "${PROTOCOL}://localhost:${AEGIS_HTTP_PORT}" >/dev/null 2>&1 || true
+            elif command -v open &>/dev/null; then
+                open "${PROTOCOL}://localhost:${AEGIS_HTTP_PORT}" >/dev/null 2>&1 || true
+            fi
+        fi
     else
         warn "Health check timed out. Check: journalctl -u aegis -n 50"
     fi

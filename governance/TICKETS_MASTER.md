@@ -27,6 +27,8 @@
 | EPIC 61 | Sandbox Promotion, Security Hardening & SRE Maturation | ✅ Completa | 100% (13/13) |
 | EPIC 62 | Cognitive Efficiency, Adaptive Intelligence & 2026 Model Matrix | ✅ Completa | 100% (5/5) |
 | EPIC 63 | Hands-Free Voice Biometrics, Dynamic Wake-Word & Native Assistant | ✅ Completa | 100% (6/6) |
+| EPIC 64 | Directorio de Personas y Memoria Relacional | 🚧 En Curso | 50% (0/1 Done) |
+| EPIC 65 | Cierre de QA del Sandbox y App Móvil | 🚧 En Curso | 22% (2/9 Done) |
 
 ## EPIC 49 — Cognitive Loop
 
@@ -346,11 +348,37 @@
 | CORE-416 | test | Suite de Pruebas de Biometría/Wake-Word/Daemon, Documentación Android Studio/PC y Sincronización SRE | ✅ Done | Alta | Kernel Engineer + Shell Engineer |
 | CORE-417 | feat | Builder Automático Android APK en CI, Auto-Updater In-App (SHA-256) y QR de Descarga en Web | ✅ Done | Alta | DevOps Engineer + Shell Engineer |
 
+## EPIC 64 — Directorio de Personas y Memoria Relacional
+
+| ID | Tipo | Título | Estado | Prioridad | Asignado a |
+|---|---|---|---|---|---|
+| CORE-420 | feat | Directorio de Personas Unificado (registro único, lookup por vínculo y campos tipados) | 🚧 In Progress | Alta | Kernel Engineer + Shell Engineer + AI Architect |
+
+---
+
+## EPIC 65 — Cierre de QA del Sandbox y App Móvil
+
+| ID | Tipo | Título | Estado | Prioridad | Asignado a |
+|---|---|---|---|---|---|
+| CORE-421 | fix | Historial de chat completo en el bucle conversacional (QA-1) | 🚧 In Progress | Alta | Kernel Engineer |
+| CORE-422 | fix | Fallback con capacidad de herramientas tras HTTP 429 (QA-2) | 🚧 In Progress | Alta | Kernel Engineer + AI Architect |
+| CORE-423 | feat | Atajo kernel de agradecimientos sin consumo de tokens (QA-5) | 🚧 In Progress | Media | Kernel Engineer + Shell Engineer |
+| CORE-424 | fix | Acceso remoto real desde la app / Aegis Connect (QA-10) | 🚧 In Progress | Alta | Kernel Engineer + Shell Engineer + DevOps |
+| CORE-425 | fix | APK Android con HTTP claro habilitado y errores de login accionables (QA-13) | 🚧 In Progress | Crítica | Shell Engineer + DevOps |
+| CORE-426 | chore | Regla de Firewall de Windows para el sandbox LAN (QA-11) | 🚧 In Progress | Alta | DevOps + Usuario (aprobación UAC) |
+| CORE-427 | fix | Cierre de QA en vivo del sandbox: prompt, owner keys, agradecimientos y accesos (QA-3/4/6/7/8/9) | ✅ Done | Alta | Kernel Engineer + Shell Engineer |
+| CORE-428 | chore | Blindar `.gitignore` contra chats, tenants, keys y snapshots de QA | ✅ Done | Alta | DevOps |
+| CORE-429 | fix | Reparar CI de UI (Node 22 y mocks deterministas de TTS neural) | 🚧 In Progress | Alta | Shell Engineer + DevOps |
+
+---
+
 ## Governance & Tooling
 
 | ID | Tipo | Título | Estado | Prioridad | Asignado a |
 |---|---|---|---|---|---|
 | CORE-313 | chore | Reconciliación completa de TICKETS_MASTER + script anti-drift | ✅ Done | Media | DevOps + Arquitecto IA |
+| CORE-418 | feat | Sandbox Auto-Sync, Telemetría de Errores UI→Disco y Diagnóstico Integrado | ✅ Done | Alta | Kernel Engineer + Shell Engineer + DevOps |
+| CORE-419 | feat | Cuenta Owner Unificada, Bootstrap Local Cero-Token, CHAL Guard y Cierre QA Sandbox | ✅ Done | Crítica | Kernel Engineer + Shell Engineer + DevOps |
 
 ---
 

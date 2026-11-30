@@ -123,9 +123,11 @@ impl ToolRegistry {
                 Self::log_expense_or_entry(),
                 Self::query_ledger(),
                 Self::remember_fact(),
+                Self::manage_people(),
                 Self::manage_reminder(),
                 Self::manage_google_calendar(),
                 Self::manage_whatsapp(),
+                Self::manage_users(),
             ],
             AgentRole::ProjectSupervisor { .. } | AgentRole::Supervisor { .. } => {
                 vec![
@@ -589,10 +591,19 @@ impl ToolRegistry {
     fn query_ledger() -> ToolDefinition {
         ToolDefinition {
             name: "query_ledger",
-            description: "Consulta los gastos acumulados, totales por categoría o historial de movimientos financieros.",
+            description: "Consulta los gastos acumulados, totales por categoría, historial de movimientos financieros o elimina un gasto erróneo por 'id'.",
             parameters: json!({
                 "type": "object",
                 "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["summary", "delete"],
+                        "description": "Por defecto 'summary'. Usar 'delete' junto con 'id' para eliminar un gasto erróneo."
+                    },
+                    "id": {
+                        "type": "integer",
+                        "description": "ID numérico del gasto a eliminar cuando action='delete'."
+                    },
                     "domain": {
                         "type": "string",
                         "description": "'gastos' o 'ingresos' (opcional)"
@@ -632,6 +643,72 @@ impl ToolRegistry {
                     }
                 },
                 "required": ["category", "fact"]
+            }),
+        }
+    }
+
+    /// CORE-420: registro único por persona (ficha tipada + alias + vínculo).
+    /// `remember_fact` queda para preferencias/rutina; los datos de personas
+    /// deben ir a esta herramienta para no depender de notas de texto libre.
+    fn manage_people() -> ToolDefinition {
+        ToolDefinition {
+            name: "manage_people",
+            description: "Gestiona el directorio de personas del usuario: crea o fusiona una ficha por persona (nombre, vínculo, alias, cumpleaños, teléfono), consulta fichas, actualiza campos tipados, vincula notas existentes y borra fichas. Ante un alias ambiguo, preguntá cuál persona quería decir en lugar de adivinar.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["upsert", "get", "list", "set_field", "link_fact", "delete"],
+                        "description": "'upsert' crea/fusiona, 'get' devuelve ficha + notas vinculadas, 'list' lista el directorio, 'set_field' actualiza un campo sin duplicar notas, 'link_fact' asocia una nota por id, 'delete' borra la ficha (no las notas)."
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "Nombre canónico de la persona (para upsert/get/delete)."
+                    },
+                    "alias": {
+                        "type": "string",
+                        "description": "Alias, apodo o vínculo ('Ana', 'mi hija') para resolver la ficha."
+                    },
+                    "relationship": {
+                        "type": "string",
+                        "description": "Vínculo: hija, hijo, pareja, madre, amigo... Se registra automaticamente como alias 'mi <vínculo>'."
+                    },
+                    "aliases": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Alias adicionales de la persona."
+                    },
+                    "fields": {
+                        "type": "object",
+                        "description": "Campos tipados: phone (E.164), birthday (YYYY-MM-DD o --MM-DD), email, address, etc."
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "Notas libres de la ficha."
+                    },
+                    "merge_by": {
+                        "type": "string",
+                        "description": "Alias/vínculo/nombre por el que se debe resolver la fusión en 'upsert'."
+                    },
+                    "field": {
+                        "type": "string",
+                        "description": "Campo a actualizar en 'set_field' (phone, birthday, email...)."
+                    },
+                    "value": {
+                        "type": "string",
+                        "description": "Valor del campo en 'set_field'."
+                    },
+                    "fact_id": {
+                        "type": ["string", "integer"],
+                        "description": "ID de una nota existente de [MEMORIA A LARGO PLAZO] para 'link_fact'."
+                    },
+                    "confirm": {
+                        "type": "boolean",
+                        "description": "Confirmación explícita para 'delete' (por defecto se respeta la acción del modelo)."
+                    }
+                },
+                "required": ["action"]
             }),
         }
     }
@@ -979,6 +1056,36 @@ impl ToolRegistry {
         }
     }
 
+    fn manage_users() -> ToolDefinition {
+        ToolDefinition {
+            name: "manage_users",
+            description: "Manage system sub-users and permissions (Owner account only). Can list users, create a sub-user account, reset a sub-user password, update sub-user notes/permissions, or delete a sub-user.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["list", "create", "reset_password", "set_permissions", "delete"],
+                        "description": "Action to perform on sub-user accounts."
+                    },
+                    "username": {
+                        "type": "string",
+                        "description": "Sub-user username (lowercase ASCII letters, digits, '_' or '-')."
+                    },
+                    "password": {
+                        "type": "string",
+                        "description": "Optional password when creating (at least 6 characters; omit for temporary passphrase), or required for reset_password."
+                    },
+                    "permissions": {
+                        "type": "string",
+                        "description": "Optional permissions/access scope notes for the sub-user (e.g. 'chat y recordatorios')."
+                    }
+                },
+                "required": ["action"]
+            }),
+        }
+    }
+
     // --- CORE-277: Web search for specialists ---
 
     fn web_search() -> ToolDefinition {
@@ -1055,10 +1162,11 @@ mod tests {
     fn test_chat_agent_gets_only_spawn() {
         // CORE-243: ChatAgent no tiene agent_id, por lo que query_agent y report
         // fallarían en SyscallExecutor. Solo recibe spawn_agent, answer_supervisor (CORE-263),
-        // get_project_ledger (CORE-272), get_agent_status (CORE-289) y las 4 tools personales (CORE-375).
+        // get_project_ledger (CORE-272), get_agent_status (CORE-289), las 4 tools
+        // personales (CORE-375) y manage_people (CORE-420).
         let role = AgentRole::ChatAgent;
         let tools = ToolRegistry::tools_for(&role, &ProviderKind::Groq);
-        assert_eq!(tools.len(), 13);
+        assert_eq!(tools.len(), 15);
         let names: Vec<&str> = tools
             .iter()
             .map(|t| t["function"]["name"].as_str().unwrap())
@@ -1073,9 +1181,11 @@ mod tests {
         assert!(names.contains(&"log_expense_or_entry"));
         assert!(names.contains(&"query_ledger"));
         assert!(names.contains(&"remember_fact"));
+        assert!(names.contains(&"manage_people"));
         assert!(names.contains(&"manage_reminder"));
         assert!(names.contains(&"manage_google_calendar"));
         assert!(names.contains(&"manage_whatsapp"));
+        assert!(names.contains(&"manage_users"));
         assert!(
             !names.contains(&"query_agent"),
             "ChatAgent no debe recibir query_agent"

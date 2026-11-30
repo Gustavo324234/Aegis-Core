@@ -634,6 +634,9 @@ function Wait-AndShow {
         Write-Host ""
         Write-Host "  Siguiente paso: Abre http://localhost:$AEGIS_HTTP_PORT en tu navegador" -ForegroundColor Green
         Write-Host "  para completar la configuracion rapida en 1 solo paso." -ForegroundColor Green
+        if (-not $Silent) {
+            try { Start-Process "http://localhost:$AEGIS_HTTP_PORT" -ErrorAction SilentlyContinue } catch {}
+        }
     } else {
         Write-Host "  [!] Aegis no respondio en 30s." -ForegroundColor Yellow
         Write-Host "      Abre una terminal nueva y ejecuta: aegis diag" -ForegroundColor DarkGray
