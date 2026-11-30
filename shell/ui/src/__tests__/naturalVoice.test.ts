@@ -30,12 +30,21 @@ describe('naturalVoice backend neural playback & fallback', () => {
 
     it('requests /api/siren/tts, tracks isSpeakingNow, and revokes object URL on stopSpeaking', async () => {
         const audioBlob = new Blob([new Uint8Array([0xff, 0xfb, 0x90, 0x00])], { type: 'audio/mpeg' });
-        const fetchMock = vi.fn().mockResolvedValue(new Response(audioBlob, { status: 200 }));
+        const fetchMock = vi.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            blob: vi.fn().mockResolvedValue(audioBlob),
+        } as unknown as Response);
         vi.stubGlobal('fetch', fetchMock);
 
         const createObjectURL = vi.fn().mockReturnValue('blob:mock-audio-1');
         const revokeObjectURL = vi.fn();
-        vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
+        const OriginalURL = globalThis.URL;
+        class MockUrl extends OriginalURL {
+            static createObjectURL = createObjectURL;
+            static revokeObjectURL = revokeObjectURL;
+        }
+        vi.stubGlobal('URL', MockUrl);
 
         let createdAudio: {
             onended: (() => void) | null;
@@ -66,6 +75,7 @@ describe('naturalVoice backend neural playback & fallback', () => {
         await vi.waitFor(() => {
             expect(fetchMock).toHaveBeenCalledTimes(1);
             expect(createdAudio).not.toBeNull();
+            expect(createdAudio!.onended).toBeTypeOf('function');
         });
 
         expect(fetchMock).toHaveBeenCalledWith(
@@ -91,10 +101,12 @@ describe('naturalVoice backend neural playback & fallback', () => {
     it('falls back gracefully to speechSynthesis when backend TTS fails', async () => {
         const fetchMock = vi.fn().mockResolvedValue(new Response('Upstream error', { status: 502 }));
         vi.stubGlobal('fetch', fetchMock);
-        vi.stubGlobal('URL', {
-            createObjectURL: vi.fn(),
-            revokeObjectURL: vi.fn(),
-        });
+        const OriginalURL = globalThis.URL;
+        class MockUrl extends OriginalURL {
+            static createObjectURL = vi.fn();
+            static revokeObjectURL = vi.fn();
+        }
+        vi.stubGlobal('URL', MockUrl);
         vi.stubGlobal('Audio', class {} as unknown as typeof Audio);
 
         const speakMock = vi.fn((utt: { onend?: () => void }) => {
