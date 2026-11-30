@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.35.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.34.0...shell-ui-v1.35.0) (2026-11-30)
+
+
+### Features
+
+* **core:** directorio de personas y cierre de QA del sandbox (CORE-420..427) ([#392](https://github.com/Gustavo324234/Aegis-Core/issues/392)) ([01c859e](https://github.com/Gustavo324234/Aegis-Core/commit/01c859e30215e779b2f0e69c0b03996b6e85b0b1))
+
 ## [1.34.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.33.0...shell-ui-v1.34.0) (2026-11-27)
 
 
