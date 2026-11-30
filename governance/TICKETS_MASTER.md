@@ -28,7 +28,7 @@
 | EPIC 62 | Cognitive Efficiency, Adaptive Intelligence & 2026 Model Matrix | ✅ Completa | 100% (5/5) |
 | EPIC 63 | Hands-Free Voice Biometrics, Dynamic Wake-Word & Native Assistant | ✅ Completa | 100% (6/6) |
 | EPIC 64 | Directorio de Personas y Memoria Relacional | 🚧 En Curso | 50% (0/1 Done) |
-| EPIC 65 | Cierre de QA del Sandbox y App Móvil | 🚧 En Curso | 22% (2/9 Done) |
+| EPIC 65 | Cierre de QA del Sandbox y App Móvil | 🚧 En Curso | 33% (3/9 Done) |
 
 ## EPIC 49 — Cognitive Loop
 
@@ -368,7 +368,7 @@
 | CORE-426 | chore | Regla de Firewall de Windows para el sandbox LAN (QA-11) | 🚧 In Progress | Alta | DevOps + Usuario (aprobación UAC) |
 | CORE-427 | fix | Cierre de QA en vivo del sandbox: prompt, owner keys, agradecimientos y accesos (QA-3/4/6/7/8/9) | ✅ Done | Alta | Kernel Engineer + Shell Engineer |
 | CORE-428 | chore | Blindar `.gitignore` contra chats, tenants, keys y snapshots de QA | ✅ Done | Alta | DevOps |
-| CORE-429 | fix | Reparar CI de UI (Node 22 y mocks deterministas de TTS neural) | 🚧 In Progress | Alta | Shell Engineer + DevOps |
+| CORE-429 | fix | Reparar CI de UI (Node 22 y mocks deterministas de TTS neural) | ✅ Done | Alta | Shell Engineer + DevOps |
 
 ---
 
