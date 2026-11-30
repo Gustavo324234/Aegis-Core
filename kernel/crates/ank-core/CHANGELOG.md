@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.91](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.90...ank-core-v0.1.91) (2026-11-30)
+
+
+### Features
+
+* **core:** directorio de personas y cierre de QA del sandbox (CORE-420..427) ([#392](https://github.com/Gustavo324234/Aegis-Core/issues/392)) ([01c859e](https://github.com/Gustavo324234/Aegis-Core/commit/01c859e30215e779b2f0e69c0b03996b6e85b0b1))
+
 ## [0.1.90](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.89...ank-core-v0.1.90) (2026-11-27)
 
 
