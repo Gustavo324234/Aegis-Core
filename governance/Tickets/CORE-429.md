@@ -1,7 +1,7 @@
 # CORE-429: Reparar CI de UI (Node 22 y mocks deterministas de TTS neural)
 
 - **Tipo:** fix
-- **Estado:** 🚧 In Progress
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 65 — Cierre de QA del Sandbox y App Móvil
 - **Asignado a:** Shell Engineer + DevOps
@@ -34,12 +34,12 @@ Los jobs `Mobile App — tsc + lint` y `Rust — fmt + clippy + test + audit` ta
 
 ## Acceptance Criteria
 
-- [ ] Los seis checks del PR #392 pasan en GitHub.
-- [ ] El reporter de Vitest ya no falla con `Map.groupBy is not a function`.
-- [ ] Clippy ya no reporta los hallazgos de `expect_used` en `ank-core` ni en `ank-http`.
-- [ ] `cargo-deny` pasa con `RUSTSEC-2026-0620` mitigado y documentado.
-- [ ] El anti-drift de gobernanza queda alineado (`sync_tickets_master.py --report` → 261/261).
-- [ ] No se ejecutaron tests ni builds locales; la validación se hace en GitHub.
+- [x] Los seis checks del PR #392 pasan en GitHub.
+- [x] El reporter de Vitest ya no falla con `Map.groupBy is not a function`.
+- [x] Clippy ya no reporta los hallazgos de `expect_used` en `ank-core` ni en `ank-http`.
+- [x] `cargo-deny` pasa con `RUSTSEC-2026-0620` mitigado y documentado.
+- [x] El anti-drift de gobernanza queda alineado (`sync_tickets_master.py --report` → 261/261).
+- [x] No se ejecutaron tests ni builds locales; la validación se hace en GitHub.
 
 ## Notas
 
@@ -48,3 +48,4 @@ Los jobs `Mobile App — tsc + lint` y `Rust — fmt + clippy + test + audit` ta
 - La refactorización de SHA-256 mantiene los mismos valores del schedule; solo cambia el contenedor (`[u32; 64]` en lugar de `Vec<u32>`).
 - La redacción de secretos conserva la semántica de las tres regex originales: `setup_token=` hasta `&`, espacio, `"` o `'`; `cst_` con al menos un carácter `[A-Za-z0-9_-]`; `sk-` con al menos ocho.
 - `RUSTSEC-2026-0620` no se resuelve con `cargo update`: `curve25519-dalek 5.1.0` es el único parche y rompe los requisitos `^4` de `ed25519-dalek 2.x` y `x25519-dalek 2.x`.
+- Validación final en GitHub con `d648ef6`: los seis checks en ✅ y PR #392 con `mergeable: true`, `mergeable_state: clean`.
