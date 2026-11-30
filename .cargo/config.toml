@@ -13,6 +13,20 @@
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-L", "native=C:\\Program Files\\OpenSSL-Win64\\lib\\VC\\x64\\MD"]
 
+# CORE-429 / RUSTSEC-2026-0620:
+# curve25519-dalek 4.1.3 solo es vulnerable cuando se selecciona el backend
+# AVX-512. En la serie 4.x ese backend es nightly-only (o requiere
+# target_feature=+avx512ifma,+avx512vl), así que los builds estables nunca lo
+# usan. Forzamos `serial` para que tampoco pueda activarse con
+# `-C target-cpu=native` en equipos con AVX-512. Se declara el cfg para que
+# `-D warnings` no lo trate como `unexpected_cfgs`.
+[target.x86_64-unknown-linux-gnu]
+rustflags = [
+    "--cfg",
+    "curve25519_dalek_backend=\"serial\"",
+    "--check-cfg=cfg(curve25519_dalek_backend,values(\"serial\",\"fiat\",\"simd\",\"unstable_avx512\",\"avx512\"))",
+]
+
 [env]
 CMAKE_POLICY_VERSION_MINIMUM               = "3.5"
 X86_64_PC_WINDOWS_MSVC_OPENSSL_NO_VENDOR   = "1"
