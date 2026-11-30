@@ -127,6 +127,17 @@ impl MasterEnclave {
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
             .context("Failed to checkpoint WAL after schema init")?;
 
+        // CORE-419: Idempotently promote legacy single-user quick_personal_setup tenant
+        // (where master_admin='admin' was created automatically) to 'owner'.
+        let _ = conn.execute(
+            "UPDATE tenants
+             SET role = 'owner'
+             WHERE tenant_id = (SELECT tenant_id FROM tenants ORDER BY created_at ASC LIMIT 1)
+               AND NOT EXISTS (SELECT 1 FROM tenants WHERE role = 'owner')
+               AND EXISTS (SELECT 1 FROM master_admin WHERE username = 'admin')",
+            [],
+        );
+
         Ok(())
     }
 
@@ -371,6 +382,82 @@ impl MasterEnclave {
             tenant_id, next_port
         );
         Ok(next_port)
+    }
+
+    /// CORE-419: Creates the primary unified `owner` tenant (password_must_change = 0).
+    pub async fn create_owner_tenant(
+        &self,
+        tenant_id: &str,
+        passphrase_sha256: &str,
+    ) -> Result<u32> {
+        use anyhow::Context;
+        let hash = Self::hash_password_async(passphrase_sha256.to_string())
+            .await
+            .context("Failed to hash passphrase")?;
+
+        let conn = self.connection.lock().await;
+        let mut stmt = conn.prepare("SELECT MAX(network_port) FROM tenants")?;
+        let max_port: Option<u32> = stmt.query_row([], |row| row.get(0)).unwrap_or(Some(50051));
+
+        let next_port = if let Some(p) = max_port {
+            if p >= 50052 {
+                p + 1
+            } else {
+                50052
+            }
+        } else {
+            50052
+        };
+
+        conn.execute(
+            "INSERT INTO tenants (tenant_id, username, role, network_port, password_must_change, password_hash)
+             VALUES (?1, ?1, 'owner', ?2, 0, ?3)",
+            rusqlite::params![tenant_id, next_port, hash],
+        )
+        .with_context(|| format!("Failed to create owner tenant {}", tenant_id))?;
+
+        info!(
+            "Created owner tenant {} assigned to port {}",
+            tenant_id, next_port
+        );
+        Ok(next_port)
+    }
+
+    /// Returns the role string stored for `tenant_id` in `tenants`, if present.
+    pub async fn get_tenant_role(&self, tenant_id: &str) -> Result<Option<String>> {
+        let conn = self.connection.lock().await;
+        match conn.query_row(
+            "SELECT role FROM tenants WHERE tenant_id = ?1 LIMIT 1",
+            [tenant_id],
+            |row| row.get::<_, String>(0),
+        ) {
+            Ok(role) => Ok(Some(role)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(anyhow::anyhow!("Failed to read tenant role: {}", e)),
+        }
+    }
+
+    /// Returns true if `tenant_id` has role `'owner'` OR is in `master_admin`.
+    pub async fn is_owner_or_master(&self, tenant_id: &str) -> Result<bool> {
+        let conn = self.connection.lock().await;
+        let is_owner: bool = conn
+            .query_row(
+                "SELECT 1 FROM tenants WHERE tenant_id = ?1 AND role = 'owner' LIMIT 1",
+                [tenant_id],
+                |_| Ok(true),
+            )
+            .unwrap_or(false);
+        if is_owner {
+            return Ok(true);
+        }
+        let is_master: bool = conn
+            .query_row(
+                "SELECT 1 FROM master_admin WHERE username = ?1 LIMIT 1",
+                [tenant_id],
+                |_| Ok(true),
+            )
+            .unwrap_or(false);
+        Ok(is_master)
     }
 
     pub async fn reset_tenant_password(

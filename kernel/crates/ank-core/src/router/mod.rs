@@ -36,6 +36,9 @@ pub struct RoutingDecision {
     pub api_url: String,
     pub api_key: String,
     pub key_id: Option<String>,
+    /// CORE-422: effective tool-use capability of the selected model, so the
+    /// CHAL can log it and never assume a degraded model can call tools.
+    pub supports_tools: bool,
     pub fallback_chain: Vec<FallbackDecision>,
 }
 
@@ -47,6 +50,9 @@ pub struct FallbackDecision {
     pub api_url: String,
     pub api_key: String,
     pub key_id: Option<String>,
+    /// CORE-422: tool-capable fallbacks are preferred (and non-capable ones
+    /// skipped) when the turn has active ChatAgent tools.
+    pub supports_tools: bool,
 }
 
 /// Key for the sticky-routing cache. Identifies the conversation intent —
@@ -249,6 +255,10 @@ impl CognitiveRouter {
         let model_pref = pcb.model_pref;
         let tenant_id = pcb.tenant_id.as_deref().unwrap_or("default");
         let has_exclusions = excluded_models.is_some_and(|s| !s.is_empty());
+        // CORE-422: a tool-enabled Chat turn must not fall back to a model
+        // that cannot emit tool_calls. Reuse the CHAL's tool selector so the
+        // router and the ReAct loop agree on what "tools active" means.
+        let needs_tools = crate::chal::chat_turn_requires_tools(pcb);
 
         // CORE-FIX (B4): If we have a recent sticky decision for this exact
         // intent and no model_override was forced, reuse it. Keeps a
@@ -279,7 +289,15 @@ impl CognitiveRouter {
                         }
                         None => true,
                     };
+                    // CORE-422: a decision cached by a non-tool turn may point
+                    // at a text-only model/chain. A tool-enabled turn must
+                    // recompute instead of inheriting a 429 fallback that
+                    // cannot call `manage_whatsapp`.
+                    let sticky_tools_ok = !needs_tools
+                        || (decision.supports_tools
+                            && decision.fallback_chain.iter().all(|f| f.supports_tools));
                     if key_healthy
+                        && sticky_tools_ok
                         && !self
                             .tracker
                             .is_provider_circuit_open(&decision.provider)
@@ -365,7 +383,12 @@ impl CognitiveRouter {
                         }
                         let fb_refs: Vec<&ModelEntry> = healthy_fallbacks.iter().collect();
                         let fallback_chain = self
-                            .build_fallback_chain(&entry.provider, &fb_refs, tenant_id)
+                            .build_fallback_chain(
+                                &entry.provider,
+                                &fb_refs,
+                                tenant_id,
+                                needs_tools,
+                            )
                             .await;
                         return Ok(RoutingDecision {
                             model_id: bare_model_id(&entry.model_id, &effective_provider),
@@ -378,6 +401,7 @@ impl CognitiveRouter {
                             ),
                             api_key: key.api_key.clone(),
                             key_id: Some(key.key_id.clone()),
+                            supports_tools: entry.effective_supports_tools(),
                             fallback_chain,
                         });
                     } else {
@@ -532,9 +556,19 @@ impl CognitiveRouter {
         }
 
         if !skipped_by_breaker.is_empty() {
+            let sample: Vec<&str> = skipped_by_breaker
+                .iter()
+                .take(6)
+                .map(|s| s.as_str())
+                .collect();
             warn!(
-                skipped = ?skipped_by_breaker,
+                skipped_count = skipped_by_breaker.len(),
+                sample = ?sample,
                 "CMR: skipped models whose provider or model circuit is open"
+            );
+            tracing::debug!(
+                skipped = ?skipped_by_breaker,
+                "CMR: full list of circuit-skipped models"
             );
         }
 
@@ -648,6 +682,7 @@ impl CognitiveRouter {
                 routing_policy: pcb.routing_policy,
                 chat_complexity: pcb.chat_complexity,
                 outcomes: self.outcomes_merged_for_task(&entry, task_type).await,
+                needs_tools,
             };
             let base = self.compute_score(&entry, task_type, &ctx);
             // Soft penalty: multiply by sqrt(capacity) so a model at 50% headroom
@@ -675,6 +710,15 @@ impl CognitiveRouter {
 
         // Sort by adjusted score descending
         scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+
+        // CORE-422: on a tool-enabled turn a tool-capable model wins even if a
+        // cheaper conversational model scored higher. Stable sort preserves
+        // the CMR order inside each group; if NO candidate supports tools we
+        // keep the original ranking instead of failing the turn (graceful
+        // degradation — the CHAL still sends the tool definitions in the prompt).
+        if needs_tools && scored.iter().any(|(_, e)| e.effective_supports_tools()) {
+            scored.sort_by_key(|(_, e)| !e.effective_supports_tools());
+        }
 
         // Step 5: Resolve key for the primary candidate and record the request.
         let (_, primary) = &scored[0];
@@ -711,7 +755,7 @@ impl CognitiveRouter {
         };
         let fallback_refs: Vec<&ModelEntry> = scored.iter().skip(1).map(|(_, e)| e).collect();
         let fallback_chain = self
-            .build_fallback_chain(&primary_provider, &fallback_refs, tenant_id)
+            .build_fallback_chain(&primary_provider, &fallback_refs, tenant_id, needs_tools)
             .await;
 
         let api_model_id = bare_model_id(&primary.model_id, &primary_effective_provider);
@@ -726,6 +770,12 @@ impl CognitiveRouter {
             .map(|(score, e)| (e.model_id.clone(), (*score * 1000.0).round() / 1000.0))
             .collect();
         let fallback_ids: Vec<String> = fallback_chain.iter().map(|f| f.model_id.clone()).collect();
+        // CORE-422: make tool capability observable for QA-2 — after a 429 we
+        // need to prove the fallback that answered had `supports_tools=true`.
+        let fallback_tools: Vec<(String, bool)> = fallback_chain
+            .iter()
+            .map(|f| (f.model_id.clone(), f.supports_tools))
+            .collect();
         info!(
             catalog_id = %primary.model_id,
             api_model_id = %api_model_id,
@@ -733,9 +783,12 @@ impl CognitiveRouter {
             task_type = ?task_type,
             model_pref = ?effective_pref,
             tenant = %tenant_id,
+            needs_tools = %needs_tools,
+            supports_tools = %primary.effective_supports_tools(),
             candidates_considered = scored.len(),
             top3 = ?top_breakdown,
             fallback_chain = ?fallback_ids,
+            fallback_supports_tools = ?fallback_tools,
             "CognitiveRouter: routing decision"
         );
 
@@ -751,6 +804,7 @@ impl CognitiveRouter {
             ),
             api_key: primary_key.api_key.clone(),
             key_id: Some(primary_key.key_id.clone()),
+            supports_tools: primary.effective_supports_tools(),
             fallback_chain,
         };
 
@@ -784,8 +838,16 @@ impl CognitiveRouter {
         primary_provider: &str,
         candidates: &[&ModelEntry],
         tenant_id: &str,
+        requires_tools: bool,
     ) -> Vec<FallbackDecision> {
         let mut ordered: Vec<&ModelEntry> = candidates.to_vec();
+        // CORE-422: skip tool-incapable candidates on tool-enabled turns, but
+        // only when a tool-capable alternative exists — otherwise degrade
+        // gracefully and let the CHAL keep the definitions in the prompt.
+        let has_tool_capable = ordered.iter().any(|e| e.effective_supports_tools());
+        if requires_tools && has_tool_capable {
+            ordered.retain(|e| e.effective_supports_tools());
+        }
         ordered.sort_by_key(|e| e.provider == primary_provider);
 
         let mut fallback_chain: Vec<FallbackDecision> = Vec::new();
@@ -822,6 +884,7 @@ impl CognitiveRouter {
                 api_url,
                 api_key: fb_key.api_key.clone(),
                 key_id: Some(fb_key.key_id.clone()),
+                supports_tools: entry.effective_supports_tools(),
             });
         }
         fallback_chain
@@ -1563,6 +1626,7 @@ mod tests {
             routing_policy: RoutingPolicy::Balanced,
             chat_complexity: ChatComplexity::Standard,
             outcomes: ModelOutcomes::default(),
+            needs_tools: false,
         };
 
         // 1. Scoring for Chat with short prompt (no penalty)
@@ -1576,6 +1640,7 @@ mod tests {
             routing_policy: RoutingPolicy::Balanced,
             chat_complexity: ChatComplexity::Quick,
             outcomes: ModelOutcomes::default(),
+            needs_tools: false,
         };
         let score_light = router.compute_score(&entry_1b, TaskType::Chat, &ctx_light);
 
@@ -1594,6 +1659,7 @@ mod tests {
             routing_policy: RoutingPolicy::Balanced,
             chat_complexity: ChatComplexity::DeepReasoning,
             outcomes: ModelOutcomes::default(),
+            needs_tools: false,
         };
         let score_complex_prompt = router.compute_score(&entry_1b, TaskType::Chat, &ctx_complex);
 
@@ -1628,6 +1694,7 @@ mod tests {
             routing_policy: RoutingPolicy::CostOptimized,
             chat_complexity: ChatComplexity::Quick,
             outcomes: ModelOutcomes::default(),
+            needs_tools: false,
         };
 
         let s_flash = router.compute_score(&flash, TaskType::Chat, &ctx);
@@ -1734,6 +1801,7 @@ mod tests {
             routing_policy: RoutingPolicy::CostOptimized,
             chat_complexity: ChatComplexity::Standard,
             outcomes: ModelOutcomes::default(),
+            needs_tools: false,
         };
 
         let score_exp_cost = router.compute_score(&expensive, TaskType::Code, &ctx_cost);
@@ -1754,6 +1822,7 @@ mod tests {
             routing_policy: RoutingPolicy::QualityOptimized,
             chat_complexity: ChatComplexity::Standard,
             outcomes: ModelOutcomes::default(),
+            needs_tools: false,
         };
 
         let score_exp_qual = router.compute_score(&expensive, TaskType::Code, &ctx_quality);
@@ -1948,6 +2017,7 @@ mod tests {
             routing_policy: RoutingPolicy::Balanced,
             chat_complexity: ChatComplexity::Standard,
             outcomes,
+            needs_tools: false,
         };
 
         let stable =
@@ -2050,6 +2120,7 @@ mod tests {
             routing_policy: RoutingPolicy::Balanced,
             chat_complexity: ChatComplexity::Standard,
             outcomes: ModelOutcomes::default(),
+            needs_tools: false,
         };
 
         let code_healthy = router.compute_score(&healthy, TaskType::Code, &ctx);
@@ -2419,6 +2490,186 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// CORE-422: the router's tool signal must agree with the CHAL selector —
+    /// a WhatsApp request must be classified as tool-enabled while a greeting
+    /// must not be, otherwise the 429 fallback can silently lose its schemas.
+    #[test]
+    fn test_chat_turn_requires_tools_signal() {
+        let whatsapp = PCB::new(
+            "qa2".to_string(),
+            5,
+            "Mandale un mensaje por WhatsApp a Ana diciéndole que llegué.".to_string(),
+        );
+        assert!(crate::chal::chat_turn_requires_tools(&whatsapp));
+
+        let greeting = PCB::new("qa2".to_string(), 5, "hola, ¿cómo estás?".to_string());
+        assert!(!crate::chal::chat_turn_requires_tools(&greeting));
+    }
+
+    /// CORE-422: Chat scoring used to ignore tool-use completely, so a cheap
+    /// text-only model could outrank the fallback that can emit tool_calls.
+    #[tokio::test]
+    async fn test_chat_tool_turn_prefers_tool_capable_score() -> anyhow::Result<()> {
+        let catalog = Arc::new(ModelCatalog::load_bundled_with_profile(
+            ModelProfile::Hybrid,
+        )?);
+        let router = CognitiveRouter::new(catalog, Arc::new(KeyPool::new(Arc::new(NoopPersistor))));
+        let capable = router.catalog_find("openai/gpt-oss-120b").await.unwrap();
+        let mut text_only = capable.clone();
+        text_only.supports_tools = false;
+        text_only.tool_use_support = ToolUseSupport::Degraded;
+
+        let ctx = ScoreCtx {
+            prompt: "Mandale un WhatsApp a Ana",
+            max_cost: 0.0,
+            max_latency: 1000.0,
+            observed_latency: None,
+            recent_errors: 0,
+            estimated_tokens: 10,
+            routing_policy: RoutingPolicy::Balanced,
+            chat_complexity: ChatComplexity::Standard,
+            outcomes: ModelOutcomes::default(),
+            needs_tools: true,
+        };
+
+        let capable_score = router.compute_score(&capable, TaskType::Chat, &ctx);
+        let text_only_score = router.compute_score(&text_only, TaskType::Chat, &ctx);
+        assert!(
+            capable_score > text_only_score * 10.0,
+            "tool-capable model must dominate a tool-enabled Chat turn ({} vs {})",
+            capable_score,
+            text_only_score
+        );
+        Ok(())
+    }
+
+    /// CORE-422: a tool-enabled 429 fallback chain must never contain a model
+    /// whose effective tool support was degraded, as long as a capable one is
+    /// available. With no capable candidate we degrade gracefully instead of
+    /// failing the turn.
+    #[tokio::test]
+    async fn test_fallback_chain_filters_tool_incapable_models() -> anyhow::Result<()> {
+        let catalog = Arc::new(ModelCatalog::load_bundled_with_profile(
+            ModelProfile::Hybrid,
+        )?);
+        let key_pool = Arc::new(KeyPool::new(Arc::new(NoopPersistor)));
+        key_pool
+            .add_global_key(ApiKeyEntry {
+                key_id: "qa2-groq".to_string(),
+                provider: "groq".to_string(),
+                api_key: "gsk-qa2".to_string(),
+                api_url: None,
+                label: None,
+                is_active: true,
+                rate_limited_until: None,
+                active_models: None,
+                is_free_tier: true,
+            })
+            .await?;
+        let router = CognitiveRouter::new(catalog, key_pool);
+
+        let capable = router.catalog_find("openai/gpt-oss-120b").await.unwrap();
+        let mut incapable = capable.clone();
+        incapable.model_id = "fake/text-only".to_string();
+        incapable.supports_tools = false;
+        incapable.tool_use_support = ToolUseSupport::Degraded;
+
+        let candidates = vec![&incapable, &capable];
+        let chain = router
+            .build_fallback_chain("openai", &candidates, "default", true)
+            .await;
+        assert_eq!(chain.len(), 1);
+        assert_eq!(chain[0].model_id, "openai/gpt-oss-120b");
+        assert!(
+            chain[0].supports_tools,
+            "QA-2 fallback must report effective tool-use capability"
+        );
+
+        let only_incapable = vec![&incapable];
+        let degraded_chain = router
+            .build_fallback_chain("openai", &only_incapable, "default", true)
+            .await;
+        assert_eq!(
+            degraded_chain.len(),
+            1,
+            "no tool-capable candidate must degrade gracefully, not drop the fallback"
+        );
+        assert!(!degraded_chain[0].supports_tools);
+        Ok(())
+    }
+
+    /// CORE-422: a cached decision from a plain-text turn must not be reused
+    /// when the next turn in the same conversation activates tools.
+    #[tokio::test]
+    async fn test_tool_turn_evicts_sticky_text_only_decision() -> anyhow::Result<()> {
+        let catalog = Arc::new(ModelCatalog::load_bundled_with_profile(
+            ModelProfile::Hybrid,
+        )?);
+        let key_pool = Arc::new(KeyPool::new(Arc::new(NoopPersistor)));
+        key_pool
+            .add_global_key(ApiKeyEntry {
+                key_id: "qa2-sticky-groq".to_string(),
+                provider: "groq".to_string(),
+                api_key: "gsk-qa2-sticky".to_string(),
+                api_url: None,
+                label: None,
+                is_active: true,
+                rate_limited_until: None,
+                active_models: Some(vec!["openai/gpt-oss-120b".to_string()]),
+                is_free_tier: true,
+            })
+            .await?;
+        let router = CognitiveRouter::new(catalog, key_pool);
+
+        let mut pcb = PCB::new(
+            "qa2-sticky".to_string(),
+            5,
+            "Enviá un mensaje por WhatsApp a Ana.".to_string(),
+        );
+        pcb.tenant_id = Some("qa2-sticky".to_string());
+        pcb.conversation_id = Some("conv-qa2".to_string());
+        pcb.task_type = TaskType::Chat;
+        pcb.model_pref = ModelPreference::CloudOnly;
+
+        let sticky_key = StickyKey {
+            tenant_id: "qa2-sticky".to_string(),
+            conversation_id: pcb.conversation_id.clone(),
+            task_type: TaskType::Chat,
+            chat_complexity: pcb.chat_complexity,
+            model_pref: ModelPreference::CloudOnly,
+        };
+        router
+            .sticky
+            .write()
+            .await
+            .insert(
+                sticky_key,
+                (
+                    Instant::now(),
+                    RoutingDecision {
+                        model_id: "text-only".to_string(),
+                        provider: "groq".to_string(),
+                        api_url: "https://api.groq.com/openai/v1/chat/completions".to_string(),
+                        api_key: "stale".to_string(),
+                        key_id: None,
+                        supports_tools: false,
+                        fallback_chain: Vec::new(),
+                    },
+                ),
+            );
+
+        let decision = router.decide(&pcb).await?;
+        assert_ne!(
+            decision.model_id, "text-only",
+            "tool turn must recompute instead of reusing a text-only sticky decision"
+        );
+        assert!(
+            decision.supports_tools,
+            "recomputed tool turn must land on a tool-capable model"
+        );
         Ok(())
     }
 }

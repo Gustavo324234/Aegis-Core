@@ -1,11 +1,12 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Settings, X, Save, Cpu, Volume2, Globe, Check, Loader2, Sparkles, Shield, Server, Zap, Box, Cloud, Terminal, Activity, Info, Search, RefreshCw, Copy, FileText, Trash2, TrendingUp, Play, Square, Upload } from 'lucide-react';
+import { Settings, X, Save, Cpu, Globe, Check, Loader2, Sparkles, Shield, Server, Zap, Box, Terminal, Activity, Info, Search, RefreshCw, Copy, FileText, Trash2, Play, Square, Upload, ChevronDown, ChevronUp, QrCode, LogOut, Mic, Cloud, Users, UserPlus, Key } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore } from '../store/useAegisStore';
 import { useTranslation } from '../i18n';
 import { PROVIDER_PRESETS, ProviderType } from '../constants/enginePresets';
 import TenantKeyManager from './RouterConfig/TenantKeyManager';
+import GlobalKeyManager from './RouterConfig/GlobalKeyManager';
 import UserPasswordChange from './UserPasswordChange';
 import ConnectedAccountsTab from './ConnectedAccountsTab';
 import TrainingPanel from './TrainingPanel';
@@ -13,6 +14,7 @@ import SirenConfigTab from './SirenConfigTab';
 import { AssistantAvatar } from './AssistantAvatar';
 import { AVATAR_PRESETS } from '../constants/avatarPresets';
 import {
+    NEURAL_VOICES,
     VOICE_STYLE_PRESETS,
     loadVoicePrefs,
     saveVoicePrefs,
@@ -23,21 +25,23 @@ import {
     VoiceGender,
 } from '../audio/naturalVoice';
 
+const ConnectionQR = lazy(() =>
+    import('./ConnectionQR').then((m) => ({ default: m.ConnectionQR })),
+);
+
 interface SettingsPanelProps {
     onClose: () => void;
     tenantId: string;
     sessionKey: string;
 }
 
-type TabId = 'perfil' | 'motor' | 'voz' | 'logs' | 'cuenta' | 'entrenamiento';
+type TabId = 'perfil' | 'motor' | 'cuenta' | 'sistema';
 
 const TABS = (t: (key: string) => string): { id: TabId; label: string; icon: React.ReactNode }[] => [
-    { id: 'perfil', label: t('tab_persona'), icon: <Sparkles className="w-4 h-4" /> },
+    { id: 'perfil', label: t('tab_assistant'), icon: <Sparkles className="w-4 h-4" /> },
     { id: 'motor', label: t('tab_motor'), icon: <Cpu className="w-4 h-4" /> },
-    { id: 'entrenamiento', label: 'Entrenamiento', icon: <TrendingUp className="w-4 h-4" /> },
-    { id: 'voz', label: t('tab_voz'), icon: <Volume2 className="w-4 h-4" /> },
-    { id: 'logs', label: t('tab_logs'), icon: <Terminal className="w-4 h-4" /> },
-    { id: 'cuenta', label: 'Cuenta', icon: <Globe className="w-4 h-4" /> },
+    { id: 'cuenta', label: t('tab_account'), icon: <Globe className="w-4 h-4" /> },
+    { id: 'sistema', label: t('tab_system'), icon: <Terminal className="w-4 h-4" /> },
 ];
 
 interface PersonaData {
@@ -89,11 +93,13 @@ const PERSONALITY_CHIPS = [
 ];
 
 const PersonaTab: React.FC<{ tenantId: string; sessionKey: string }> = ({ tenantId, sessionKey }) => {
-    const { t } = useTranslation();
+    const { t, lang } = useTranslation();
     const fetchAgentName = useAegisStore((s) => s.fetchAgentName);
+    const wakePhrase = useAegisStore((s) => s.wakePhrase);
     const [persona, setPersona] = useState<PersonaData>({ prompt: '', name: '' });
     const [isLoading, setIsLoading] = useState(true);
     const [isSaving, setIsSaving] = useState(false);
+    const [showMicAdvanced, setShowMicAdvanced] = useState(false);
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
     // Estado de Avatar y Tipo de Voz
@@ -441,16 +447,29 @@ const PersonaTab: React.FC<{ tenantId: string; sessionKey: string }> = ({ tenant
                         <option value="">
                             ✨ Selección automática ({voiceGender === 'male' ? 'Mejor voz masculina neural' : 'Mejor voz femenina neural'})
                         </option>
-                        {availableVoices.map((item) => {
-                            const gTag = item.gender === 'male' ? '♂ ' : item.gender === 'female' ? '♀ ' : '';
-                            return (
-                                <option key={item.voice.voiceURI} value={item.voice.voiceURI}>
-                                    {item.isNatural ? '✨ ' : ''}
-                                    {gTag}
-                                    {item.label} [{item.voice.lang}]
-                                </option>
-                            );
-                        })}
+                        <optgroup label="✨ Voces Neurales Naturales (Todos los navegadores)">
+                            {[...NEURAL_VOICES]
+                                .sort((a, b) => (a.gender === voiceGender ? -1 : 1) - (b.gender === voiceGender ? -1 : 1))
+                                .map((v) => (
+                                    <option key={v.id} value={v.id}>
+                                        ✨ {v.gender === 'male' ? '♂ ' : '♀ '}{v.name} — {v.region} [{v.lang}]
+                                    </option>
+                                ))}
+                        </optgroup>
+                        {availableVoices.length > 0 && (
+                            <optgroup label="Voces locales del navegador (Respaldo offline)">
+                                {availableVoices.map((item) => {
+                                    const gTag = item.gender === 'male' ? '♂ ' : item.gender === 'female' ? '♀ ' : '';
+                                    return (
+                                        <option key={`browser:${item.voice.voiceURI}`} value={`browser:${item.voice.voiceURI}`}>
+                                            {item.isNatural ? '✨ ' : ''}
+                                            {gTag}
+                                            {item.label} [{item.voice.lang}]
+                                        </option>
+                                    );
+                                })}
+                            </optgroup>
+                        )}
                     </select>
                 </div>
             </div>
@@ -520,6 +539,33 @@ const PersonaTab: React.FC<{ tenantId: string; sessionKey: string }> = ({ tenant
                     Guardar Personalización
                 </button>
             </div>
+
+            {/* Micrófono, Wake-Word y Biometría (integrados en un único lugar) */}
+            <div className="pt-2 border-t border-white/10">
+                <button
+                    type="button"
+                    onClick={() => setShowMicAdvanced((v) => !v)}
+                    className="w-full p-4 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/10 flex items-center justify-between text-left transition-colors"
+                >
+                    <div className="flex items-center gap-3">
+                        <Mic className="w-4 h-4 text-aegis-cyan shrink-0" />
+                        <div>
+                            <div className="text-xs font-mono font-bold uppercase tracking-wider text-white">
+                                Micrófono, palabra de activación y biometría
+                            </div>
+                            <div className="text-[11px] text-white/45">
+                                Frase &ldquo;{wakePhrase?.trim() || (lang === 'en' ? `Hey ${persona.name.trim() || 'Aegis'}` : `${persona.name.trim() || 'Aegis'} escuchame`)}&rdquo;, manos libres y reconocimiento de tu voz
+                            </div>
+                        </div>
+                    </div>
+                    {showMicAdvanced ? <ChevronUp className="w-4 h-4 text-white/50" /> : <ChevronDown className="w-4 h-4 text-white/50" />}
+                </button>
+                {showMicAdvanced && (
+                    <div className="mt-4">
+                        <SirenConfigTab hideDuplicateVoiceSelector />
+                    </div>
+                )}
+            </div>
         </div>
     );
 };
@@ -534,11 +580,15 @@ interface GlobalProviderEntry {
     active_models?: string[];
 }
 
-const MotorTab: React.FC<{ tenantId: string; sessionKey: string }> = ({ tenantId, sessionKey }) => {
+const MotorTab: React.FC<{ tenantId: string; sessionKey: string; openConnect?: boolean }> = ({ tenantId, sessionKey, openConnect }) => {
     const { t } = useTranslation();
     const { lastRoutingInfo, lastError } = useAegisStore(
         useShallow((s) => ({ lastRoutingInfo: s.lastRoutingInfo, lastError: s.lastError })),
     );
+    const { isOwner, isAdmin } = useAegisStore(
+        useShallow((s) => ({ isOwner: s.isOwner, isAdmin: s.isAdmin })),
+    );
+
     const [globalProviders, setGlobalProviders] = useState<GlobalProviderEntry[]>([]);
     const [agyStatus, setAgyStatus] = useState<{
         sdk_installed: boolean;
@@ -548,6 +598,7 @@ const MotorTab: React.FC<{ tenantId: string; sessionKey: string }> = ({ tenantId
         pending_outbox_count: number;
     } | null>(null);
     const [isTogglingAgy, setIsTogglingAgy] = useState(false);
+    const [showAdvancedAgy, setShowAdvancedAgy] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
 
     const getHeaders = useCallback(() => ({
@@ -651,54 +702,26 @@ const MotorTab: React.FC<{ tenantId: string; sessionKey: string }> = ({ tenantId
                 </p>
             </div>
 
-            {/* CORE-386: Google Antigravity SDK Card */}
-            <div className="p-4 rounded-xl border border-aegis-purple/30 bg-aegis-purple/10 space-y-3">
-                <div className="flex items-start justify-between gap-4">
-                    <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                            <Zap className="w-4 h-4 text-aegis-cyan" />
-                            <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-white">
-                                Google Antigravity SDK (Subagentes y Tareas Complejas)
-                            </h3>
-                            {agyStatus?.sdk_installed ? (
-                                <span className="px-2 py-0.5 rounded-full text-[9px] font-mono bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
-                                    SDK v{agyStatus.version} Detectado
-                                </span>
-                            ) : (
-                                <span className="px-2 py-0.5 rounded-full text-[9px] font-mono bg-amber-500/15 border border-amber-500/30 text-amber-300">
-                                    No detectado
-                                </span>
-                            )}
-                        </div>
-                        <p className="text-[11px] text-white/60 leading-relaxed">
-                            Cuando está activo, tu asistente delega proyectos y subagentes directamente a{' '}
-                            <span className="text-aegis-cyan font-mono">google-antigravity</span>, aprovechando los créditos de tu cuenta de Antigravity en lugar de consumir tokens de tu API de chat.
-                        </p>
-                    </div>
-
-                    <button
-                        type="button"
-                        onClick={handleToggleAgySdk}
-                        disabled={isTogglingAgy}
-                        className={`px-3.5 py-2 rounded-xl border text-xs font-mono font-bold uppercase tracking-wider transition-all shrink-0 ${
-                            agyStatus?.use_antigravity_sdk
-                                ? 'bg-aegis-cyan/20 border-aegis-cyan text-aegis-cyan shadow-[0_0_12px_rgba(0,242,254,0.2)]'
-                                : 'bg-white/5 border-white/15 text-white/50 hover:text-white'
-                        }`}
-                    >
-                        {agyStatus?.use_antigravity_sdk ? '⚡ Activo' : 'Desactivado'}
-                    </button>
-                </div>
+            {/* Personal API Keys Manager (first-class for simple onboarding) */}
+            <div className="pt-1">
+                <TenantKeyManager
+                    tenantId={tenantId}
+                    sessionKey={sessionKey}
+                    initialTab={openConnect ? 'connect' : 'keys'}
+                />
             </div>
 
-            {/* Global Providers Section */}
+            {/* Global Providers Section — owner/admin can manage them directly */}
+            {(isOwner || isAdmin) ? (
+                <GlobalKeyManager tenantId={tenantId} sessionKey={sessionKey} />
+            ) : (
             <div className="space-y-4">
                 <div>
                     <h3 className="text-xs font-mono font-bold tracking-widest uppercase text-white/80">
                         Proveedores del Sistema (Global)
                     </h3>
                     <p className="text-[9px] font-mono text-white/30 uppercase mt-0.5">
-                        Configurados y optimizados por tu administrador
+                        Disponibles automáticamente para tu asistente
                     </p>
                 </div>
 
@@ -743,50 +766,386 @@ const MotorTab: React.FC<{ tenantId: string; sessionKey: string }> = ({ tenantId
 
                 <div className="flex items-start gap-2 p-3 bg-white/5 border border-white/5 rounded-xl text-[9px] font-mono text-white/30 uppercase tracking-widest leading-loose">
                     <Info className="w-4 h-4 text-aegis-cyan shrink-0 mt-0.5" />
-                    <span>Estos proveedores los gestiona tu administrador. Tu router los consumirá automáticamente.</span>
+                    <span>Si tus propias llaves se quedan sin cuota, el sistema alterna automáticamente con las globales activas.</span>
                 </div>
             </div>
+            )}
 
-            {/* Divider */}
-            <div className="relative flex items-center justify-center py-2">
-                <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-white/10"></div></div>
-                <span className="relative px-4 bg-black text-[9px] font-mono text-white/30 uppercase tracking-widest">o configurá tus propias llaves</span>
-            </div>
-
-            {/* Tenant Keys Manager */}
-            <div className="pt-2">
-                <TenantKeyManager tenantId={tenantId} sessionKey={sessionKey} />
+            {/* Advanced collapsible Antigravity SDK integration */}
+            <div className="rounded-xl border border-white/10 bg-white/[0.02] overflow-hidden">
+                <button
+                    type="button"
+                    onClick={() => setShowAdvancedAgy((v) => !v)}
+                    className="w-full p-4 flex items-center justify-between text-left hover:bg-white/[0.03] transition-colors"
+                >
+                    <div className="flex items-center gap-2.5">
+                        <Zap className="w-4 h-4 text-aegis-purple" />
+                        <div>
+                            <div className="text-xs font-mono font-bold uppercase tracking-wider text-white/80">
+                                Integración avanzada: Google Antigravity SDK
+                            </div>
+                            <div className="text-[11px] text-white/40">
+                                {agyStatus?.use_antigravity_sdk ? 'Activo para subagentes complejos' : 'Opcional para delegar tareas a tu IDE'}
+                            </div>
+                        </div>
+                    </div>
+                    {showAdvancedAgy ? <ChevronUp className="w-4 h-4 text-white/40" /> : <ChevronDown className="w-4 h-4 text-white/40" />}
+                </button>
+                {showAdvancedAgy && (
+                    <div className="p-4 pt-2 border-t border-white/5 flex items-start justify-between gap-4">
+                        <div className="space-y-1">
+                            {agyStatus?.sdk_installed ? (
+                                <span className="inline-block px-2 py-0.5 rounded-full text-[9px] font-mono bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                                    SDK v{agyStatus.version} Detectado
+                                </span>
+                            ) : (
+                                <span className="inline-block px-2 py-0.5 rounded-full text-[9px] font-mono bg-amber-500/15 border border-amber-500/30 text-amber-300">
+                                    No detectado
+                                </span>
+                            )}
+                            <p className="text-[11px] text-white/60 leading-relaxed">
+                                Delega proyectos y subagentes a <span className="text-aegis-cyan font-mono">google-antigravity</span> en lugar de consumir tokens del chat.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={handleToggleAgySdk}
+                            disabled={isTogglingAgy}
+                            className={`px-3.5 py-2 rounded-xl border text-xs font-mono font-bold uppercase tracking-wider transition-all shrink-0 ${
+                                agyStatus?.use_antigravity_sdk
+                                    ? 'bg-aegis-cyan/20 border-aegis-cyan text-aegis-cyan'
+                                    : 'bg-white/5 border-white/15 text-white/50 hover:text-white'
+                            }`}
+                        >
+                            {agyStatus?.use_antigravity_sdk ? '⚡ Activo' : 'Desactivado'}
+                        </button>
+                    </div>
+                )}
             </div>
         </div>
     );
 };
 
-const CuentaTab: React.FC<{ tenantId: string; sessionKey: string }> = ({ tenantId, sessionKey }) => {
-    const { t } = useTranslation();
-    const currentLang = localStorage.getItem('aegis_language') || 'es';
+const CuentaTab: React.FC<{ tenantId: string; sessionKey: string; onClose: () => void; onOpenOrion?: () => void; onOpenQR?: () => void }> = ({ tenantId, sessionKey, onClose, onOpenOrion, onOpenQR }) => {
+    const { t, lang, setLanguage } = useTranslation();
+    const { logout, isOwner, setIsOwner } = useAegisStore(
+        useShallow((s) => ({
+            logout: s.logout,
+            isOwner: s.isOwner,
+            setIsOwner: s.setIsOwner,
+        })),
+    );
+    const [teamUsers, setTeamUsers] = useState<{ tenant_id: string; username: string; role: string }[]>([]);
+    const [loadingUsers, setLoadingUsers] = useState(false);
+    const [newSubUser, setNewSubUser] = useState('');
+    const [newSubPass, setNewSubPass] = useState('');
+    const [creatingUser, setCreatingUser] = useState(false);
+    const [createdCreds, setCreatedCreds] = useState<{ username: string; tempPass?: string } | null>(null);
+    const [teamMsg, setTeamMsg] = useState<string | null>(null);
+    const [resetTarget, setResetTarget] = useState<string | null>(null);
+    const [resetNewPass, setResetNewPass] = useState('');
 
-    const handleLanguageChange = (lang: string) => {
-        localStorage.setItem('aegis_language', lang);
-        window.location.reload();
+    const loadTeamUsers = useCallback(async () => {
+        if (!tenantId || !sessionKey) return;
+        setLoadingUsers(true);
+        try {
+            const res = await fetch('/api/admin/tenants', {
+                headers: {
+                    'x-citadel-tenant': tenantId,
+                    'x-citadel-key': sessionKey,
+                },
+            });
+            if (res.ok) {
+                const data = (await res.json()) as { tenants?: { tenant_id: string; username: string; role: string }[] };
+                setTeamUsers(data.tenants || []);
+                if (!isOwner) setIsOwner(true);
+            }
+        } catch {
+            // Silent when not owner/master
+        } finally {
+            setLoadingUsers(false);
+        }
+    }, [tenantId, sessionKey, isOwner, setIsOwner]);
+
+    useEffect(() => {
+        void loadTeamUsers();
+    }, [loadTeamUsers]);
+
+    const handleCreateSubuser = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const uname = newSubUser.trim().toLowerCase();
+        if (!uname) return;
+        setCreatingUser(true);
+        setTeamMsg(null);
+        setCreatedCreds(null);
+        try {
+            const res = await fetch('/api/admin/tenant', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-citadel-tenant': tenantId,
+                    'x-citadel-key': sessionKey,
+                },
+                body: JSON.stringify({
+                    username: uname,
+                    ...(newSubPass.trim().length >= 6 ? { password: newSubPass.trim() } : {}),
+                }),
+            });
+            const data = (await res.json().catch(() => ({}))) as {
+                tenant_id?: string;
+                temporary_passphrase?: string;
+                error?: string;
+            };
+            if (res.ok) {
+                setNewSubUser('');
+                setNewSubPass('');
+                setCreatedCreds({
+                    username: data.tenant_id || uname,
+                    tempPass: data.temporary_passphrase || undefined,
+                });
+                await loadTeamUsers();
+            } else {
+                setTeamMsg(data.error || 'Error');
+            }
+        } finally {
+            setCreatingUser(false);
+        }
+    };
+
+    const handleDeleteSubuser = async (target: string) => {
+        if (!window.confirm(`${t('delete')} ${target}?`)) return;
+        const res = await fetch(`/api/admin/tenant/${encodeURIComponent(target)}`, {
+            method: 'DELETE',
+            headers: { 'x-citadel-tenant': tenantId, 'x-citadel-key': sessionKey },
+        });
+        if (res.ok) await loadTeamUsers();
+    };
+
+    const handleResetSubuserPassword = async (target: string) => {
+        if (resetNewPass.trim().length < 6) return;
+        const res = await fetch('/api/admin/reset_password', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-citadel-tenant': tenantId,
+                'x-citadel-key': sessionKey,
+            },
+            body: JSON.stringify({ tenant_id: target, new_passphrase: resetNewPass.trim() }),
+        });
+        if (res.ok) {
+            setResetTarget(null);
+            setResetNewPass('');
+            setTeamMsg(`${t('password_changed_success')} (${target})`);
+        }
     };
 
     return (
-        <div className="space-y-8">
-            <div className="flex items-center gap-4 p-4 bg-white/5 border border-white/10 rounded-xl">
-                <Globe className="w-5 h-5 text-aegis-cyan" />
-                <div className="flex-1">
-                    <p className="text-[10px] font-mono text-white/40 uppercase tracking-widest mb-2">
-                        {t('language')}
+        <div className="space-y-6">
+            {/* Accesos rápidos: antes había que buscar estas funciones en otras pestañas */}
+            <div className="space-y-3 pt-1">
+                <div>
+                    <p className="text-[11px] font-mono font-bold uppercase tracking-widest text-aegis-cyan">
+                        Conectar Aegis
                     </p>
-                    <select
-                        value={currentLang}
-                        onChange={(e) => handleLanguageChange(e.target.value)}
-                        className="bg-black/40 border border-white/10 rounded-lg py-2 px-4 text-sm font-mono focus:border-aegis-cyan/50 focus:ring-0 transition-all appearance-none cursor-pointer"
-                    >
-                        <option value="es">Español</option>
-                        <option value="en">English</option>
-                    </select>
+                    <p className="text-[10px] font-mono text-white/40 mt-1">
+                        Accesos directos a Orion ID, Google y la app móvil.
+                    </p>
                 </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            window.open('https://orioncrea.com/', '_blank', 'noopener,noreferrer');
+                            onOpenOrion?.();
+                        }}
+                        className="p-4 text-left rounded-xl bg-aegis-cyan/5 hover:bg-aegis-cyan/10 border border-aegis-cyan/25 transition-colors space-y-2"
+                    >
+                        <Cloud className="w-5 h-5 text-aegis-cyan" />
+                        <p className="text-[11px] font-mono font-bold uppercase tracking-wider text-white/80">Aegis Connect</p>
+                        <p className="text-[9px] font-mono text-white/40 leading-snug">Ingresá con Google en Orion ID, generá el token de Aegis y pegalo en Motor IA.</p>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => document.getElementById('connected-accounts')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                        className="p-4 text-left rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 transition-colors space-y-2"
+                    >
+                        <Globe className="w-5 h-5 text-blue-400" />
+                        <p className="text-[11px] font-mono font-bold uppercase tracking-wider text-white/80">Google Calendar</p>
+                        <p className="text-[9px] font-mono text-white/40 leading-snug">Configurá el OAuth Client y vinculá tu cuenta (abajo en esta pestaña).</p>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => onOpenQR?.()}
+                        className="p-4 text-left rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 transition-colors space-y-2"
+                    >
+                        <QrCode className="w-5 h-5 text-emerald-400" />
+                        <p className="text-[11px] font-mono font-bold uppercase tracking-wider text-white/80">App Android</p>
+                        <p className="text-[9px] font-mono text-white/40 leading-snug">Ver QR para vincular el teléfono y descargar el APK.</p>
+                    </button>
+                </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="flex items-center gap-3 p-4 bg-white/5 border border-white/10 rounded-xl">
+                    <Globe className="w-5 h-5 text-aegis-cyan shrink-0" />
+                    <div className="flex-1 min-w-0">
+                        <p className="text-[10px] font-mono text-white/40 uppercase tracking-widest mb-1.5">
+                            {t('language')}
+                        </p>
+                        <select
+                            value={lang}
+                            onChange={(e) => setLanguage(e.target.value as 'es' | 'en')}
+                            className="w-full bg-black/40 border border-white/10 rounded-lg py-2 px-3 text-sm font-mono focus:border-aegis-cyan/50 focus:ring-0 transition-all cursor-pointer"
+                        >
+                            <option value="es">Español</option>
+                            <option value="en">English</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 p-4 bg-white/5 border border-white/10 rounded-xl">
+                    <div className="min-w-0">
+                        <p className="text-[10px] font-mono text-white/40 uppercase tracking-widest mb-1">
+                            {t('mobile_app_android')}
+                        </p>
+                        <p className="text-xs text-white/75 truncate">
+                            {t('link_phone_qr')}
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => onOpenQR?.()}
+                        className="px-3 py-2 rounded-xl bg-aegis-cyan/15 hover:bg-aegis-cyan/25 border border-aegis-cyan/35 text-xs font-mono font-bold text-aegis-cyan flex items-center gap-1.5 shrink-0 transition-colors"
+                    >
+                        <QrCode className="w-4 h-4" />
+                        QR
+                    </button>
+                </div>
+            </div>
+
+            {(isOwner || teamUsers.length > 0) && (
+                <div className="pt-4 border-t border-white/10 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                        <div>
+                            <p className="text-[11px] font-mono text-aegis-cyan uppercase tracking-wider flex items-center gap-1.5">
+                                <Users className="w-3.5 h-3.5" />
+                                {t('team_users_title')}
+                            </p>
+                            <p className="text-[11px] text-white/45 mt-0.5">{t('team_users_desc')}</p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => { void loadTeamUsers(); }}
+                            className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/50 hover:text-white"
+                            title={t('sync_now')}
+                        >
+                            <RefreshCw className={`w-3.5 h-3.5 ${loadingUsers ? 'animate-spin text-aegis-cyan' : ''}`} />
+                        </button>
+                    </div>
+
+                    <form onSubmit={(e) => { void handleCreateSubuser(e); }} className="flex flex-col sm:flex-row gap-2">
+                        <input
+                            type="text"
+                            value={newSubUser}
+                            onChange={(e) => setNewSubUser(e.target.value)}
+                            placeholder={t('subuser_username')}
+                            className="flex-1 bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:border-aegis-cyan/50 focus:outline-none"
+                        />
+                        <input
+                            type="password"
+                            value={newSubPass}
+                            onChange={(e) => setNewSubPass(e.target.value)}
+                            placeholder={t('subuser_password_optional')}
+                            className="flex-1 bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:border-aegis-cyan/50 focus:outline-none"
+                        />
+                        <button
+                            type="submit"
+                            disabled={creatingUser || !newSubUser.trim()}
+                            className="px-3.5 py-2 rounded-xl bg-aegis-cyan/20 hover:bg-aegis-cyan/30 border border-aegis-cyan/35 text-xs font-mono font-bold text-aegis-cyan flex items-center justify-center gap-1.5 disabled:opacity-40 shrink-0"
+                        >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            {t('create_subuser')}
+                        </button>
+                    </form>
+
+                    {createdCreds && (
+                        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs font-mono text-emerald-300">
+                            {t('enclave_operational')}: <strong>{createdCreds.username}</strong>
+                            {createdCreds.tempPass ? ` · ${t('temp_password')}: ${createdCreds.tempPass}` : ''}
+                        </div>
+                    )}
+                    {teamMsg && (
+                        <div className="p-2.5 rounded-xl bg-aegis-cyan/10 border border-aegis-cyan/25 text-xs font-mono text-aegis-cyan">
+                            {teamMsg}
+                        </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                        {teamUsers.map((u) => {
+                            const isOwnerUser = u.role === 'owner' || u.tenant_id === tenantId;
+                            return (
+                                <div key={u.tenant_id} className="p-2.5 rounded-xl bg-white/[0.03] border border-white/5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <div className="flex items-center gap-2">
+                                        <span className="font-mono font-semibold text-white/90">{u.tenant_id}</span>
+                                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${isOwnerUser ? 'bg-aegis-cyan/15 text-aegis-cyan border border-aegis-cyan/30' : 'bg-white/10 text-white/60'}`}>
+                                            {isOwnerUser ? t('role_owner_badge') : t('role_user_badge')}
+                                        </span>
+                                    </div>
+                                    {!isOwnerUser && (
+                                        <div className="flex items-center gap-1.5">
+                                            {resetTarget === u.tenant_id ? (
+                                                <>
+                                                    <input
+                                                        type="password"
+                                                        value={resetNewPass}
+                                                        onChange={(e) => setResetNewPass(e.target.value)}
+                                                        placeholder={t('new_password')}
+                                                        className="w-28 bg-black/50 border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white"
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { void handleResetSubuserPassword(u.tenant_id); }}
+                                                        className="px-2 py-1 rounded-lg bg-aegis-cyan/20 text-aegis-cyan text-[10px] font-mono"
+                                                    >
+                                                        OK
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { setResetTarget(null); setResetNewPass(''); }}
+                                                        className="px-2 py-1 rounded-lg bg-white/5 text-white/50 text-[10px] font-mono"
+                                                    >
+                                                        ×
+                                                    </button>
+                                                </>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setResetTarget(u.tenant_id)}
+                                                    className="p-1.5 rounded-lg text-white/45 hover:text-aegis-cyan hover:bg-aegis-cyan/10"
+                                                    title={t('reset_subuser_pass')}
+                                                >
+                                                    <Key className="w-3.5 h-3.5" />
+                                                </button>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={() => { void handleDeleteSubuser(u.tenant_id); }}
+                                                className="p-1.5 rounded-lg text-white/45 hover:text-red-400 hover:bg-red-500/10"
+                                                title={t('delete')}
+                                            >
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+
+            <div id="connected-accounts" className="pt-4 border-t border-white/10">
+                <ConnectedAccountsTab tenantId={tenantId} sessionKey={sessionKey} />
             </div>
 
             <div className="pt-4 border-t border-white/10">
@@ -796,9 +1155,23 @@ const CuentaTab: React.FC<{ tenantId: string; sessionKey: string }> = ({ tenantI
                 <UserPasswordChange />
             </div>
 
-            <div className="pt-4 border-t border-white/10">
-                <ConnectedAccountsTab tenantId={tenantId} sessionKey={sessionKey} />
+            <div className="pt-4 border-t border-white/10 flex items-center justify-between gap-3">
+                <span className="text-[11px] font-mono text-white/40">
+                    {t('active_session_label')} <strong className="text-white/80">{tenantId}</strong>
+                </span>
+                <button
+                    type="button"
+                    onClick={() => {
+                        onClose();
+                        logout();
+                    }}
+                    className="px-4 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-xs font-mono font-bold text-red-400 flex items-center gap-2 transition-colors"
+                >
+                    <LogOut className="w-3.5 h-3.5" />
+                    {t('disconnect')}
+                </button>
             </div>
+
         </div>
     );
 };
@@ -1056,9 +1429,83 @@ const LogsTab: React.FC<{ tenantId: string; sessionKey: string }> = ({ tenantId,
     );
 };
 
+const SistemaTab: React.FC<{ tenantId: string; sessionKey: string }> = ({ tenantId, sessionKey }) => {
+    const { system_metrics, lastRoutingInfo } = useAegisStore(
+        useShallow((s) => ({
+            system_metrics: s.system_metrics,
+            lastRoutingInfo: s.lastRoutingInfo,
+        })),
+    );
+    const [subSection, setSubSection] = useState<'logs' | 'training'>('logs');
+
+    return (
+        <div className="space-y-5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
+                <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
+                    <span className="text-[9px] text-white/40 uppercase block">CPU</span>
+                    <span className="text-aegis-cyan font-bold">{system_metrics.cpu_load.toFixed(1)}%</span>
+                </div>
+                <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
+                    <span className="text-[9px] text-white/40 uppercase block">VRAM</span>
+                    <span className="text-aegis-purple font-bold">
+                        {(system_metrics.vram_allocated_mb / 1024).toFixed(1)} GB
+                    </span>
+                </div>
+                <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
+                    <span className="text-[9px] text-white/40 uppercase block">Nodos</span>
+                    <span className="text-white font-bold">{system_metrics.active_workers}</span>
+                </div>
+                <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
+                    <span className="text-[9px] text-white/40 uppercase block">Modelo Activo</span>
+                    <span className="text-white/85 truncate block">
+                        {lastRoutingInfo ? lastRoutingInfo.model_id : 'Auto'}
+                    </span>
+                </div>
+            </div>
+
+            <div className="flex items-center gap-2 p-1 rounded-xl bg-black/40 border border-white/10 w-fit">
+                <button
+                    type="button"
+                    onClick={() => setSubSection('logs')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono transition-colors ${
+                        subSection === 'logs'
+                            ? 'bg-aegis-cyan/20 text-aegis-cyan border border-aegis-cyan/30'
+                            : 'text-white/50 hover:text-white'
+                    }`}
+                >
+                    Historial y Trazas
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setSubSection('training')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono transition-colors ${
+                        subSection === 'training'
+                            ? 'bg-aegis-cyan/20 text-aegis-cyan border border-aegis-cyan/30'
+                            : 'text-white/50 hover:text-white'
+                    }`}
+                >
+                    Entrenamiento LoRA (Avanzado)
+                </button>
+            </div>
+
+            {subSection === 'logs' ? (
+                <LogsTab tenantId={tenantId} sessionKey={sessionKey} />
+            ) : (
+                <TrainingPanel tenantId={tenantId} sessionKey={sessionKey} />
+            )}
+        </div>
+    );
+};
+
 const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, tenantId, sessionKey }) => {
     const { t } = useTranslation();
     const [activeTab, setActiveTab] = useState<TabId>('perfil');
+    const [openConnect, setOpenConnect] = useState(false);
+    const [showQR, setShowQR] = useState(false);
+    const openOrionPanel = useCallback(() => {
+        setOpenConnect(true);
+        setActiveTab('motor');
+    }, []);
     const tabs = TABS(t);
 
     return (
@@ -1081,12 +1528,23 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, tenantId, sessio
                             {t('settings_panel')}
                         </h3>
                     </div>
-                    <button
-                        onClick={onClose}
-                        className="text-white/20 hover:text-white transition-colors p-1"
-                    >
-                        <X className="w-5 h-5" />
-                    </button>
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setShowQR(true)}
+                            title="Vincular la app Android o descargar el APK"
+                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-mono uppercase tracking-wider text-white/60 hover:text-white transition-colors"
+                        >
+                            <QrCode className="w-3.5 h-3.5 text-emerald-400" />
+                            App Android
+                        </button>
+                        <button
+                            onClick={onClose}
+                            className="text-white/20 hover:text-white transition-colors p-1"
+                        >
+                            <X className="w-5 h-5" />
+                        </button>
+                    </div>
                 </div>
 
                 <div className="flex gap-1 p-2 border-b border-white/5 bg-black/20 shrink-0 overflow-x-auto">
@@ -1106,7 +1564,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, tenantId, sessio
                     ))}
                 </div>
 
-        <div className="p-6 overflow-y-auto flex-1">
+                <div className="p-6 overflow-y-auto flex-1">
                     <AnimatePresence mode="wait">
                         <motion.div
                             key={activeTab}
@@ -1117,15 +1575,18 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, tenantId, sessio
                             className="h-full"
                         >
                             {activeTab === 'perfil' && <PersonaTab tenantId={tenantId} sessionKey={sessionKey} />}
-                            {activeTab === 'motor' && <MotorTab tenantId={tenantId} sessionKey={sessionKey} />}
-                            {activeTab === 'entrenamiento' && <TrainingPanel tenantId={tenantId} sessionKey={sessionKey} />}
-                            {activeTab === 'voz' && <SirenConfigTab />}
-                            {activeTab === 'logs' && <LogsTab tenantId={tenantId} sessionKey={sessionKey} />}
-                            {activeTab === 'cuenta' && <CuentaTab tenantId={tenantId} sessionKey={sessionKey} />}
+                            {activeTab === 'motor' && <MotorTab tenantId={tenantId} sessionKey={sessionKey} openConnect={openConnect} />}
+                            {activeTab === 'cuenta' && <CuentaTab tenantId={tenantId} sessionKey={sessionKey} onClose={onClose} onOpenOrion={openOrionPanel} onOpenQR={() => setShowQR(true)} />}
+                            {activeTab === 'sistema' && <SistemaTab tenantId={tenantId} sessionKey={sessionKey} />}
                         </motion.div>
                     </AnimatePresence>
                 </div>
             </motion.div>
+            {showQR && (
+                <Suspense fallback={null}>
+                    <ConnectionQR onClose={() => setShowQR(false)} />
+                </Suspense>
+            )}
         </motion.div>
     );
 };

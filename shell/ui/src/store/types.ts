@@ -123,6 +123,7 @@ export interface AegisState {
     activePid: string | null;
     isAuthenticated: boolean;
     isAdmin: boolean;
+    isOwner: boolean;
     systemState: 'STATE_INITIALIZING' | 'STATE_OPERATIONAL' | 'UNKNOWN';
     tenantId: string | null;
     sessionKey: string | null;
@@ -158,6 +159,7 @@ export interface AegisState {
     inputMode: 'text' | 'audio' | 'conversation' | 'wakeword';
     voiceEnabled: boolean;
     agentName: string | null;
+    wakePhrase: string | null;
     isWakewordListening: boolean;
 
     // CORE-204 — agent stream state
@@ -185,6 +187,7 @@ export interface AegisState {
     setHydrated: (val: boolean) => void;
     setInputMode: (mode: 'text' | 'audio' | 'conversation' | 'wakeword') => void;
     fetchAgentName: () => Promise<void>;
+    setWakePhrase: (phrase: string | null) => void;
     startWakewordListener: () => void;
     stopWakewordListener: () => void;
     armWakeFollowupWindow: (secs?: number) => void;
@@ -206,7 +209,8 @@ export interface AegisState {
     addSystemMessage: (content: string) => void;
     startTelemetryPolling: (tenantId: string) => void;
     fetchSystemState: () => Promise<void>;
-    setAuth: (tenantId: string, sessionKey: string) => void;
+    setAuth: (tenantId: string, sessionKey: string, opts?: { isOwner?: boolean }) => void;
+    setIsOwner: (val: boolean) => void;
     authenticate: (tenantId: string, passphrase: string) => Promise<'authenticated' | 'password_must_change' | 'failed'>;
     logout: () => void;
     fetchTenants: () => Promise<void>;

@@ -34,6 +34,8 @@ ACTIVE_SECTIONS = [
     "EPIC 61 — Sandbox Promotion, Security Hardening & SRE Maturation",
     "EPIC 62 — Cognitive Efficiency, Adaptive Intelligence & 2026 Model Matrix",
     "EPIC 63 — Hands-Free Voice Biometrics, Dynamic Wake-Word & Native Assistant",
+    "EPIC 64 — Directorio de Personas y Memoria Relacional",
+    "EPIC 65 — Cierre de QA del Sandbox y App Móvil",
     "Governance & Tooling"
 ]
 
@@ -145,6 +147,10 @@ def get_target_section(ticket):
         return "EPIC 62 — Cognitive Efficiency, Adaptive Intelligence & 2026 Model Matrix"
     elif "EPIC 63" in epic or "Voice Biometrics" in epic:
         return "EPIC 63 — Hands-Free Voice Biometrics, Dynamic Wake-Word & Native Assistant"
+    elif "EPIC 64" in epic or "Directorio de Personas" in epic:
+        return "EPIC 64 — Directorio de Personas y Memoria Relacional"
+    elif "EPIC 65" in epic or "Cierre de QA" in epic:
+        return "EPIC 65 — Cierre de QA del Sandbox y App Móvil"
     elif "Fase 5" in epic or "Otras Características" in epic:
         return "Otras Características Consolidadas"
     elif "Governance" in epic or "Tooling" in epic or ticket_id == "CORE-313":
@@ -164,6 +170,10 @@ def get_target_section(ticket):
         return "EPIC 61 — Sandbox Promotion, Security Hardening & SRE Maturation"
     elif 407 <= num <= 411:
         return "EPIC 62 — Cognitive Efficiency, Adaptive Intelligence & 2026 Model Matrix"
+    elif num >= 421:
+        return "EPIC 65 — Cierre de QA del Sandbox y App Móvil"
+    elif num == 420:
+        return "EPIC 64 — Directorio de Personas y Memoria Relacional"
     elif num >= 412:
         return "EPIC 63 — Hands-Free Voice Biometrics, Dynamic Wake-Word & Native Assistant"
     elif 290 <= num <= 306:

@@ -405,7 +405,7 @@ const KeyModal: React.FC<{
     );
 };
 
-const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string }> = ({ tenantId, sessionKey }) => {
+const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string; initialTab?: 'keys' | 'connect' }> = ({ tenantId, sessionKey, initialTab = 'keys' }) => {
     const { t } = useTranslation();
     const [keys, setKeys] = useState<KeyInfo[]>([]);
     const [isLoading, setIsLoading] = useState(false);
@@ -454,7 +454,7 @@ const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string }> = ({ 
     };
 
     // Aegis Connect state
-    const [activeTab, setActiveTab] = useState<'keys' | 'connect'>('keys');
+    const [activeTab, setActiveTab] = useState<'keys' | 'connect'>(initialTab);
     const [orionToken, setOrionToken] = useState('');
     const [orionStatus, setOrionStatus] = useState<string | null>(null);
     const [tunnelUrl, setTunnelUrl] = useState<string | null>(null);
@@ -1062,6 +1062,15 @@ const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string }> = ({ 
                                     <p className="text-[8px] font-mono text-white/20 uppercase tracking-wider ml-1 mt-1">
                                         Pegá el token generado desde tu panel web de Orion ID para registrar este nodo.
                                     </p>
+                                    <a
+                                        href="https://orioncrea.com/"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1.5 mt-2 text-[9px] font-mono uppercase tracking-wider text-aegis-cyan hover:underline"
+                                    >
+                                        <Cloud className="w-3 h-3" />
+                                        Abrir Orion ID → Ingresar con Google → Generar Token (Aegis OS)
+                                    </a>
                                 </div>
 
                                 {orionError && (

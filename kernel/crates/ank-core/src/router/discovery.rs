@@ -171,6 +171,33 @@ fn url_origin(url: &str) -> String {
     url.trim_end_matches('/').to_string()
 }
 
+/// Returns true when a model id represents a non-chat specialized endpoint
+/// (STT Whisper, TTS, image gen, embeddings, moderation/guardrails, rerankers).
+pub fn is_non_chat_model_id(model_id: &str) -> bool {
+    let lower = model_id.to_ascii_lowercase();
+    [
+        "whisper",
+        "tts",
+        "orpheus",
+        "playai",
+        "dall-e",
+        "embedding",
+        "moderation",
+        "prompt-guard",
+        "llama-guard",
+        "safeguard",
+        "guard-2",
+        "guard-3",
+        "guard-4",
+        "rerank",
+        "transcribe",
+        "kokoro",
+        "parakeet",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
 /// OpenAI-compatible `GET {base}/models` with `Authorization: Bearer <key>`.
 /// Response shape: `{ "data": [ { "id": "...", ... }, ... ] }`.
 async fn fetch_openai_compatible(
@@ -198,16 +225,7 @@ async fn fetch_openai_compatible(
         .iter()
         .filter_map(|m| {
             let id = m["id"].as_str()?.to_string();
-            // Some providers (OpenAI) also list embedding/audio/etc. models in /models.
-            // Filter to entries that look like chat models — heuristic: skip ones
-            // that obviously aren't (`whisper`, `tts`, `dall-e`, `embedding`).
-            let lower = id.to_lowercase();
-            if lower.contains("whisper")
-                || lower.contains("tts")
-                || lower.contains("dall-e")
-                || lower.contains("embedding")
-                || lower.contains("moderation")
-            {
+            if is_non_chat_model_id(&id) {
                 return None;
             }
             let display_name = m["name"]
@@ -689,5 +707,16 @@ mod tests {
             "gemini-3.1-pro-preview-customtools"
         ));
         assert!(!is_supported_gemini_chat_model("gemini-1.5-flash"));
+    }
+
+    #[test]
+    fn non_chat_model_filter_excludes_audio_tts_and_guardrails() {
+        assert!(is_non_chat_model_id("canopylabs/orpheus-v1-english"));
+        assert!(is_non_chat_model_id("meta-llama/llama-prompt-guard-2-86m"));
+        assert!(is_non_chat_model_id("openai/gpt-oss-safeguard-20b"));
+        assert!(is_non_chat_model_id("whisper-large-v3-turbo"));
+        assert!(is_non_chat_model_id("playai-tts"));
+        assert!(!is_non_chat_model_id("openai/gpt-oss-120b"));
+        assert!(!is_non_chat_model_id("llama-3.3-70b-versatile"));
     }
 }

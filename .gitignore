@@ -109,4 +109,34 @@ kernel/crates/*/users/
 *.db-shm
 *.db-wal
 
+# ── Sandbox QA artifacts & sensitive local data (CORE-428) ──
+# Defensa en profundidad: chats, tenants, DBs, setups, tokens y snapshots
+# generados por el sandbox o la suite QA nunca deben subirse a GitHub.
+tools/agent_sandbox/server_data/
+tools/agent_sandbox/logs/
+tools/agent_sandbox/workspace/
+tools/agent_sandbox/**/snapshots/
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+
+# Setup / connect payloads and exported secrets, wherever they appear.
+setup_url.txt
+aegis_connect.json
+chat_history.log
+ui_client.log
+*_token.txt
+*.token
+*.secret
+*.pem
+*.p12
+*.pfx
+*.key
+
+# QA reports/snapshots (la suite puede escribirlos fuera de server_data/).
+qa_report*.json
+qa_snapshot*
+tools/agent_sandbox/**/qa_*.json
+
 

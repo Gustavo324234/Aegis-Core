@@ -2,29 +2,23 @@ import React, { useRef, useEffect, useLayoutEffect, useState, useCallback, Suspe
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Send, Settings, AlertCircle, Mic, MicOff, Paperclip, Loader2, LogOut, LayoutDashboard, Volume2, VolumeX, ChevronDown, Check, X, Brain, Eraser, ArrowUp, History, RefreshCw, Puzzle, QrCode } from 'lucide-react';
+import { Send, Settings, AlertCircle, Mic, MicOff, Radio, Paperclip, Loader2, LogOut, LayoutDashboard, Volume2, VolumeX, ChevronDown, Check, X, Eraser, ArrowUp, History, RefreshCw } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore, Message } from '../store/useAegisStore';
+import type { PassiveVoiceEventDetail } from '../store/slices/sirenSlice';
 import { AgentBadge } from './AgentBadge';
-import { useTranslation } from '../i18n';
-import { AegisLogo } from './AegisLogo';
+import { getLanguage, useTranslation } from '../i18n';
+import { isPureThanks, THANKS_REPLIES_EN, THANKS_REPLIES_ES } from '../utils/thanksReply';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { AssistantAvatar } from './AssistantAvatar';
 import { loadVoicePrefs } from '../audio/naturalVoice';
 import { extractVideoCardsFromMessage } from '../utils/videoCards';
 
-const TelemetryDashboard = lazy(() => import('./TelemetryDashboard'));
 const SettingsPanel = lazy(() => import('./SettingsPanel'));
 const MusicPlayer = lazy(() => import('./MusicPlayer'));
-const ConnectionQR = lazy(() =>
-    import('./ConnectionQR').then((m) => ({ default: m.ConnectionQR })),
-);
 const AgentActivityPanel = lazy(() =>
     import('./AgentActivityPanel').then((m) => ({ default: m.AgentActivityPanel })),
-);
-const PersonalAssistantDrawer = lazy(() =>
-    import('./PersonalAssistantDrawer').then((m) => ({ default: m.PersonalAssistantDrawer })),
 );
 const ModulesAppHub = lazy(() => import('./ModulesAppHub'));
 const ChatVideoResultCard = lazy(() =>
@@ -196,10 +190,11 @@ const MessageItem: React.FC<{
     const isAssistant = message.role === 'assistant';
     const isUser = message.role === 'user';
     const isSystem = message.role === 'system';
+    const rawContent = typeof message.content === 'string' ? message.content : String(message.content ?? '');
     const { cleanContent, videoProjectIds } =
         message.type === 'thought'
-            ? { cleanContent: message.content, videoProjectIds: [] as string[] }
-            : extractVideoCardsFromMessage(message.content, isAssistant);
+            ? { cleanContent: rawContent, videoProjectIds: [] as string[] }
+            : extractVideoCardsFromMessage(rawContent, isAssistant);
     const isWideMessage = cleanContent.length > 280 || videoProjectIds.length > 0;
 
     return (
@@ -297,11 +292,12 @@ const HistoryLoadButton: React.FC<{
 };
 
 const ChatTerminal: React.FC = () => {
-    const { t } = useTranslation();
+    const { t, lang } = useTranslation();
     const {
         messages, sendMessage, status, isRecording, startSirenStream, stopSirenStream,
         tenantId, sessionKey, addSystemMessage, logout, fetchSirenConfig, lastRoutingInfo,
-        voiceEnabled, setVoiceEnabled, agentName, fetchAgentName,
+        voiceEnabled, setVoiceEnabled, agentName, wakePhrase, fetchAgentName,
+        inputMode, setInputMode, isWakewordListening,
         nextHistoryBeforeIndex, hasMoreHistory, isLoadingHistory, cleanOnOpen, historyPrependedSeq,
         loadOlderHistory, clearChatView, setCleanOnOpen,
         pendingRetryPrompt, retryPendingMessage, dismissPendingRetry, liveToolProgress,
@@ -322,7 +318,11 @@ const ChatTerminal: React.FC = () => {
             voiceEnabled: s.voiceEnabled,
             setVoiceEnabled: s.setVoiceEnabled,
             agentName: s.agentName,
+            wakePhrase: s.wakePhrase,
             fetchAgentName: s.fetchAgentName,
+            inputMode: s.inputMode,
+            setInputMode: s.setInputMode,
+            isWakewordListening: s.isWakewordListening,
             nextHistoryBeforeIndex: s.nextHistoryBeforeIndex,
             hasMoreHistory: s.hasMoreHistory,
             isLoadingHistory: s.isLoadingHistory,
@@ -346,6 +346,9 @@ const ChatTerminal: React.FC = () => {
     const scrollAnchorRef = useRef<{ mode: 'prepend' | 'reveal-from-empty'; prevScrollHeight: number; prevScrollTop: number } | null>(null);
     const isAdjustingScrollRef = useRef(false);
     const lastLoadTriggerRef = useRef(0);
+    const prevScrollTopRef = useRef(0);
+    // Keep cleared/empty view clean until the user explicitly asks to load older messages
+    const manualHistoryGateRef = useRef(true);
     const touchStartYRef = useRef<number | null>(null);
     const thinkingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const processingBannerTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -353,13 +356,12 @@ const ChatTerminal: React.FC = () => {
     const isLongInput = input.length > 85 || input.includes('\n');
     const [showProcessingBanner, setShowProcessingBanner] = useState(false);
     const [voiceError, setVoiceError] = useState<string | null>(null);
+    const [passiveVoiceStatus, setPassiveVoiceStatus] = useState<PassiveVoiceEventDetail | null>(null);
     const [isUploading, setIsUploading] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
-    const [showPersonalDrawer, setShowPersonalDrawer] = useState(false);
     const [showModulesHub, setShowModulesHub] = useState(false);
     const [modulesInitialView, setModulesInitialView] = useState<string>('store');
     const [targetVideoProjectId, setTargetVideoProjectId] = useState<string | null>(null);
-    const [showQR, setShowQR] = useState(false);
     const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
     const [availableModels, setAvailableModels] = useState<CatalogModel[]>([]);
     const [showModelPicker, setShowModelPicker] = useState(false);
@@ -396,18 +398,35 @@ const ChatTerminal: React.FC = () => {
         }
     }, [isLoadingHistory, hasMoreHistory, messages.length, loadOlderHistory]);
 
+    const handleManualHistoryLoad = useCallback(() => {
+        manualHistoryGateRef.current = false;
+        void triggerLoadOlder();
+    }, [triggerLoadOlder]);
+
+    useEffect(() => {
+        if (messages.length === 0) {
+            manualHistoryGateRef.current = true;
+            prevScrollTopRef.current = 0;
+        }
+    }, [messages.length]);
+
     const handleScroll = () => {
         if (!scrollRef.current || isAdjustingScrollRef.current) return;
         const { scrollTop, scrollHeight, clientHeight } = scrollRef.current;
+        const prevTop = prevScrollTopRef.current;
+        prevScrollTopRef.current = scrollTop;
         isAtBottom.current = scrollHeight - scrollTop - clientHeight < 100;
-        if (scrollTop <= 60 && hasMoreHistory && !isLoadingHistory) {
+        const isScrollable = scrollHeight > clientHeight + 80;
+        const scrolledUp = scrollTop < prevTop - 4;
+        if (!manualHistoryGateRef.current && isScrollable && scrolledUp && scrollTop <= 60 && hasMoreHistory && !isLoadingHistory) {
             void triggerLoadOlder();
         }
     };
 
     const handleWheel = (e: React.WheelEvent<HTMLElement>) => {
-        if (!scrollRef.current || e.ctrlKey) return;
-        if (scrollRef.current.scrollTop <= 2 && e.deltaY < -8 && hasMoreHistory && !isLoadingHistory) {
+        if (!scrollRef.current || e.ctrlKey || manualHistoryGateRef.current) return;
+        const { scrollTop, scrollHeight, clientHeight } = scrollRef.current;
+        if (scrollHeight > clientHeight + 80 && scrollTop <= 2 && e.deltaY < -8 && hasMoreHistory && !isLoadingHistory) {
             void triggerLoadOlder();
         }
     };
@@ -423,9 +442,10 @@ const ChatTerminal: React.FC = () => {
     const handleTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
         const startY = touchStartYRef.current;
         touchStartYRef.current = null;
-        if (startY == null || !scrollRef.current) return;
+        if (startY == null || !scrollRef.current || manualHistoryGateRef.current) return;
         const endY = e.changedTouches[0]?.clientY ?? startY;
-        if (scrollRef.current.scrollTop <= 2 && endY - startY > 45 && hasMoreHistory && !isLoadingHistory) {
+        const { scrollTop, scrollHeight, clientHeight } = scrollRef.current;
+        if (scrollHeight > clientHeight + 80 && scrollTop <= 2 && endY - startY > 45 && hasMoreHistory && !isLoadingHistory) {
             void triggerLoadOlder();
         }
     };
@@ -472,6 +492,34 @@ const ChatTerminal: React.FC = () => {
         const handlePrefsChanged = () => setAvatarPrefs(loadVoicePrefs());
         window.addEventListener('aegis-voice-prefs-changed', handlePrefsChanged);
         return () => window.removeEventListener('aegis-voice-prefs-changed', handlePrefsChanged);
+    }, []);
+    useEffect(() => {
+        let transientTimer: ReturnType<typeof setTimeout> | null = null;
+        const onPassiveEvent = (e: Event) => {
+            const detail = (e as CustomEvent<PassiveVoiceEventDetail>).detail;
+            if (!detail) return;
+            if (transientTimer) {
+                clearTimeout(transientTimer);
+                transientTimer = null;
+            }
+            if (detail.state === 'error' && detail.message) {
+                setVoiceError(detail.message);
+                setPassiveVoiceStatus(null);
+                transientTimer = setTimeout(() => setVoiceError(null), 6000);
+                return;
+            }
+            setPassiveVoiceStatus(detail);
+            if (detail.state === 'ignored' || detail.state === 'rejected' || detail.state === 'accepted') {
+                transientTimer = setTimeout(() => {
+                    setPassiveVoiceStatus((cur) => (cur?.state === detail.state ? { state: 'standby' } : cur));
+                }, 4000);
+            }
+        };
+        window.addEventListener('aegis-passive-voice', onPassiveEvent);
+        return () => {
+            window.removeEventListener('aegis-passive-voice', onPassiveEvent);
+            if (transientTimer) clearTimeout(transientTimer);
+        };
     }, []);
     useEffect(() => {
         if (status !== 'thinking') {
@@ -524,6 +572,28 @@ const ChatTerminal: React.FC = () => {
 
     const handleSend = () => {
         if (!input.trim() || useAegisStore.getState().status === 'thinking') return;
+
+        // Atajo local: "gracias" suelto se responde al instante sin consumir tokens.
+        // Si hay ANY pedido junto al agradecimiento, sigue por el flujo normal.
+        if (isPureThanks(input)) {
+            const now = Date.now();
+            const replies = getLanguage() === 'en' ? THANKS_REPLIES_EN : THANKS_REPLIES_ES;
+            const reply = replies[now % replies.length];
+            useAegisStore.setState({
+                messages: [
+                    ...useAegisStore.getState().messages,
+                    { id: `user-thanks-${now}`, role: 'user', content: input.trim(), type: 'text', timestamp: now },
+                    { id: `aegis-thanks-${now}`, role: 'assistant', content: reply, type: 'text', timestamp: now + 1 },
+                ],
+                status: 'idle',
+                pendingRetryPrompt: null,
+                lastSubmittedPrompt: null,
+            });
+            setInput('');
+            setTimeout(() => { isAtBottom.current = true; scrollToBottom('auto'); }, 10);
+            return;
+        }
+
         sendMessage(input, selectedModelId);
         setInput('');
         setTimeout(() => { isAtBottom.current = true; scrollToBottom('auto'); }, 10);
@@ -622,98 +692,70 @@ const ChatTerminal: React.FC = () => {
     };
 
     return (
-        // CORE-126: aegis-screen usa height:100% del body que ya tiene 100svh
-        // Esto evita el overflow causado por h-screen o h-dvh con zoom del browser
+        // CORE-126: aegis-screen uses 100% height of body (100svh) to prevent zoom overflow
         <div className="aegis-screen bg-black text-white font-sans" onDrop={handleDrop} onDragOver={(e) => e.preventDefault()}>
-
-            {/* Telemetría — shrink-0: toma su espacio fijo */}
-            <Suspense fallback={null}>
-                <TelemetryDashboard />
-            </Suspense>
-
-            {/* Chat — flex-1 + min-h-0: ocupa el resto sin desbordar */}
+            {/* Chat container */}
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
 
-                {/* Header */}
-                <header className="shrink-0 border-b border-white/5 flex items-center justify-between px-4 sm:px-8 bg-black/40 backdrop-blur-3xl z-50" style={{ height: '56px' }}>
-                    <div className="flex items-center gap-4 sm:gap-6">
-                        <div className="flex items-center gap-2 sm:gap-4">
-                            <AegisLogo variant="icon" className="w-5 h-5 text-aegis-cyan drop-shadow-[0_0_8px_rgba(0,242,254,0.4)]" />
-                            <h1 className="text-[10px] font-mono tracking-[0.4em] text-white font-bold uppercase hidden sm:block">Aegis Shell v0.1.15</h1>
-                        </div>
-                        <div className="h-4 w-px bg-white/10 hidden sm:block" />
-                        <button 
-                            onClick={() => useAegisStore.getState().setCurrentView('dashboard')}
-                            className="group flex items-center gap-2 text-white/40 hover:text-aegis-cyan transition-colors"
-                        >
-                            <LayoutDashboard className="w-3.5 h-3.5 group-hover:scale-110 transition-transform" />
-                            <span className="text-[10px] font-mono uppercase tracking-[0.2em] hidden sm:block">Dashboard</span>
-                        </button>
-                        <div className="h-4 w-px bg-white/10 hidden sm:block" />
-                        <button 
-                            onClick={() => setShowPersonalDrawer(true)}
-                            className="group flex items-center gap-2 text-white/40 hover:text-aegis-cyan transition-colors"
-                            title="Mi Memoria, Gastos y Segundo Plano"
-                        >
-                            <Brain className="w-3.5 h-3.5 text-aegis-cyan group-hover:scale-110 transition-transform" />
-                            <span className="text-[10px] font-mono uppercase tracking-[0.2em] hidden sm:block text-aegis-cyan/90">Mi Asistente</span>
-                        </button>
-                        <div className="h-4 w-px bg-white/10 hidden sm:block" />
-                        <button
-                            onClick={() => setShowModulesHub(true)}
-                            className="group flex items-center gap-2 text-white/40 hover:text-aegis-cyan transition-colors"
-                            title="Catálogo de Módulos y Mini-Apps (Creator Studio, Dev Studio, Negocio)"
-                        >
-                            <Puzzle className="w-3.5 h-3.5 text-pink-300 group-hover:scale-110 transition-transform" />
-                            <span className="text-[10px] font-mono uppercase tracking-[0.2em] hidden sm:block text-white/80 group-hover:text-aegis-cyan">Módulos</span>
-                        </button>
-                        <div className="h-4 w-px bg-white/10 hidden sm:block" />
+                {/* Minimalist single header */}
+                <header className="shrink-0 border-b border-white/5 flex items-center justify-between px-4 sm:px-6 bg-black/50 backdrop-blur-2xl z-50" style={{ height: '52px' }}>
+                    <div className="flex items-center gap-3">
                         <button
                             onClick={() => setShowSettings(true)}
-                            className="group flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 transition-all"
-                            title="Personalizar nombre, avatar, personalidad y voz"
+                            className="group flex items-center gap-2.5 px-2.5 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 transition-all"
+                            title={t('customize_assistant_hint')}
                         >
                             <AssistantAvatar
                                 avatarId={avatarPrefs.avatarId}
                                 customAvatarUrl={avatarPrefs.customAvatarUrl}
                                 size="xs"
                             />
-                            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-white/90 group-hover:text-aegis-cyan transition-colors">
+                            <span className="text-xs font-medium tracking-wide text-white/90 group-hover:text-aegis-cyan transition-colors">
                                 {agentName || 'Aegis'}
                             </span>
                         </button>
-                    </div>
-                    <div className="flex items-center gap-2 sm:gap-4">
-                        <AgentBadge />
                         <StatusBadge status={status} />
-                        <div className="h-4 w-px bg-white/10 hidden sm:block" />
-                        <div className="flex items-center gap-2">
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                        <AgentBadge />
+                        {messages.length > 0 && (
                             <button
                                 onClick={() => { void clearChatView(); }}
-                                disabled={messages.length === 0}
-                                className={cn(
-                                    "flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[10px] font-mono uppercase tracking-wider transition-all",
-                                    messages.length > 0
-                                        ? "bg-white/[0.04] border-white/10 text-white/70 hover:text-aegis-cyan hover:border-aegis-cyan/30 hover:bg-aegis-cyan/10"
-                                        : "bg-transparent border-white/5 text-white/20 cursor-default"
-                                )}
-                                title="Limpiar chat visualmente sin borrar el historial guardado"
+                                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/10 text-[11px] font-mono text-white/65 hover:text-aegis-cyan hover:border-aegis-cyan/30 transition-all"
+                                title={t('clear_view_hint')}
                             >
                                 <Eraser className="w-3.5 h-3.5" />
-                                <span className="hidden md:inline">Limpiar vista</span>
+                                <span className="hidden md:inline">{t('clear_view')}</span>
                             </button>
-                            <span className="text-[8px] font-mono text-white/40 uppercase tracking-widest hidden md:block">{tenantId} // Active Domain</span>
-                            <button onClick={() => setShowQR(true)} className="p-1.5 rounded-md hover:bg-white/5 text-white/20 hover:text-aegis-cyan transition-colors hidden sm:block" title="Mobile Connection">
-                                <QrCode className="w-3.5 h-3.5" />
-                            </button>
-                            <button onClick={logout} className="p-1.5 rounded-md hover:bg-white/5 text-white/20 hover:text-red-400 transition-colors" title="Disconnect">
-                                <LogOut className="w-3 h-3" />
-                            </button>
-                        </div>
+                        )}
+                        <button
+                            onClick={() => useAegisStore.getState().setCurrentView('dashboard')}
+                            className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-aegis-cyan/15 border border-white/10 hover:border-aegis-cyan/35 text-xs font-medium text-white/85 hover:text-aegis-cyan transition-all"
+                            title={t('my_space_hint')}
+                        >
+                            <LayoutDashboard className="w-3.5 h-3.5 text-aegis-cyan" />
+                            <span>{t('my_space')}</span>
+                        </button>
+                        <button
+                            onClick={() => setShowSettings(true)}
+                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs text-white/70 hover:text-white transition-all"
+                            title={t('settings_panel')}
+                        >
+                            <Settings className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">{t('nav_settings')}</span>
+                        </button>
+                        <button
+                            onClick={logout}
+                            className="p-2 rounded-lg hover:bg-white/5 text-white/35 hover:text-red-400 transition-colors"
+                            title={t('disconnect')}
+                        >
+                            <LogOut className="w-3.5 h-3.5" />
+                        </button>
                     </div>
                 </header>
 
-                {/* Mensajes — flex-1 + overflow-y-auto */}
+                {/* Messages */}
                 <main
                     ref={scrollRef}
                     onScroll={handleScroll}
@@ -729,51 +771,90 @@ const ChatTerminal: React.FC = () => {
                                 variant="top"
                                 isLoading={isLoadingHistory}
                                 remainingCount={nextHistoryBeforeIndex}
-                                onLoad={() => { void triggerLoadOlder(); }}
+                                onLoad={handleManualHistoryLoad}
                             />
                         </div>
                     )}
                     <AnimatePresence initial={false}>
                         {messages.length === 0 ? (
-                            <motion.div key="empty-clean-state" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="h-full flex flex-col items-center justify-center gap-5 text-center px-4">
-                                <AegisLogo variant="full" className="w-24 h-24 text-white/5 opacity-20" />
-                                <p className="text-[10px] font-mono text-white/25 uppercase tracking-[0.35em]">
-                                    {hasMoreHistory ? 'Vista limpia · historial guardado' : 'Standby for instruction...'}
-                                </p>
+                            <motion.div
+                                key="empty-clean-state"
+                                initial={{ opacity: 0 }}
+                                animate={{ opacity: 1 }}
+                                className="h-full flex flex-col items-center justify-center gap-5 text-center px-4 max-w-xl mx-auto"
+                            >
+                                <AssistantAvatar
+                                    avatarId={avatarPrefs.avatarId}
+                                    customAvatarUrl={avatarPrefs.customAvatarUrl}
+                                    size="lg"
+                                />
+                                <div className="space-y-1.5">
+                                    <h2 className="text-lg sm:text-xl font-semibold text-white tracking-tight">
+                                        {t('chat_greeting', { name: agentName || 'Aegis' })}
+                                    </h2>
+                                    <p className="text-xs text-white/45">
+                                        {hasMoreHistory ? t('chat_clean_history_hint') : t('chat_empty_subtitle')}
+                                    </p>
+                                </div>
+                                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                                    {[
+                                        t('starter_reminder'),
+                                        t('starter_expense'),
+                                        t('starter_ideas'),
+                                    ].map((suggestion) => (
+                                        <button
+                                            key={suggestion}
+                                            type="button"
+                                            onClick={() => {
+                                                setInput(suggestion);
+                                                textareaRef.current?.focus();
+                                            }}
+                                            className="px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-aegis-cyan/10 border border-white/10 hover:border-aegis-cyan/30 text-xs text-white/70 hover:text-aegis-cyan transition-all"
+                                        >
+                                            {suggestion}
+                                        </button>
+                                    ))}
+                                </div>
                                 {hasMoreHistory && (
                                     <HistoryLoadButton
                                         variant="empty"
                                         isLoading={isLoadingHistory}
                                         remainingCount={nextHistoryBeforeIndex}
-                                        onLoad={() => { void triggerLoadOlder(); }}
+                                        onLoad={handleManualHistoryLoad}
                                     />
                                 )}
                                 <button
                                     onClick={() => { void setCleanOnOpen(!cleanOnOpen); }}
-                                    className="text-[10px] font-mono text-white/30 hover:text-white/60 transition-colors"
+                                    className="text-[11px] font-mono text-white/30 hover:text-white/60 transition-colors"
                                     title="Define si al abrir Aegis la vista inicia limpia ocultando mensajes anteriores"
                                 >
-                                    Al abrir: {cleanOnOpen ? 'Vista limpia activada (cambiar)' : 'Mostrar últimos mensajes (cambiar)'}
+                                    {cleanOnOpen ? t('clean_open_on') : t('clean_open_off')}
                                 </button>
                             </motion.div>
                         ) : (
-                            messages.map((msg) => (
-                                <MessageItem
-                                    key={msg.id}
-                                    message={msg}
-                                    tenantId={tenantId}
-                                    sessionKey={sessionKey}
-                                    agentName={agentName}
-                                    avatarId={avatarPrefs.avatarId}
-                                    customAvatarUrl={avatarPrefs.customAvatarUrl}
-                                    skipInitialAnim={msg.id.startsWith('hist-')}
-                                    onOpenVideoStudio={(pid) => {
-                                        setModulesInitialView('aegis.domain.video');
-                                        setTargetVideoProjectId(pid);
-                                        setShowModulesHub(true);
-                                    }}
-                                />
-                            ))
+                            messages.map((msg, idx) => {
+                                const safeId =
+                                    typeof msg.id === 'string' && msg.id.length > 0
+                                        ? msg.id
+                                        : `recovered-${idx}-${msg.timestamp ?? idx}`;
+                                return (
+                                    <MessageItem
+                                        key={safeId}
+                                        message={msg.id === safeId ? msg : { ...msg, id: safeId }}
+                                        tenantId={tenantId}
+                                        sessionKey={sessionKey}
+                                        agentName={agentName}
+                                        avatarId={avatarPrefs.avatarId}
+                                        customAvatarUrl={avatarPrefs.customAvatarUrl}
+                                        skipInitialAnim={safeId.startsWith('hist-')}
+                                        onOpenVideoStudio={(pid) => {
+                                            setModulesInitialView('aegis.domain.video');
+                                            setTargetVideoProjectId(pid);
+                                            setShowModulesHub(true);
+                                        }}
+                                    />
+                                );
+                            })
                         )}
                     </AnimatePresence>
                     <div className="h-12" />
@@ -826,6 +907,44 @@ const ChatTerminal: React.FC = () => {
                         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="max-w-4xl mx-auto mb-2 px-4 py-2 bg-red-500/10 border border-red-500/20 rounded-lg flex items-center gap-2 text-red-500 text-xs font-mono">
                             <AlertCircle className="w-3 h-3" />
                             <span>Siren Error: {voiceError}</span>
+                        </motion.div>
+                    )}
+                    {inputMode === 'wakeword' && (
+                        <motion.div
+                            initial={{ opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            className="max-w-4xl mx-auto mb-2.5 px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-400/25 flex items-center justify-between gap-3 text-xs font-mono"
+                        >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                                <span
+                                    className={cn(
+                                        'w-2 h-2 rounded-full shrink-0',
+                                        passiveVoiceStatus?.state === 'capturing'
+                                            ? 'bg-emerald-400 animate-ping'
+                                            : passiveVoiceStatus?.state === 'followup'
+                                                ? 'bg-aegis-cyan animate-pulse'
+                                                : isWakewordListening
+                                                    ? 'bg-amber-400 animate-pulse'
+                                                    : 'bg-white/30',
+                                    )}
+                                />
+                                <span className="truncate text-amber-100/90">
+                                    {passiveVoiceStatus?.message
+                                        ? passiveVoiceStatus.message
+                                        : isWakewordListening
+                                            ? t('passive_voice_banner', {
+                                                phrase: wakePhrase?.trim() || (lang === 'en' ? `Hey ${agentName || 'Aegis'}` : `${agentName || 'Aegis'} escuchame`),
+                                            })
+                                            : t('passive_voice_starting')}
+                                </span>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setInputMode('text')}
+                                className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white text-[10px] shrink-0 transition-colors"
+                            >
+                                {t('passive_voice_stop')}
+                            </button>
                         </motion.div>
                     )}
                     {pendingRetryPrompt && status !== 'thinking' && (
@@ -926,6 +1045,26 @@ const ChatTerminal: React.FC = () => {
                                             : <Mic className="w-5 h-5" />
                                     }
                                 </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setInputMode(inputMode === 'wakeword' ? 'text' : 'wakeword')}
+                                    className={cn(
+                                        "p-2 rounded-lg transition-all relative",
+                                        inputMode === 'wakeword'
+                                            ? "bg-amber-400/20 text-amber-300 border border-amber-400/40 shadow-[0_0_12px_rgba(251,191,36,0.2)]"
+                                            : "bg-white/5 text-white/40 hover:text-amber-300 hover:bg-amber-400/10"
+                                    )}
+                                    title={inputMode === 'wakeword'
+                                        ? t('passive_voice_disable_title')
+                                        : t('passive_voice_enable_title', {
+                                            phrase: wakePhrase?.trim() || (lang === 'en' ? `Hey ${agentName || 'Aegis'}` : `${agentName || 'Aegis'} escuchame`),
+                                        })}
+                                >
+                                    <Radio className={cn("w-5 h-5", isWakewordListening && inputMode === 'wakeword' && "animate-pulse")} />
+                                    {inputMode === 'wakeword' && isWakewordListening && (
+                                        <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping" />
+                                    )}
+                                </button>
                                 {/* CORE-300: model selector */}
                                 <div className="relative shrink-0" ref={modelPickerRef}>
                                     <button
@@ -994,16 +1133,10 @@ const ChatTerminal: React.FC = () => {
                                         </div>
                                     )}
                                 </div>
-                                <button onClick={() => setShowSettings(true)} className="p-2 rounded-lg bg-white/5 text-white/40 hover:text-aegis-cyan hover:bg-aegis-cyan/10 transition-all" title="Settings">
-                                    <Settings className="w-5 h-5" />
-                                </button>
                                 <button onClick={handleSend} disabled={!input.trim() || status === 'thinking'} className={cn("p-2 rounded-lg transition-all", input.trim() ? "bg-aegis-cyan text-black hover:scale-105" : "bg-white/5 text-white/20")}>
                                     <Send className="w-5 h-5" />
                                 </button>
                             </div>
-                        </div>
-                        <div className="mt-2 flex justify-center">
-                            <span className="text-[9px] font-mono text-white/20 uppercase tracking-[0.2em]">Citadel Protocol Active</span>
                         </div>
                     </div>
                 </div>
@@ -1022,17 +1155,7 @@ const ChatTerminal: React.FC = () => {
                 )}
             </AnimatePresence>
 
-            {/* Personal Assistant Drawer */}
-            {showPersonalDrawer && (
-                <Suspense fallback={null}>
-                    <PersonalAssistantDrawer
-                        isOpen={showPersonalDrawer}
-                        onClose={() => setShowPersonalDrawer(false)}
-                    />
-                </Suspense>
-            )}
-
-            {/* Microkernel Modules & Mini-Apps Hub */}
+            {/* Video Studio direct launch when clicking a video card inside chat */}
             {showModulesHub && (
                 <Suspense fallback={null}>
                     <ModulesAppHub
@@ -1051,13 +1174,6 @@ const ChatTerminal: React.FC = () => {
             <Suspense fallback={null}>
                 <MusicPlayer />
             </Suspense>
-            <AnimatePresence>
-                {showQR && (
-                    <Suspense fallback={null}>
-                        <ConnectionQR onClose={() => setShowQR(false)} />
-                    </Suspense>
-                )}
-            </AnimatePresence>
         </div>
     );
 };

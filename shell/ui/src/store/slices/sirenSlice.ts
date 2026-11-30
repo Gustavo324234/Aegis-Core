@@ -1,5 +1,5 @@
 import { ttsPlayer } from '../../audio/TTSPlayer';
-import { loadVoicePrefs, stopSpeaking } from '../../audio/naturalVoice';
+import { isSpeakingNow, loadVoicePrefs, stopSpeaking } from '../../audio/naturalVoice';
 import {
     playWakeChime,
     startBreathAwareUtteranceCapture,
@@ -29,12 +29,24 @@ export type SirenSlice = Pick<
     | 'fetchSirenConfig'
     | 'startSirenStream'
     | 'fetchAgentName'
+    | 'setWakePhrase'
     | 'startWakewordListener'
     | 'stopWakewordListener'
     | 'armWakeFollowupWindow'
     | 'stopSirenStream'
     | 'restartMicForConversation'
 >;
+
+export interface PassiveVoiceEventDetail {
+    state: 'standby' | 'capturing' | 'checking' | 'followup' | 'accepted' | 'ignored' | 'rejected' | 'error';
+    message?: string;
+}
+
+function emitPassiveVoiceEvent(detail: PassiveVoiceEventDetail) {
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent<PassiveVoiceEventDetail>('aegis-passive-voice', { detail }));
+    }
+}
 
 function stripWakeAndBuildVariants(agentName: string): string[] {
     const clean = (agentName || 'Aegis')
@@ -55,6 +67,8 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
 
         if (mode === 'direct') {
             set({ status: 'transcribing' });
+        } else {
+            emitPassiveVoiceEvent({ state: 'checking', message: 'Analizando frase de activación...' });
         }
 
         try {
@@ -76,6 +90,8 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
             if (!res.ok) {
                 if (mode === 'direct') {
                     set({ status: 'error', lastError: data.error || 'Error transcribiendo audio' });
+                } else {
+                    emitPassiveVoiceEvent({ state: 'error', message: data.error || 'Error en transcripción de voz' });
                 }
                 return;
             }
@@ -92,12 +108,22 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
                             status: 'error',
                             lastError: `Voz no reconocida (${Math.round((data.score ?? 0) * 100)}%)`,
                         });
+                    } else {
+                        emitPassiveVoiceEvent({ state: 'rejected', message: 'Voz no coincide con tu perfil registrado' });
                     }
                 } else if (mode === 'direct') {
                     set({ status: 'idle' });
                     if (get().inputMode === 'conversation' || loadVoicePrefs().autoContinueMic) {
                         get().restartMicForConversation().catch(console.error);
                     }
+                } else if (data.reason === 'no_wake_phrase' && typeof data.transcript === 'string' && data.transcript.trim()) {
+                    const phraseHint = get().wakePhrase || `${get().agentName || 'Aegis'} escuchame`;
+                    emitPassiveVoiceEvent({
+                        state: 'ignored',
+                        message: `Ignorado (decí "${phraseHint}"): "${data.transcript.trim()}"`,
+                    });
+                } else {
+                    emitPassiveVoiceEvent({ state: 'standby' });
                 }
                 return;
             }
@@ -109,22 +135,31 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
             if (data.wake_only) {
                 playWakeChime('ready');
                 get().armWakeFollowupWindow(Math.max(10, loadVoicePrefs().followupWindowSecs || 8));
+                emitPassiveVoiceEvent({ state: 'followup', message: '¡Te escucho! Decí tu pedido ahora...' });
                 return;
             }
 
             const command = String(data.command || '').trim();
             if (command) {
                 playWakeChime('done');
+                emitPassiveVoiceEvent({ state: 'accepted', message: `Escuchado: "${command}"` });
                 set({ status: 'thinking' });
                 get().sendMessage(command);
             } else if (mode === 'direct') {
                 set({ status: 'idle' });
+            } else {
+                emitPassiveVoiceEvent({ state: 'standby' });
             }
         } catch (err) {
             if (mode === 'direct') {
                 set({
                     status: 'error',
                     lastError: err instanceof Error ? err.message : 'Error de voz',
+                });
+            } else {
+                emitPassiveVoiceEvent({
+                    state: 'error',
+                    message: err instanceof Error ? err.message : 'Error enviando audio al servidor',
                 });
             }
         }
@@ -269,12 +304,31 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
             if (prev !== 'text') get().stopSirenStream();
             set({ inputMode: mode });
             if (mode === 'wakeword') {
+                if (!get().voiceEnabled) {
+                    get().setVoiceEnabled(true);
+                }
+                const { tenantId, sessionKey } = get();
+                if (tenantId && sessionKey) {
+                    fetch('/api/siren/voice-settings', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'x-citadel-tenant': tenantId,
+                            'x-citadel-key': sessionKey,
+                        },
+                        body: JSON.stringify({ always_on_enabled: true }),
+                    }).catch(() => {});
+                }
                 get()
                     .fetchSirenConfig()
                     .then(() => get().fetchAgentName())
                     .then(() => get().startWakewordListener());
+            } else {
+                emitPassiveVoiceEvent({ state: 'standby', message: '' });
             }
         },
+
+        setWakePhrase: (phrase) => set({ wakePhrase: phrase && phrase.trim() ? phrase.trim() : null }),
 
         setVoiceEnabled: (val) => {
             if (!val) stopSpeaking();
@@ -285,14 +339,16 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
             const { tenantId, sessionKey } = get();
             if (!tenantId || !sessionKey) return;
             try {
-                const res = await fetch('/api/siren/config', {
-                    headers: {
-                        'x-citadel-tenant': tenantId,
-                        'x-citadel-key': sessionKey,
-                    },
-                });
-                if (res.ok) {
-                    const data = (await res.json()) as {
+                const headers = {
+                    'x-citadel-tenant': tenantId,
+                    'x-citadel-key': sessionKey,
+                };
+                const [cfgRes, voiceRes] = await Promise.all([
+                    fetch('/api/siren/config', { headers }),
+                    fetch('/api/siren/voice-settings', { headers }).catch(() => null),
+                ]);
+                if (cfgRes.ok) {
+                    const data = (await cfgRes.json()) as {
                         stt_available?: boolean;
                         stt_provider?: string;
                         stt_api_key?: string;
@@ -308,6 +364,19 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
                         groqKeyDetected: Boolean(data.groq_key_detected),
                         sttReady,
                     });
+                }
+                if (voiceRes && voiceRes.ok) {
+                    const voiceData = (await voiceRes.json()) as {
+                        custom_wake_phrase?: string;
+                        agent_name?: string;
+                    };
+                    const customWake = typeof voiceData.custom_wake_phrase === 'string'
+                        ? voiceData.custom_wake_phrase.trim()
+                        : '';
+                    set({ wakePhrase: customWake || null });
+                    if (voiceData.agent_name?.trim() && !get().agentName) {
+                        set({ agentName: voiceData.agent_name.trim() });
+                    }
                 }
             } catch (err) {
                 console.error('Fetch siren config error:', err);
@@ -374,8 +443,17 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
                     },
                     isPaused: () => {
                         const st = get().status;
-                        const ttsBusy = typeof window !== 'undefined' && Boolean(window.speechSynthesis?.speaking);
+                        const ttsBusy = isSpeakingNow();
                         return st === 'thinking' || st === 'transcribing' || st === 'executing_syscall' || ttsBusy;
+                    },
+                    onReady: () => {
+                        set({ isWakewordListening: true });
+                        emitPassiveVoiceEvent({ state: 'standby' });
+                    },
+                    onSpeechStateChange: (speaking) => {
+                        if (speaking) {
+                            emitPassiveVoiceEvent({ state: 'capturing', message: 'Capturando voz...' });
+                        }
                     },
                     onSegmentReady: async (result) => {
                         if (get().inputMode !== 'wakeword') return;
@@ -385,11 +463,15 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
                     onError: (err) => {
                         console.error('Continuous wake monitor error:', err);
                         delete win._aegis_wake_monitor;
-                        set({ isWakewordListening: false });
+                        set({ isWakewordListening: false, inputMode: 'text' });
+                        const friendly =
+                            err.name === 'NotAllowedError'
+                                ? 'Permiso de micrófono bloqueado en esta ventana. Permitilo o abrí http://localhost:5173 en Chrome/Edge.'
+                                : err.message || 'No se pudo acceder al micrófono.';
+                        emitPassiveVoiceEvent({ state: 'error', message: friendly });
                     },
                 });
                 win._aegis_wake_monitor = monitor;
-                set({ isWakewordListening: true });
                 return;
             }
 

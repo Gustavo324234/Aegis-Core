@@ -1,5 +1,9 @@
 use crate::{citadel::CitadelAuthenticated, error::AegisHttpError, state::AppState};
+use ank_core::chal::drivers::siren::edge_tts::{
+    is_valid_edge_voice_id, resolve_default_edge_voice, EdgeTtsClient, NEURAL_VOICES,
+};
 use ank_core::chal::drivers::siren::whisper_local::is_safe_whisper_model_id;
+use ank_core::chal::drivers::ElevenLabsDriver;
 use ank_core::enclave::TenantDB;
 use ank_core::scheduler::persistence::VoiceProfile;
 use ank_core::speaker_id::{
@@ -8,8 +12,8 @@ use ank_core::speaker_id::{
 };
 use axum::{
     extract::{Path, State},
-    http::{header, HeaderMap},
-    response::IntoResponse,
+    http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
     routing::{delete, get, post},
     Json, Router,
 };
@@ -132,6 +136,8 @@ pub fn router() -> Router<AppState> {
             post(generate_desktop_daemon_installer),
         )
         .route("/voices", get(list_siren_voices))
+        .route("/neural-voices", get(list_neural_voices))
+        .route("/tts", post(synthesize_neural_tts))
         .route("/enroll", post(enroll_speaker))
         .route("/enroll", delete(delete_enrollment))
         .route("/enroll/status", get(enrollment_status))
@@ -1077,6 +1083,155 @@ async fn list_siren_voices(_auth: CitadelAuthenticated) -> Json<Value> {
     }))
 }
 
+#[derive(Deserialize)]
+pub struct NeuralTtsBody {
+    pub text: String,
+    #[serde(default)]
+    pub voice: Option<String>,
+    #[serde(default)]
+    pub gender: Option<String>,
+    #[serde(default)]
+    pub lang: Option<String>,
+    #[serde(default)]
+    pub rate: Option<f32>,
+    #[serde(default)]
+    pub pitch: Option<f32>,
+}
+
+const MAX_NEURAL_TTS_CHARS: usize = 2500;
+
+fn validate_neural_tts_text(raw: &str) -> Result<String, AegisHttpError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(AegisHttpError::BadRequest(
+            "El texto para sintetizar no puede estar vacío.".to_string(),
+        ));
+    }
+    if trimmed.chars().count() > MAX_NEURAL_TTS_CHARS {
+        return Err(AegisHttpError::BadRequest(format!(
+            "El texto supera el límite de {} caracteres.",
+            MAX_NEURAL_TTS_CHARS
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn normalize_edge_voice_override(raw: Option<&str>) -> Option<String> {
+    let candidate = raw
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.strip_prefix("neural:").unwrap_or(s).trim())?;
+    if is_valid_edge_voice_id(candidate) {
+        Some(candidate.to_string())
+    } else {
+        None
+    }
+}
+
+fn build_neural_voices_payload(has_elevenlabs: bool) -> Value {
+    json!({
+        "engine": if has_elevenlabs { "elevenlabs" } else { "edge-neural" },
+        "voices": NEURAL_VOICES,
+    })
+}
+
+async fn list_neural_voices(
+    State(state): State<AppState>,
+    auth: CitadelAuthenticated,
+) -> Json<Value> {
+    let profile = state
+        .persistence
+        .get_voice_profile(&auth.tenant_id)
+        .await
+        .ok()
+        .flatten();
+    let has_elevenlabs = profile
+        .as_ref()
+        .filter(|p| p.engine_id == "elevenlabs")
+        .and_then(|p| serde_json::from_str::<Value>(&p.settings_json).ok())
+        .and_then(|v| v["api_key"].as_str().map(|s| !s.trim().is_empty()))
+        .unwrap_or(false);
+    Json(build_neural_voices_payload(has_elevenlabs))
+}
+
+async fn synthesize_neural_tts(
+    State(state): State<AppState>,
+    auth: CitadelAuthenticated,
+    Json(req): Json<NeuralTtsBody>,
+) -> Result<Response, AegisHttpError> {
+    let text = validate_neural_tts_text(&req.text)?;
+    let explicit_edge_voice = normalize_edge_voice_override(req.voice.as_deref());
+
+    if explicit_edge_voice.is_none() {
+        if let Ok(Some(profile)) = state.persistence.get_voice_profile(&auth.tenant_id).await {
+            if profile.engine_id == "elevenlabs" {
+                let api_key = serde_json::from_str::<Value>(&profile.settings_json)
+                    .ok()
+                    .and_then(|v| v["api_key"].as_str().map(|s| s.trim().to_string()))
+                    .unwrap_or_default();
+                if !api_key.is_empty() {
+                    if let Ok(driver) = ElevenLabsDriver::new(api_key, profile.voice_id.clone()) {
+                        match driver.synthesize_mp3(&text).await {
+                            Ok(mp3) if !mp3.is_empty() => {
+                                return Ok((
+                                    StatusCode::OK,
+                                    [
+                                        (header::CONTENT_TYPE, HeaderValue::from_static("audio/mpeg")),
+                                        (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+                                        (
+                                            HeaderName::from_static("x-aegis-tts-engine"),
+                                            HeaderValue::from_static("elevenlabs"),
+                                        ),
+                                    ],
+                                    mp3,
+                                )
+                                    .into_response());
+                            }
+                            Ok(_) => {
+                                tracing::warn!("ElevenLabs returned empty MP3; falling back to Edge Neural TTS.");
+                            }
+                            Err(e) => {
+                                tracing::warn!("ElevenLabs MP3 failed ({}); falling back to Edge Neural TTS.", e);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let resolved_voice = explicit_edge_voice.unwrap_or_else(|| {
+        resolve_default_edge_voice(
+            req.lang.as_deref().unwrap_or("es-AR"),
+            req.gender.as_deref().unwrap_or("female"),
+        )
+        .to_string()
+    });
+    let rate = req.rate.unwrap_or(1.0);
+    let pitch = req.pitch.unwrap_or(1.0);
+
+    let mp3 = EdgeTtsClient::synthesize_mp3(&text, &resolved_voice, rate, pitch)
+        .await
+        .map_err(|e| AegisHttpError::BadGateway(format!("Neural TTS error: {}", e)))?;
+
+    let voice_hdr = HeaderValue::from_str(&resolved_voice)
+        .unwrap_or_else(|_| HeaderValue::from_static("edge-neural"));
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("audio/mpeg")),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (
+                HeaderName::from_static("x-aegis-tts-engine"),
+                HeaderValue::from_static("edge-neural"),
+            ),
+            (HeaderName::from_static("x-aegis-tts-voice"), voice_hdr),
+        ],
+        mp3,
+    )
+        .into_response())
+}
+
 // ── WebRTC Signaling Structs ────────────────────────────────────────────────
 #[derive(Deserialize)]
 pub struct WebRtcOffer {
@@ -1641,5 +1796,32 @@ mod tests {
         assert_eq!(out_22_to_48.len(), 4800);
         assert_eq!(resample_linear(&[], 16000, 48000).len(), 0);
         assert_eq!(resample_linear(&input_16k, 0, 48000).len(), 0);
+    }
+
+    #[test]
+    fn test_neural_tts_validation_and_voice_catalog() {
+        assert!(validate_neural_tts_text("").is_err());
+        assert!(validate_neural_tts_text("   ").is_err());
+        let too_long = "a".repeat(MAX_NEURAL_TTS_CHARS + 1);
+        assert!(validate_neural_tts_text(&too_long).is_err());
+        assert_eq!(validate_neural_tts_text("  Hola Aegis  ").unwrap(), "Hola Aegis");
+
+        assert_eq!(
+            normalize_edge_voice_override(Some("neural:es-AR-ElenaNeural")),
+            Some("es-AR-ElenaNeural".to_string())
+        );
+        assert_eq!(
+            normalize_edge_voice_override(Some("browser:Sabina")),
+            None
+        );
+
+        let payload = build_neural_voices_payload(false);
+        assert_eq!(payload["engine"], "edge-neural");
+        let list = payload["voices"].as_array().expect("voices array");
+        assert!(list.iter().any(|v| v["id"] == "es-AR-ElenaNeural"));
+        assert!(list.iter().any(|v| v["id"] == "es-AR-TomasNeural"));
+
+        let el_payload = build_neural_voices_payload(true);
+        assert_eq!(el_payload["engine"], "elevenlabs");
     }
 }

@@ -182,6 +182,26 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         push_unique("manage_modules");
     }
 
+    // 4.5 Sub-user and team management (Owner-only tool)
+    let user_admin_kws = [
+        "usuario",
+        "usuarios",
+        "subusuario",
+        "subusuarios",
+        "creale una cuenta",
+        "crear cuenta",
+        "nueva cuenta",
+        "permiso",
+        "permisos",
+        "subuser",
+        "create user",
+        "manage user",
+        "team member",
+    ];
+    if has_any(&recent_window, &user_admin_kws) {
+        push_unique("manage_users");
+    }
+
     // 5. Code, projects, background supervisors & Antigravity
     let agent_kws = [
         "proyecto",
@@ -207,7 +227,34 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         push_unique("send_to_antigravity");
     }
 
-    // 6. Long-term personal memory facts
+    // 5.5 CORE-420: Directorio de Personas Unificado (ficha por vínculo/nombre).
+    // El bloque determinístico del directorio se inyecta en el prompt desde el
+    // enclave; acá solo garantizamos que la herramienta esté disponible.
+    let people_kws = [
+        "mi hija",
+        "mi hijo",
+        "mi pareja",
+        "mi mamá",
+        "mi mama",
+        "mi madre",
+        "mi papá",
+        "mi papa",
+        "cumple de",
+        "cumpleaños de",
+        "fecha de nacimiento",
+        "teléfono de",
+        "telefono de",
+        "directorio",
+        "personas",
+        "ficha de",
+        "apodo",
+    ];
+    let wants_people = has_any(&recent_window, &people_kws);
+    if wants_people {
+        push_unique("manage_people");
+    }
+
+    // 6. Long-term personal memory facts (no es el destino preferido para datos de personas)
     let memory_kws = [
         "recordá que",
         "recorda que",
@@ -235,7 +282,7 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         "olvidá",
         "olvida",
     ];
-    if has_any(&recent_window, &memory_kws) {
+    if has_any(&recent_window, &memory_kws) && !wants_people {
         push_unique("remember_fact");
     }
 
@@ -259,9 +306,11 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
                         "log_expense_or_entry" => push_unique("log_expense_or_entry"),
                         "query_ledger" => push_unique("query_ledger"),
                         "remember_fact" => push_unique("remember_fact"),
+                        "manage_people" => push_unique("manage_people"),
                         "manage_reminder" => push_unique("manage_reminder"),
                         "manage_google_calendar" => push_unique("manage_google_calendar"),
                         "manage_whatsapp" => push_unique("manage_whatsapp"),
+                        "manage_users" => push_unique("manage_users"),
                         _ => {}
                     }
                 }
@@ -575,16 +624,26 @@ impl CognitiveHAL {
         };
 
         // CORE-375 / CORE-408: Contextual personal memory (compact_chat) vs full block (legacy callers).
-        let personal_memory_section = if !casual_turn && pcb.agent_id.is_none() {
+        let mut ui_lang_hint = String::new();
+        let personal_memory_section = if pcb.agent_id.is_none() {
             if let (Some(tid), Some(skey)) = (&pcb.tenant_id, &pcb.session_key) {
                 if let Ok(db) = crate::enclave::TenantDB::open(tid, skey) {
-                    if compact_chat {
-                        db.build_contextual_personal_memory_block(
-                            &pcb.memory_pointers.l1_instruction,
-                        )
-                        .unwrap_or_default()
+                    if let Ok(Some(lang)) = db.get_kv("ui_lang") {
+                        if lang.eq_ignore_ascii_case("en") {
+                            ui_lang_hint = "[USER INTERFACE LANGUAGE: English — reply in English unless the user explicitly writes in another language]\n".to_string();
+                        }
+                    }
+                    if !casual_turn {
+                        if compact_chat {
+                            db.build_contextual_personal_memory_block(
+                                &pcb.memory_pointers.l1_instruction,
+                            )
+                            .unwrap_or_default()
+                        } else {
+                            db.build_personal_memory_prompt_block().unwrap_or_default()
+                        }
                     } else {
-                        db.build_personal_memory_prompt_block().unwrap_or_default()
+                        String::new()
                     }
                 } else {
                     String::new()
@@ -633,6 +692,9 @@ impl CognitiveHAL {
             if !temporal_block.is_empty() {
                 dynamic_ctx.push_str(&temporal_block);
             }
+            if !ui_lang_hint.is_empty() {
+                dynamic_ctx.push_str(&ui_lang_hint);
+            }
             if !personal_memory_section.is_empty() {
                 dynamic_ctx.push_str(&personal_memory_section);
             }
@@ -656,6 +718,9 @@ impl CognitiveHAL {
             if !temporal_block.is_empty() {
                 full_system_content.push_str("\n\n");
                 full_system_content.push_str(&temporal_block);
+            }
+            if !ui_lang_hint.is_empty() {
+                full_system_content.push_str(&ui_lang_hint);
             }
             if !personal_memory_section.is_empty() {
                 full_system_content.push_str(&personal_memory_section);

@@ -1,0 +1,136 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+    NEURAL_VOICES,
+    cleanMarkdownForSpeech,
+    isSpeakingNow,
+    saveVoicePrefs,
+    setTtsAuthProvider,
+    speakNaturalText,
+    stopSpeaking,
+} from '../audio/naturalVoice';
+
+describe('naturalVoice backend neural playback & fallback', () => {
+    beforeEach(() => {
+        localStorage.clear();
+        stopSpeaking();
+        setTtsAuthProvider(() => ({ tenantId: 'alice', sessionKey: 'key-123' }));
+    });
+
+    afterEach(() => {
+        stopSpeaking();
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    it('cleans markdown for fluent speech and includes neural catalog voices', () => {
+        expect(cleanMarkdownForSpeech('**Hola** `tavo` [link](https://example.com)')).toBe('Hola tavo link');
+        expect(NEURAL_VOICES.some((v) => v.id === 'neural:es-AR-ElenaNeural')).toBe(true);
+        expect(NEURAL_VOICES.some((v) => v.id === 'neural:es-AR-TomasNeural')).toBe(true);
+    });
+
+    it('requests /api/siren/tts, tracks isSpeakingNow, and revokes object URL on stopSpeaking', async () => {
+        const audioBlob = new Blob([new Uint8Array([0xff, 0xfb, 0x90, 0x00])], { type: 'audio/mpeg' });
+        const fetchMock = vi.fn().mockResolvedValue(new Response(audioBlob, { status: 200 }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        const createObjectURL = vi.fn().mockReturnValue('blob:mock-audio-1');
+        const revokeObjectURL = vi.fn();
+        vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
+
+        let createdAudio: {
+            onended: (() => void) | null;
+            play: ReturnType<typeof vi.fn>;
+            pause: ReturnType<typeof vi.fn>;
+            removeAttribute: ReturnType<typeof vi.fn>;
+            load: ReturnType<typeof vi.fn>;
+        } | null = null;
+
+        class MockAudio {
+            onended: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            play = vi.fn().mockResolvedValue(undefined);
+            pause = vi.fn();
+            removeAttribute = vi.fn();
+            load = vi.fn();
+            constructor(public src: string) {
+                createdAudio = this;
+            }
+        }
+        vi.stubGlobal('Audio', MockAudio as unknown as typeof Audio);
+
+        saveVoicePrefs({ voiceURI: '', voiceGender: 'male', rate: 1.0, pitch: 0.95 });
+
+        const onDone = vi.fn();
+        speakNaturalText('Hola mundo neural.', onDone);
+
+        await vi.waitFor(() => {
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+            expect(createdAudio).not.toBeNull();
+        });
+
+        expect(fetchMock).toHaveBeenCalledWith(
+            '/api/siren/tts',
+            expect.objectContaining({
+                method: 'POST',
+                headers: expect.objectContaining({
+                    'x-citadel-tenant': 'alice',
+                    'x-citadel-key': 'key-123',
+                }),
+            }),
+        );
+        expect(isSpeakingNow()).toBe(true);
+
+        createdAudio!.onended?.();
+        await vi.waitFor(() => {
+            expect(onDone).toHaveBeenCalledTimes(1);
+        });
+        expect(isSpeakingNow()).toBe(false);
+        expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-audio-1');
+    });
+
+    it('falls back gracefully to speechSynthesis when backend TTS fails', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(new Response('Upstream error', { status: 502 }));
+        vi.stubGlobal('fetch', fetchMock);
+        vi.stubGlobal('URL', {
+            createObjectURL: vi.fn(),
+            revokeObjectURL: vi.fn(),
+        });
+        vi.stubGlobal('Audio', class {} as unknown as typeof Audio);
+
+        const speakMock = vi.fn((utt: { onend?: () => void }) => {
+            utt.onend?.();
+        });
+        vi.stubGlobal('speechSynthesis', {
+            speaking: false,
+            cancel: vi.fn(),
+            getVoices: vi.fn().mockReturnValue([]),
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            speak: speakMock,
+        });
+        vi.stubGlobal(
+            'SpeechSynthesisUtterance',
+            class {
+                text: string;
+                lang = '';
+                rate = 1;
+                pitch = 1;
+                voice = null;
+                onend: (() => void) | null = null;
+                onerror: (() => void) | null = null;
+                constructor(text: string) {
+                    this.text = text;
+                }
+            },
+        );
+
+        const onDone = vi.fn();
+        speakNaturalText('Probando respaldo local.', onDone);
+
+        await vi.waitFor(() => {
+            expect(speakMock).toHaveBeenCalledTimes(1);
+            expect(onDone).toHaveBeenCalledTimes(1);
+        });
+        expect(isSpeakingNow()).toBe(false);
+    });
+});

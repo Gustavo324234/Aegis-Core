@@ -5,6 +5,7 @@ import { useTerminalStore } from '../terminalStore';
 import { usePrStore } from '../prStore';
 import { useAgentInboxStore } from '../agentInboxStore';
 import type { AegisState, RoutingInfo, StoreGet, StoreSet, SupervisorEventPayload } from '../types';
+import { getLanguage } from '../../i18n';
 import {
     buildWsUrl,
     clearPendingRetryTimer,
@@ -87,9 +88,12 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
 
     clearChatView: async () => {
         clearPendingRetryTimer();
-        const { tenantId, sessionKey, historyTotalCount, nextHistoryBeforeIndex } = get();
+        const { tenantId, sessionKey, socket, historyTotalCount, nextHistoryBeforeIndex } = get();
         const fallbackTotal = nextHistoryBeforeIndex ?? historyTotalCount;
         set({ messages: [], lastSubmittedPrompt: null, pendingRetryPrompt: null });
+        if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ action: 'clear_history' }));
+        }
         if (!tenantId || !sessionKey) return;
         try {
             const res = await fetch('/api/chat/visual-clear', {
@@ -212,14 +216,19 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
                     break;
                 case 'kernel_event': {
                     const payload = data as Record<string, unknown>;
+                    const resolvedPid =
+                        (typeof payload.pid === 'string' && payload.pid.trim()) ||
+                        (typeof pid === 'string' && pid.trim()) ||
+                        get().activePid ||
+                        'kernel-direct';
                     if (payload.routing_info) get().setLastRoutingInfo(payload.routing_info as RoutingInfo);
-                    if (payload.thought) { get().appendToken(payload.pid as string, payload.thought as string, 'thought'); set({ status: 'thinking' }); }
+                    if (payload.thought) { get().appendToken(resolvedPid, String(payload.thought), 'thought'); set({ status: 'thinking' }); }
                     else if (payload.output) {
                         if (get().pendingRetryPrompt || get().lastSubmittedPrompt) {
                             clearPendingRetryTimer();
                             set({ pendingRetryPrompt: null, lastSubmittedPrompt: null });
                         }
-                        get().appendToken(payload.pid as string, payload.output as string, 'text');
+                        get().appendToken(resolvedPid, String(payload.output), 'text');
                         set({ status: 'thinking' });
                     }
                     else if (payload.error) {
@@ -530,28 +539,29 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
                             break;
                         case 'supervisor_completed': {
                             inbox.markAnswered(payload.agent_id);
-                            const isFailure = payload.summary.trim().startsWith('❌');
+                            const safeSummary = typeof payload.summary === 'string' ? payload.summary : '';
+                            const isFailure = safeSummary.trim().startsWith('❌');
                             get().addSystemMessage(
                                 isFailure
-                                    ? `${payload.project_name}: ${payload.summary}`
-                                    : `✅ ${payload.project_name}: ${payload.summary}`,
+                                    ? `${payload.project_name}: ${safeSummary}`
+                                    : `✅ ${payload.project_name}: ${safeSummary}`,
                             );
                             if (get().voiceEnabled) {
                                 speakNaturalText(
-                                    `${payload.project_name}: ${payload.summary}`,
+                                    `${payload.project_name}: ${safeSummary}`,
                                 );
                             }
                             break;
                         }
                         case 'spawned':
                             get().addSystemMessage(
-                                `🤖 Supervisor '${payload.project_id}' iniciado en segundo plano (ID: ${payload.agent_id.slice(0, 8)}).`,
+                                `🤖 Supervisor '${payload.project_id}' iniciado en segundo plano (ID: ${(payload.agent_id ?? '').slice(0, 8)}).`,
                             );
                             break;
                         case 'state_changed':
                             if (typeof payload.state === 'string' && payload.state.startsWith('Failed:')) {
                                 get().addSystemMessage(
-                                    `⚠️ Agente ${payload.agent_id.slice(0, 8)} falló: ${payload.state.slice('Failed:'.length).trim()}`,
+                                    `⚠️ Agente ${(payload.agent_id ?? '').slice(0, 8)} falló: ${payload.state.slice('Failed:'.length).trim()}`,
                                 );
                             }
                             break;
@@ -700,7 +710,11 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
             });
         }
 
-        const payload: Record<string, unknown> = { prompt: finalPrompt, task_type: get().taskType };
+        const payload: Record<string, unknown> = {
+            prompt: finalPrompt,
+            task_type: get().taskType,
+            ui_lang: getLanguage(),
+        };
         if (modelOverride) payload.model_override = modelOverride;
         socket.send(JSON.stringify(payload));
     },
@@ -719,19 +733,37 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
 
     appendToken: (pid, token, type) => {
         set((state) => {
+            const safeText = typeof token === 'string' ? token : String(token ?? '');
+            const safePid =
+                typeof pid === 'string' && pid.trim().length > 0
+                    ? pid.trim()
+                    : state.activePid || `direct-${state.messages.length}`;
             const lastMessage = state.messages[state.messages.length - 1];
-            const matchesStream = lastMessage?.role === 'assistant'
-                && lastMessage.type === type
-                && (lastMessage.id === pid || lastMessage.id.startsWith(`${pid}:${type}:`));
+            const lastId = typeof lastMessage?.id === 'string' ? lastMessage.id : '';
+            const matchesStream =
+                lastMessage?.role === 'assistant' &&
+                lastMessage.type === type &&
+                lastId.length > 0 &&
+                (lastId === safePid || lastId.startsWith(`${safePid}:${type}:`));
             if (matchesStream) {
                 const updatedMessages = [...state.messages];
-                updatedMessages[updatedMessages.length - 1] = { ...lastMessage, content: lastMessage.content + token };
+                updatedMessages[updatedMessages.length - 1] = {
+                    ...lastMessage,
+                    id: lastId,
+                    content: (lastMessage.content ?? '') + safeText,
+                };
                 return { messages: updatedMessages };
             }
-            const nextId = type === 'text' && !state.messages.some((m) => m.id === pid)
-                ? pid
-                : `${pid}:${type}:${state.messages.length}-${Date.now()}`;
-            return { messages: [...state.messages, { id: nextId, role: 'assistant', content: token, type, timestamp: Date.now() }] };
+            const nextId =
+                type === 'text' && !state.messages.some((m) => m.id === safePid)
+                    ? safePid
+                    : `${safePid}:${type}:${state.messages.length}-${Date.now()}`;
+            return {
+                messages: [
+                    ...state.messages,
+                    { id: nextId, role: 'assistant', content: safeText, type, timestamp: Date.now() },
+                ],
+            };
         });
     },
 

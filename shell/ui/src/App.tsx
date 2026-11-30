@@ -1,9 +1,11 @@
-import { useEffect, useState, Component, Suspense, lazy, type ReactNode } from 'react';
+import { useEffect, useState, Component, Suspense, lazy, type ErrorInfo, type ReactNode } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Shield } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore } from './store/useAegisStore';
 import { ApiError, apiGet } from './utils/apiClient';
+import { reportClientEvent } from './utils/clientLogger';
+import { useTranslation } from './i18n';
 
 const ChatTerminal = lazy(() => import('./components/ChatTerminal'));
 const LoginScreen = lazy(() => import('./components/LoginScreen'));
@@ -44,8 +46,15 @@ class AegisErrorBoundary extends Component<{ children: ReactNode }, { hasError: 
         return { hasError: true };
     }
 
-    componentDidCatch(error: Error) {
+    componentDidCatch(error: Error, info: ErrorInfo) {
         console.error('[Aegis Error Boundary]', error);
+        reportClientEvent({
+            level: 'error',
+            source: 'react.error_boundary',
+            message: error.message || String(error),
+            stack: error.stack,
+            meta: info?.componentStack ?? undefined,
+        });
     }
 
     handleReload() {
@@ -90,6 +99,7 @@ class AegisErrorBoundary extends Component<{ children: ReactNode }, { hasError: 
 }
 
 function App() {
+    const { t } = useTranslation();
     const {
         _hydrated, status, isAuthenticated, isAdmin, systemState,
         tenantId, sessionKey, connect, logout, fetchSystemState,
@@ -118,6 +128,7 @@ function App() {
     );
     
     const [setupToken, setSetupToken] = useState<string | null>(null);
+    const [forceEnterpriseBootstrap, setForceEnterpriseBootstrap] = useState(false);
     // CORE-232: pre-rellenar el campo tenant en LoginScreen tras logout forzado por sessionKey null
     const [prefillTenantId, setPrefillTenantId] = useState<string | null>(null);
 
@@ -186,13 +197,14 @@ function App() {
                         <motion.div key="loading_state" className="flex items-center justify-center h-screen">
                             <Shield className="w-10 h-10 text-white/20 animate-pulse" />
                         </motion.div>
-                    ) : setupToken ? (
+                    ) : forceEnterpriseBootstrap && setupToken ? (
                         <motion.div key="bootstrap_setup">
                             <Suspense fallback={<ViewFallback />}>
                                 <BootstrapSetup 
                                     token={setupToken} 
                                     onComplete={() => {
                                         setSetupToken(null);
+                                        setForceEnterpriseBootstrap(false);
                                         fetchSystemState();
                                     }} 
                                 />
@@ -201,7 +213,10 @@ function App() {
                     ) : systemState === 'STATE_INITIALIZING' ? (
                         <motion.div key="admin_setup_lock">
                             <Suspense fallback={<ViewFallback />}>
-                                <PersonalQuickSetup setupToken={setupToken} />
+                                <PersonalQuickSetup
+                                    setupToken={setupToken}
+                                    onSwitchToEnterprise={setupToken ? () => setForceEnterpriseBootstrap(true) : undefined}
+                                />
                             </Suspense>
                         </motion.div>
                     ) : !isAuthenticated ? (
@@ -236,7 +251,7 @@ function App() {
                             </div>
                             <div className="text-center">
                                 <h1 className="text-4xl font-bold tracking-[0.3em] mb-2 uppercase text-white">Aegis <span className="text-aegis-cyan">Shell</span></h1>
-                                <p className="text-aegis-steel font-mono tracking-widest text-[10px] animate-pulse">CONECTANDO CON TU ASISTENTE PERSONAL...</p>
+                                <p className="text-aegis-steel font-mono tracking-widest text-[10px] animate-pulse">{t('connecting_assistant')}</p>
                             </div>
                         </motion.div>
                     ) : (

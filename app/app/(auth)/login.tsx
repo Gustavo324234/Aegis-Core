@@ -21,12 +21,44 @@ import { Ionicons } from '@expo/vector-icons';
 
 type LoginType = 'orion' | 'local';
 
+// CORE-424: 127.0.0.1 en el celular es el propio teléfono, nunca el servidor Aegis.
+const isLoopbackHost = (rawHost: string): boolean => {
+  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, '');
+  return (
+    host === 'localhost' ||
+    host === '::1' ||
+    host === '0.0.0.0' ||
+    /^127\.\d+\.\d+\.\d+$/.test(host)
+  );
+};
+
+// CORE-424: conservar la ruta (/u/<tenant>) y los parámetros del QR. El token de
+// setup se usa como password, no se propaga en la URL base de las API calls.
+const scannedBaseUrl = (url: URL): string => {
+  const base = new URL(url.toString());
+  base.hash = '';
+  base.searchParams.delete('setup_token');
+  base.searchParams.delete('token');
+  const path = base.pathname.replace(/\/+$/, '');
+  return `${base.protocol}//${base.host}${path}${base.search}`;
+};
+
+const fallbackToLocalAlert = (message: string, onFallback: () => void) => {
+  Alert.alert('Sin acceso remoto', message, [
+    { text: 'Entendido', style: 'cancel' },
+    { text: 'Ir a LOCAL IP', onPress: onFallback },
+  ]);
+};
+
 export default function LoginScreen() {
   const router = useRouter();
   const { loginSuccess } = useAuthStore();
 
   const [loginType, setLoginType] = useState<LoginType>('orion');
   const [orionId, setOrionId] = useState('');
+  // URL remota escaneada: se usa tal cual (con /u/<tenant> y query), sin
+  // reconstruir dominios Orion que puedan no existir.
+  const [scannedServerUrl, setScannedServerUrl] = useState<string | null>(null);
   
   // Local Satellite state
   const [serverUrl, setServerUrl] = useState('http://');
@@ -42,33 +74,41 @@ export default function LoginScreen() {
   useEffect(() => {
     // Load last used server URL
     secureStorage.getServerUrl().then((url) => {
-      if (url) {
-        if (url.includes('.aegis.orioncrea.com')) {
-          setLoginType('orion');
-          const cleanHost = url.replace('https://', '').replace('.aegis.orioncrea.com', '');
-          setOrionId(cleanHost);
-        } else {
-          setLoginType('local');
-          setServerUrl(url);
-        }
+      if (!url) return;
+      if (url.includes('.orioncrea.com')) {
+        setLoginType('orion');
+        setScannedServerUrl(url);
+        const cleanHost = url.split('://').pop()?.split('/')[0].split('.')[0] || '';
+        setOrionId(cleanHost);
+      } else {
+        setLoginType('local');
+        setServerUrl(url);
       }
     });
   }, []);
 
   const handleLogin = async () => {
-    let targetServerUrl = serverUrl;
-    let targetEmail = email;
+    let targetServerUrl = serverUrl.trim();
+    let targetEmail = email.trim();
 
     if (loginType === 'orion') {
-      if (!orionId.trim()) {
+      if (!orionId.trim() && !scannedServerUrl) {
         Alert.alert('Error', 'Please enter your Orion ID');
         return;
       }
-      targetServerUrl = `https://${orionId.trim().toLowerCase()}.aegis.orioncrea.com`;
+      // CORE-424: si vino del QR usamos esa URL exacta; no inventamos dominios.
+      targetServerUrl =
+        scannedServerUrl || `https://${orionId.trim().toLowerCase()}.aegis.orioncrea.com`;
       targetEmail = 'admin';
     }
 
-    if (!targetServerUrl || !targetEmail || !password) {
+    if (
+      targetServerUrl === 'http://' ||
+      targetServerUrl === 'https://' ||
+      !targetServerUrl ||
+      !targetEmail ||
+      !password
+    ) {
       Alert.alert('Error', 'Please fill in all fields');
       return;
     }
@@ -86,10 +126,22 @@ export default function LoginScreen() {
       router.replace('/(main)/chat');
     } catch (error: any) {
       console.error('Login error:', error);
-      const message = error.message === 'AUTH_FAILURE' 
-        ? 'Invalid credentials' 
-        : `Connection error: ${error.message}`;
-      Alert.alert('Login Failed', message);
+      const detail = error?.message || 'Unknown error';
+      const message = detail === 'AUTH_FAILURE' ? 'Invalid credentials' : detail;
+      if (loginType === 'orion') {
+        fallbackToLocalAlert(
+          `${message}\n\nEl host Orion no responde o no es un relay público verificado. No se generó ningún dominio nuevo.\n\nUsá LOCAL IP con la dirección http://<IP-de-la-PC>:8090 en la misma Wi-Fi.`,
+          () => {
+            setLoginType('local');
+            setScannedServerUrl(null);
+          },
+        );
+      } else {
+        const hint = /Network request failed|Failed to fetch/i.test(message)
+          ? '\n\nVerificá que el APK habilite HTTP claro, que el celular esté en la misma Wi-Fi y que /health cargue en el navegador del teléfono.'
+          : '';
+        Alert.alert('Login Failed', `${message}${hint}`);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -107,56 +159,89 @@ export default function LoginScreen() {
   };
 
   const handleBarCodeScanned = async ({ data }: { data: string }) => {
+    setShowScanner(false);
+
+    let url: URL;
     try {
-      if (data.startsWith('http')) {
-        const url = new URL(data);
-        const setupToken = url.searchParams.get('setup_token') || url.searchParams.get('token');
-        
-        let targetServer = url.origin;
-        const host = url.hostname.toLowerCase();
-        
-        if (host.endsWith('.aegis.orioncrea.com')) {
-          const orionIdPart = host.split('.')[0];
-          setLoginType('orion');
-          setOrionId(orionIdPart);
-          setPassword(setupToken || '');
-          setEmail('admin');
-        } else {
-          setLoginType('local');
-          setServerUrl(targetServer);
-          setPassword(setupToken || '');
-          setEmail('admin');
-        }
-        
-        setShowScanner(false);
-
-        if (setupToken) {
-          setIsLoading(true);
-          try {
-            const response = await bffClient.login(targetServer, 'admin', setupToken);
-            
-            await loginSuccess({
-              sessionKey: response.session_key,
-              tenantId: response.tenant_id,
-              serverUrl: targetServer,
-            });
-
-            router.replace('/(main)/chat');
-          } catch (error: any) {
-            console.error('QR Auto-Login error:', error);
-            const message = error.message === 'AUTH_FAILURE' 
-              ? 'Invalid QR token' 
-              : `Connection error: ${error.message}`;
-            Alert.alert('Auto-Pairing Failed', message);
-          } finally {
-            setIsLoading(false);
-          }
-        }
-      } else {
-        Alert.alert('Invalid QR', 'The scanned code is not a valid URL');
-      }
-    } catch (e) {
+      url = new URL(data.trim());
+    } catch {
       Alert.alert('Invalid QR', 'The scanned code is not a valid URL');
+      return;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      Alert.alert('Invalid QR', 'The scanned QR must be an http:// or https:// URL');
+      return;
+    }
+
+    const host = url.hostname.toLowerCase();
+    const setupToken =
+      url.searchParams.get('setup_token') || url.searchParams.get('token') || '';
+    // CORE-424: conservar ruta (/u/<tenant>) y query; quitar sólo el token secreto.
+    const targetServer = scannedBaseUrl(url);
+    const pathTenant = url.pathname.match(/^\/u\/([^/]+)/)?.[1];
+    let targetEmail = '';
+    if (pathTenant) {
+      try {
+        targetEmail = decodeURIComponent(pathTenant);
+      } catch {
+        targetEmail = pathTenant;
+      }
+    }
+
+    if (isLoopbackHost(host)) {
+      setLoginType('local');
+      setServerUrl('');
+      setScannedServerUrl(null);
+      fallbackToLocalAlert(
+        `El QR apunta a ${host} (loopback): desde el celular esa dirección es el propio teléfono, no el servidor Aegis. Usá la IP LAN que muestra la web (por ejemplo http://192.168.1.8:8090) en la pestaña LOCAL IP.`,
+        () => setLoginType('local'),
+      );
+      return;
+    }
+
+    if (host.endsWith('.orioncrea.com')) {
+      setLoginType('orion');
+      setOrionId(host.split('.')[0]);
+      setScannedServerUrl(targetServer);
+    } else {
+      setLoginType('local');
+      setServerUrl(targetServer);
+      setScannedServerUrl(null);
+    }
+    setEmail(host.endsWith('.orioncrea.com') ? 'admin' : targetEmail);
+    if (setupToken) setPassword(setupToken);
+
+    if (setupToken) {
+      setIsLoading(true);
+      try {
+        const loginEmail = host.endsWith('.orioncrea.com') ? 'admin' : targetEmail;
+        const response = await bffClient.login(targetServer, loginEmail, setupToken);
+        
+        await loginSuccess({
+          sessionKey: response.session_key,
+          tenantId: response.tenant_id,
+          serverUrl: targetServer,
+        });
+
+        router.replace('/(main)/chat');
+      } catch (error: any) {
+        console.error('QR Auto-Login error:', error);
+        const detail = error?.message || 'Unknown error';
+        const message = detail === 'AUTH_FAILURE' ? 'Invalid QR token' : detail;
+        if (host.endsWith('.orioncrea.com')) {
+          fallbackToLocalAlert(
+            `${message}\n\nEl host Orion del QR no respondió; no hay un relay público verificado. Usá LOCAL IP con la IP de la PC en la misma Wi-Fi.`,
+            () => {
+              setLoginType('local');
+              setScannedServerUrl(null);
+            },
+          );
+        } else {
+          Alert.alert('Auto-Pairing Failed', message);
+        }
+      } finally {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -207,7 +292,10 @@ export default function LoginScreen() {
                 <TextInput
                   style={styles.inputOrion}
                   value={orionId}
-                  onChangeText={setOrionId}
+                  onChangeText={(text) => {
+                    setOrionId(text);
+                    setScannedServerUrl(null);
+                  }}
                   placeholder="username"
                   placeholderTextColor="#444"
                   autoCapitalize="none"
@@ -215,6 +303,9 @@ export default function LoginScreen() {
                 />
                 <Text style={styles.domainSuffix}>.aegis.orioncrea.com</Text>
               </View>
+              <Text style={styles.hintText}>
+                El host público debe responder de verdad. Si falla, la app ofrece LOCAL IP; no se inventa ningún dominio.
+              </Text>
             </View>
           ) : (
             <View>
@@ -341,6 +432,7 @@ const styles = StyleSheet.create({
   inputContainerOrion: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#111', borderWidth: 1, borderColor: '#333', borderRadius: 8, marginBottom: 20, overflow: 'hidden' },
   inputOrion: { flex: 1, color: '#FFF', padding: 16, fontSize: 16, textAlign: 'right' },
   domainSuffix: { color: '#666', paddingRight: 16, fontSize: 14, fontWeight: '600' },
+  hintText: { color: '#8A8570', fontSize: 10, marginTop: -12, marginBottom: 20, lineHeight: 14 },
   passwordContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#111', borderWidth: 1, borderColor: '#333', borderRadius: 8, marginBottom: 24 },
   toggle: { paddingHorizontal: 16 },
   toggleText: { color: '#7C6FE0', fontSize: 10, fontWeight: 'bold' },

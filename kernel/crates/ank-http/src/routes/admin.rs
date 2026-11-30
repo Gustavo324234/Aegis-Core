@@ -26,6 +26,9 @@ pub fn router() -> Router<AppState> {
 pub struct TenantCreateRequest {
     #[schema(example = "new_user")]
     pub username: String,
+    #[serde(default)]
+    #[schema(format = "password")]
+    pub password: Option<String>,
 }
 
 #[derive(serde::Serialize, ToSchema)]
@@ -33,6 +36,8 @@ pub struct TenantResponse {
     pub tenant_id: String,
     pub temporary_passphrase: String,
     pub network_port: u16,
+    #[serde(default)]
+    pub password_must_change: bool,
 }
 
 #[derive(serde::Serialize, ToSchema)]
@@ -179,12 +184,32 @@ pub async fn create_tenant(
     Json(body): Json<TenantCreateRequest>,
 ) -> Result<Json<TenantResponse>, AegisHttpError> {
     require_master_auth(&state, &headers).await?;
-    let username = validate_tenant_username(&body.username)?;
+    let username = validate_tenant_username(&body.username)?.to_ascii_lowercase();
 
     let enclave = {
         let citadel = state.citadel.lock().await;
         citadel.enclave.clone()
     };
+
+    if let Some(raw_pw) = body.password.as_deref().filter(|p| !p.is_empty()) {
+        if raw_pw.chars().count() < 6 {
+            return Err(AegisHttpError::BadRequest(
+                "Password must be at least 6 characters long".to_string(),
+            ));
+        }
+        let pw_hash = hash_passphrase(raw_pw);
+        let port = enclave
+            .create_personal_tenant(&username, &pw_hash)
+            .await
+            .map_err(|e| AegisHttpError::Kernel(e.to_string()))?;
+        return Ok(Json(TenantResponse {
+            tenant_id: username,
+            temporary_passphrase: String::new(),
+            network_port: port as u16,
+            password_must_change: false,
+        }));
+    }
+
     let (port, temp_pass) = enclave
         .create_tenant(&username)
         .await
@@ -194,6 +219,7 @@ pub async fn create_tenant(
         tenant_id: username,
         temporary_passphrase: temp_pass,
         network_port: port as u16,
+        password_must_change: true,
     }))
 }
 
@@ -272,6 +298,18 @@ pub async fn delete_tenant_path(
         let citadel = state.citadel.lock().await;
         citadel.enclave.clone()
     };
+    if enclave
+        .get_tenant_role(&target_id)
+        .await
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("owner")
+    {
+        return Err(AegisHttpError::BadRequest(
+            "Cannot delete primary Owner account".into(),
+        ));
+    }
     enclave
         .delete_tenant(&target_id)
         .await
@@ -329,6 +367,19 @@ pub async fn delete_tenant_body(
 
     if !is_auth {
         return Err(AegisHttpError::Citadel(CitadelError::Unauthorized));
+    }
+
+    if enclave
+        .get_tenant_role(&body.target_tenant_id)
+        .await
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("owner")
+    {
+        return Err(AegisHttpError::BadRequest(
+            "Cannot delete primary Owner account".into(),
+        ));
     }
 
     enclave

@@ -2,14 +2,47 @@
  * naturalVoice.ts
  * Motor unificado y simplificado de Voz Natural (TTS + STT) y Personalización Visual (Avatar/Voz)
  * para Aegis Personal Assistant.
- * - Soporta selección de género de voz (Femenina / Masculina) y estilos de entonación.
- * - Selecciona automáticamente voces Neurales / Online (Edge Natural: Elena/Tomás/Dalia/Álvaro,
- *   Google Español, Apple Enhanced) evitando las voces robóticas SAPI5 de escritorio.
+ * - Prioriza síntesis Neural TTS desde el backend (/api/siren/tts -> Edge Neural / ElevenLabs)
+ *   para sonar natural en cualquier navegador sin requerir API keys.
+ * - Respaldo automático offline mediante Web Speech API (`window.speechSynthesis`).
  * - Limpia Markdown, bloques de código, URLs y símbolos antes de hablar.
- * - Divide respuestas largas en oraciones naturales para evitar el corte de 15s de Chrome.
  */
 
 export type VoiceGender = 'female' | 'male';
+
+export interface NeuralVoiceOption {
+    id: string;       // prefijo "neural:<voice_id>"
+    voiceId: string;  // ID real Edge Neural, ej: "es-AR-ElenaNeural"
+    name: string;
+    label: string;
+    gender: VoiceGender;
+    lang: string;
+    region: string;
+}
+
+export const NEURAL_VOICES: NeuralVoiceOption[] = [
+    { id: 'neural:es-AR-ElenaNeural', voiceId: 'es-AR-ElenaNeural', name: 'Elena', label: 'Elena (Neural · Argentina)', gender: 'female', lang: 'es-AR', region: 'Argentina' },
+    { id: 'neural:es-AR-TomasNeural', voiceId: 'es-AR-TomasNeural', name: 'Tomás', label: 'Tomás (Neural · Argentina)', gender: 'male', lang: 'es-AR', region: 'Argentina' },
+    { id: 'neural:es-MX-DaliaNeural', voiceId: 'es-MX-DaliaNeural', name: 'Dalia', label: 'Dalia (Neural · México)', gender: 'female', lang: 'es-MX', region: 'México' },
+    { id: 'neural:es-MX-JorgeNeural', voiceId: 'es-MX-JorgeNeural', name: 'Jorge', label: 'Jorge (Neural · México)', gender: 'male', lang: 'es-MX', region: 'México' },
+    { id: 'neural:es-ES-ElviraNeural', voiceId: 'es-ES-ElviraNeural', name: 'Elvira', label: 'Elvira (Neural · España)', gender: 'female', lang: 'es-ES', region: 'España' },
+    { id: 'neural:es-ES-AlvaroNeural', voiceId: 'es-ES-AlvaroNeural', name: 'Álvaro', label: 'Álvaro (Neural · España)', gender: 'male', lang: 'es-ES', region: 'España' },
+    { id: 'neural:es-CO-SalomeNeural', voiceId: 'es-CO-SalomeNeural', name: 'Salomé', label: 'Salomé (Neural · Colombia)', gender: 'female', lang: 'es-CO', region: 'Colombia' },
+    { id: 'neural:es-US-PalomaNeural', voiceId: 'es-US-PalomaNeural', name: 'Paloma', label: 'Paloma (Neural · Latam)', gender: 'female', lang: 'es-US', region: 'Latam' },
+    { id: 'neural:es-US-AlonsoNeural', voiceId: 'es-US-AlonsoNeural', name: 'Alonso', label: 'Alonso (Neural · Latam)', gender: 'male', lang: 'es-US', region: 'Latam' },
+    { id: 'neural:en-US-AvaMultilingualNeural', voiceId: 'en-US-AvaMultilingualNeural', name: 'Ava', label: 'Ava (Neural · English)', gender: 'female', lang: 'en-US', region: 'Multilingual' },
+    { id: 'neural:en-US-AndrewMultilingualNeural', voiceId: 'en-US-AndrewMultilingualNeural', name: 'Andrew', label: 'Andrew (Neural · English)', gender: 'male', lang: 'en-US', region: 'Multilingual' },
+    { id: 'neural:en-US-EmmaMultilingualNeural', voiceId: 'en-US-EmmaMultilingualNeural', name: 'Emma', label: 'Emma (Neural · English)', gender: 'female', lang: 'en-US', region: 'Multilingual' },
+    { id: 'neural:en-GB-SoniaNeural', voiceId: 'en-GB-SoniaNeural', name: 'Sonia', label: 'Sonia (Neural · UK)', gender: 'female', lang: 'en-GB', region: 'UK' },
+    { id: 'neural:en-GB-RyanNeural', voiceId: 'en-GB-RyanNeural', name: 'Ryan', label: 'Ryan (Neural · UK)', gender: 'male', lang: 'en-GB', region: 'UK' },
+];
+
+type TtsAuthProvider = () => { tenantId: string | null; sessionKey: string | null };
+let ttsAuthProvider: TtsAuthProvider | null = null;
+
+export function setTtsAuthProvider(provider: TtsAuthProvider): void {
+    ttsAuthProvider = provider;
+}
 
 export interface VoicePrefs {
     voiceURI: string;          // '' = selección automática inteligente según género e idioma
@@ -257,7 +290,10 @@ export function selectBestVoice(langPrefix: string = 'es'): SpeechSynthesisVoice
     if (all.length === 0) return null;
 
     if (prefs.voiceURI) {
-        const explicit = all.find(v => v.voiceURI === prefs.voiceURI || v.name === prefs.voiceURI);
+        const cleanBrowserUri = prefs.voiceURI.startsWith('browser:')
+            ? prefs.voiceURI.slice('browser:'.length)
+            : prefs.voiceURI;
+        const explicit = all.find(v => v.voiceURI === cleanBrowserUri || v.name === cleanBrowserUri);
         if (explicit) return explicit;
     }
 
@@ -266,10 +302,9 @@ export function selectBestVoice(langPrefix: string = 'es'): SpeechSynthesisVoice
 }
 
 /**
- * Divide un texto largo en fragmentos por oración (máx ~180 caracteres)
- * para evitar el bug de Chrome donde speechSynthesis se corta a los ~15 segundos.
+ * Divide un texto largo en fragmentos por oración (máx `maxLen` caracteres).
  */
-function splitIntoNaturalChunks(text: string): string[] {
+function splitIntoNaturalChunks(text: string, maxLen: number = 180): string[] {
     const rawSentences = text
         .split(/(?<=[.!?¡¿…])\s+/)
         .map(s => s.trim())
@@ -277,13 +312,13 @@ function splitIntoNaturalChunks(text: string): string[] {
 
     const chunks: string[] = [];
     for (const sentence of rawSentences) {
-        if (sentence.length <= 180) {
+        if (sentence.length <= maxLen) {
             chunks.push(sentence);
         } else {
             const subParts = sentence.split(/(?<=[,;:])\s+/);
             let current = '';
             for (const part of subParts) {
-                if ((current + ' ' + part).trim().length <= 180) {
+                if ((current + ' ' + part).trim().length <= maxLen) {
                     current = (current + ' ' + part).trim();
                 } else {
                     if (current) chunks.push(current);
@@ -303,9 +338,48 @@ export function detectLanguage(text: string): string {
 }
 
 let activePlaybackToken = 0;
+let neuralSpeaking = false;
+let activeAudio: HTMLAudioElement | null = null;
+let activeAbort: AbortController | null = null;
+let activeObjectUrl: string | null = null;
+
+function cleanupNeuralPlayback(): void {
+    neuralSpeaking = false;
+    if (activeAbort) {
+        try {
+            activeAbort.abort();
+        } catch {
+            /* ignore */
+        }
+        activeAbort = null;
+    }
+    if (activeAudio) {
+        try {
+            activeAudio.pause();
+            activeAudio.removeAttribute('src');
+            activeAudio.load();
+        } catch {
+            /* ignore */
+        }
+        activeAudio = null;
+    }
+    if (activeObjectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try {
+            URL.revokeObjectURL(activeObjectUrl);
+        } catch {
+            /* ignore */
+        }
+        activeObjectUrl = null;
+    }
+}
+
+export function isSpeakingNow(): boolean {
+    return neuralSpeaking || (typeof window !== 'undefined' && Boolean(window.speechSynthesis?.speaking));
+}
 
 export function stopSpeaking(): void {
     activePlaybackToken++;
+    cleanupNeuralPlayback();
     if (typeof window !== 'undefined' && window.speechSynthesis) {
         try {
             window.speechSynthesis.cancel();
@@ -315,27 +389,15 @@ export function stopSpeaking(): void {
     }
 }
 
-/**
- * Habla un texto usando la mejor voz neural disponible, aplicando género,
- * velocidad, tono y limpieza de Markdown.
- */
-export function speakNaturalText(
-    rawText: string,
+function speakWithBrowserSpeechSynthesis(
+    clean: string,
+    token: number,
     onDone?: () => void,
 ): void {
     if (typeof window === 'undefined' || !window.speechSynthesis) {
-        onDone?.();
+        if (token === activePlaybackToken) onDone?.();
         return;
     }
-
-    const clean = cleanMarkdownForSpeech(rawText);
-    if (!clean) {
-        onDone?.();
-        return;
-    }
-
-    const token = ++activePlaybackToken;
-    window.speechSynthesis.cancel();
 
     const prefs = loadVoicePrefs();
     const detectedLang = detectLanguage(clean);
@@ -350,7 +412,7 @@ export function speakNaturalText(
         effectivePitch = Math.min(prefs.pitch, 0.80);
     }
 
-    const chunks = splitIntoNaturalChunks(clean);
+    const chunks = splitIntoNaturalChunks(clean, 180);
     let currentIdx = 0;
     let finished = false;
 
@@ -415,4 +477,210 @@ export function speakNaturalText(
     } else {
         speakNextChunk();
     }
+}
+
+async function fetchNeuralTtsBlob(
+    chunkText: string,
+    auth: { tenantId: string; sessionKey: string },
+    prefs: VoicePrefs,
+    detectedLang: string,
+    signal: AbortSignal,
+): Promise<Blob> {
+    const res = await fetch('/api/siren/tts', {
+        method: 'POST',
+        signal,
+        headers: {
+            'Content-Type': 'application/json',
+            'x-citadel-tenant': auth.tenantId,
+            'x-citadel-key': auth.sessionKey,
+        },
+        body: JSON.stringify({
+            text: chunkText,
+            voice: prefs.voiceURI.startsWith('neural:') ? prefs.voiceURI : undefined,
+            gender: prefs.voiceGender,
+            lang: detectedLang,
+            rate: prefs.rate,
+            pitch: prefs.pitch,
+        }),
+    });
+    if (!res.ok) {
+        throw new Error(`Neural TTS HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    if (!blob || blob.size === 0) {
+        throw new Error('Neural TTS returned empty audio');
+    }
+    return blob;
+}
+
+function playNeuralBlob(blob: Blob, token: number, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+        if (token !== activePlaybackToken || signal.aborted) {
+            resolve();
+            return;
+        }
+        const url = URL.createObjectURL(blob);
+        activeObjectUrl = url;
+        const audio = new Audio(url);
+        activeAudio = audio;
+
+        let settled = false;
+        const cleanup = () => {
+            audio.onended = null;
+            audio.onerror = null;
+            signal.removeEventListener('abort', onAbort);
+            clearTimeout(safetyTimer);
+            if (activeAudio === audio) activeAudio = null;
+            if (activeObjectUrl === url) {
+                try {
+                    URL.revokeObjectURL(url);
+                } catch {
+                    /* ignore */
+                }
+                activeObjectUrl = null;
+            }
+        };
+        const finishOk = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve();
+        };
+        const finishErr = (err: unknown) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(err instanceof Error ? err : new Error(String(err)));
+        };
+        const onAbort = () => {
+            try {
+                audio.pause();
+            } catch {
+                /* ignore */
+            }
+            finishOk();
+        };
+
+        const safetyTimer = setTimeout(finishOk, 60_000);
+        signal.addEventListener('abort', onAbort, { once: true });
+        audio.onended = finishOk;
+        audio.onerror = () => finishErr(new Error('Audio element playback failed'));
+
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.catch((err) => finishErr(err));
+        }
+    });
+}
+
+async function speakViaBackendNeural(
+    clean: string,
+    token: number,
+    auth: { tenantId: string; sessionKey: string },
+    prefs: VoicePrefs,
+    detectedLang: string,
+    onDone?: () => void,
+): Promise<void> {
+    const controller = new AbortController();
+    activeAbort = controller;
+    neuralSpeaking = true;
+
+    const chunks = splitIntoNaturalChunks(clean, 380);
+    let nextPromise: Promise<Blob> | null = null;
+
+    try {
+        for (let i = 0; i < chunks.length; i++) {
+            if (token !== activePlaybackToken || controller.signal.aborted) {
+                return;
+            }
+            const blobPromise =
+                nextPromise ??
+                fetchNeuralTtsBlob(chunks[i], auth, prefs, detectedLang, controller.signal);
+            if (i + 1 < chunks.length) {
+                nextPromise = fetchNeuralTtsBlob(
+                    chunks[i + 1],
+                    auth,
+                    prefs,
+                    detectedLang,
+                    controller.signal,
+                );
+                // Prevent unhandled rejection warning if chunk i fails before chunk i+1 is awaited
+                nextPromise.catch(() => {});
+            } else {
+                nextPromise = null;
+            }
+
+            const blob = await blobPromise;
+            if (token !== activePlaybackToken || controller.signal.aborted) {
+                return;
+            }
+            await playNeuralBlob(blob, token, controller.signal);
+        }
+
+        if (token === activePlaybackToken) {
+            neuralSpeaking = false;
+            if (activeAbort === controller) activeAbort = null;
+            onDone?.();
+        }
+    } catch (err) {
+        if (token !== activePlaybackToken || controller.signal.aborted) {
+            return;
+        }
+        cleanupNeuralPlayback();
+        console.debug('Neural TTS unavailable, falling back to browser speechSynthesis:', err);
+        speakWithBrowserSpeechSynthesis(clean, token, onDone);
+    }
+}
+
+/**
+ * Habla un texto usando síntesis Neural del backend (/api/siren/tts) cuando hay sesión activa
+ * y el usuario no eligió explícitamente una voz local del navegador, con respaldo automático
+ * offline mediante Web Speech API (`window.speechSynthesis`).
+ */
+export function speakNaturalText(
+    rawText: string,
+    onDone?: () => void,
+): void {
+    const clean = cleanMarkdownForSpeech(rawText);
+    if (!clean) {
+        onDone?.();
+        return;
+    }
+
+    const token = ++activePlaybackToken;
+    cleanupNeuralPlayback();
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+        try {
+            window.speechSynthesis.cancel();
+        } catch {
+            /* ignore */
+        }
+    }
+
+    const prefs = loadVoicePrefs();
+    const detectedLang = detectLanguage(clean);
+    const auth = ttsAuthProvider?.();
+
+    const forceBrowserVoice = prefs.voiceURI.startsWith('browser:');
+    const canUseNeuralBackend =
+        !forceBrowserVoice &&
+        Boolean(auth?.tenantId && auth?.sessionKey) &&
+        typeof fetch === 'function' &&
+        typeof Audio !== 'undefined' &&
+        typeof URL !== 'undefined' &&
+        typeof URL.createObjectURL === 'function';
+
+    if (canUseNeuralBackend && auth?.tenantId && auth?.sessionKey) {
+        void speakViaBackendNeural(
+            clean,
+            token,
+            { tenantId: auth.tenantId, sessionKey: auth.sessionKey },
+            prefs,
+            detectedLang,
+            onDone,
+        );
+        return;
+    }
+
+    speakWithBrowserSpeechSynthesis(clean, token, onDone);
 }

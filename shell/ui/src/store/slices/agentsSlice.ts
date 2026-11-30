@@ -3,17 +3,37 @@ import { buildWsUrl, formatAgentRole, normalizeAgentEvent } from '../shared';
 
 export type AgentsSlice = Pick<AegisState, 'connectAgentStream' | 'disconnectAgentStream' | 'fetchActiveProjects' | 'fetchTrainingStatus' | 'startTraining' | 'cancelTraining' | 'connectTrainingStream' | 'disconnectTrainingStream'>;
 
+let agentReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearAgentReconnectTimer() {
+    if (agentReconnectTimer !== null) {
+        clearTimeout(agentReconnectTimer);
+        agentReconnectTimer = null;
+    }
+}
+
 export const createAgentsSlice = (set: StoreSet, get: StoreGet): AgentsSlice => ({
     // CORE-204 — agent stream methods
     connectAgentStream: () => {
         const { tenantId, sessionKey, agentSocket } = get();
         if (!tenantId || !sessionKey) return;
-        if (agentSocket?.readyState === WebSocket.OPEN) return;
+        if (
+            agentSocket &&
+            (agentSocket.readyState === WebSocket.OPEN || agentSocket.readyState === WebSocket.CONNECTING)
+        ) {
+            return;
+        }
+        clearAgentReconnectTimer();
 
         const wsUrl = buildWsUrl(`/ws/agents/${encodeURIComponent(tenantId)}`);
         const ws = new WebSocket(wsUrl, [`session-key.${sessionKey}`]);
+        set({ agentSocket: ws });
 
         ws.onopen = () => {
+            if (get().agentSocket !== ws) {
+                ws.close();
+                return;
+            }
             set({ agentSocket: ws, isAgentStreamConnected: true });
         };
 
@@ -144,25 +164,27 @@ export const createAgentsSlice = (set: StoreSet, get: StoreGet): AgentsSlice => 
         };
 
         ws.onclose = () => {
+            if (get().agentSocket !== ws) return;
             set({ agentSocket: null, isAgentStreamConnected: false });
-            // Retry automático en 5s si el tenant sigue autenticado
-            setTimeout(() => {
-                const { isAuthenticated, tenantId, sessionKey, isAgentStreamConnected } = get();
-                if (isAuthenticated && tenantId && sessionKey && !isAgentStreamConnected) {
+            clearAgentReconnectTimer();
+            // Auto-retry in 5s while the tenant stays authenticated
+            agentReconnectTimer = setTimeout(() => {
+                agentReconnectTimer = null;
+                const { isAuthenticated, tenantId: curTenant, sessionKey: curKey, agentSocket: curSocket } = get();
+                if (isAuthenticated && curTenant && curKey && !curSocket) {
                     get().connectAgentStream();
                 }
             }, 5000);
         };
 
         ws.onerror = () => {
-            // El onclose se dispara después del onerror — el retry vive ahí
+            if (get().agentSocket !== ws) return;
             set({ isAgentStreamConnected: false });
         };
-
-        set({ agentSocket: ws });
     },
 
     disconnectAgentStream: () => {
+        clearAgentReconnectTimer();
         const { agentSocket } = get();
         if (agentSocket) {
             agentSocket.onclose = null;

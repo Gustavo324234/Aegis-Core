@@ -1,4 +1,5 @@
 import { useAegisStore } from '../store/useAegisStore';
+import { reportClientEvent } from './clientLogger';
 
 export type ApiErrorCode =
     | 'UNAUTHORIZED'
@@ -187,6 +188,23 @@ export async function apiRequest<T = unknown>(
         }, options.timeoutMs);
     }
 
+    const shouldReport = !url.includes('/api/system/client-log');
+    const reportFailure = (status: number, errMsg: string, payload?: unknown) => {
+        if (!shouldReport) return;
+        let meta: string | undefined;
+        if (payload !== undefined) {
+            meta = typeof payload === 'string'
+                ? payload.slice(0, 500)
+                : JSON.stringify(payload ?? '').slice(0, 500);
+        }
+        reportClientEvent({
+            level: status >= 500 || status === 0 ? 'error' : 'warn',
+            source: 'api_client',
+            message: `${method} ${url} -> ${status} (${errMsg})`,
+            meta,
+        });
+    };
+
     try {
         let res: Response;
         try {
@@ -200,10 +218,12 @@ export async function apiRequest<T = unknown>(
             if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
                 throw new ApiError(0, 'ABORTED', 'La solicitud fue cancelada o excedió el tiempo límite.');
             }
+            const netMsg = err instanceof Error ? err.message : 'Error de red comunicando con el servidor.';
+            reportFailure(0, netMsg);
             throw new ApiError(
                 0,
                 'NETWORK_ERROR',
-                err instanceof Error ? err.message : 'Error de red comunicando con el servidor.',
+                netMsg,
                 { details: err },
             );
         }
@@ -221,29 +241,35 @@ export async function apiRequest<T = unknown>(
         }
 
         if (res.status === 403) {
+            const msg = extractErrorMessage(payload, 'No tienes permisos suficientes para esta operación.');
+            reportFailure(403, msg, payload);
             throw new ApiError(
                 403,
                 'FORBIDDEN',
-                extractErrorMessage(payload, 'No tienes permisos suficientes para esta operación.'),
+                msg,
                 { details: payload },
             );
         }
 
         if (res.status === 429) {
             const retryAfterSeconds = parseRetryAfterHeader(res.headers.get('retry-after'));
+            const msg = extractErrorMessage(payload, 'Demasiadas solicitudes. Intenta nuevamente en unos segundos.');
+            reportFailure(429, msg, payload);
             throw new ApiError(
                 429,
                 'RATE_LIMITED',
-                extractErrorMessage(payload, 'Demasiadas solicitudes. Intenta nuevamente en unos segundos.'),
+                msg,
                 { retryAfterSeconds, details: payload },
             );
         }
 
         if (!res.ok) {
+            const msg = extractErrorMessage(payload, `Error HTTP ${res.status}`);
+            reportFailure(res.status, msg, payload);
             throw new ApiError(
                 res.status,
                 'HTTP_ERROR',
-                extractErrorMessage(payload, `Error HTTP ${res.status}`),
+                msg,
                 { details: payload },
             );
         }

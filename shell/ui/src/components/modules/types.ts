@@ -145,6 +145,8 @@ export interface ModulesAppHubProps {
     initialView?: string;
     initialVideoProjectId?: string | null;
     onConsumeInitialVideoProject?: () => void;
+    embedded?: boolean;
+    onOpenDevWorkspace?: () => void;
 }
 
 export const PLATFORM_LABELS: Record<string, string> = {

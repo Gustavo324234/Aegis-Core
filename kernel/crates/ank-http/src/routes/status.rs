@@ -48,6 +48,9 @@ pub struct ConnectionInfoResponse {
     pub local_url: String,
     pub tunnel_url: Option<String>,
     pub tunnel_status: String,
+    /// CORE-424: motivo por el que el túnel no es realmente alcanzable (si aplica).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tunnel_message: Option<String>,
     pub qr_url: String,
 }
 
@@ -72,7 +75,10 @@ pub fn system_router() -> Router<AppState> {
         .route("/state", get(get_public_system_state))
         .route("/sync_version", get(get_sync_version))
         .route("/connection-info", get(get_connection_info))
+        .route("/apk", get(get_local_apk))
+        .route("/apk/status", get(get_local_apk_status))
         .route("/hw_profile", post(crate::routes::engine::set_hw_profile))
+        .route("/client-log", post(post_client_log))
         .route("/service/status", get(get_service_status))
         .route("/service/restart", post(service_restart))
         .route("/service/stop", post(service_stop))
@@ -353,6 +359,41 @@ pub(crate) fn has_browser_origin_headers(headers: &HeaderMap) -> bool {
     BROWSER_HEADERS.iter().any(|h| headers.contains_key(*h))
 }
 
+/// CORE-425: el APK compilado en esta sesión se sirve desde `data_dir`
+/// para poder instalarlo desde el celular sin depender del nightly de GitHub.
+fn local_apk_path(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("aegis-android.apk")
+}
+
+/// GET /api/system/apk/status — disponibilidad del build local.
+pub async fn get_local_apk_status(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let meta = tokio::fs::metadata(local_apk_path(&state.config.data_dir))
+        .await
+        .ok();
+    Json(serde_json::json!({
+        "available": meta.is_some(),
+        "bytes": meta.as_ref().map(|m| m.len()),
+        "filename": "aegis-android.apk",
+    }))
+}
+
+/// GET /api/system/apk — descarga directa del APK local.
+pub async fn get_local_apk(State(state): State<AppState>) -> axum::response::Response {
+    match tokio::fs::read(local_apk_path(&state.config.data_dir)).await {
+        Ok(bytes) => axum::response::Response::builder()
+            .status(axum::http::StatusCode::OK)
+            .header("Content-Type", "application/vnd.android.package-archive")
+            .header("Content-Disposition", "attachment; filename=\"aegis-android.apk\"")
+            .header("Content-Length", bytes.len().to_string())
+            .body(axum::body::Body::from(bytes))
+            .unwrap_or_else(|_| axum::response::Response::new(axum::body::Body::empty())),
+        Err(_) => axum::response::Response::builder()
+            .status(axum::http::StatusCode::NOT_FOUND)
+            .body(axum::body::Body::from("APK local no disponible"))
+            .unwrap_or_else(|_| axum::response::Response::new(axum::body::Body::empty())),
+    }
+}
+
 pub(crate) fn is_direct_local_cli_probe(
     peer_addr: Option<SocketAddr>,
     headers: &HeaderMap,
@@ -383,6 +424,35 @@ pub(crate) fn is_direct_local_cli_probe(
     matches!(host_only.as_str(), "localhost" | "127.0.0.1" | "::1")
 }
 
+/// CORE-424: un relay en loopback puede estar "conectado" pero es inalcanzable
+/// desde el celular: para ese dispositivo 127.0.0.1 es el propio teléfono.
+/// Acepta URLs http/https/ws/wss, con o sin esquema, puerto, usuario y ruta.
+fn relay_target_is_loopback(raw: &str) -> bool {
+    let authority = raw
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(raw);
+    let authority = authority
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or(authority);
+    let host_port = authority
+        .rsplit_once('@')
+        .map(|(_, host)| host)
+        .unwrap_or(authority);
+    let host = if let Some(inside_brackets) = host_port.strip_prefix('[') {
+        inside_brackets.split(']').next().unwrap_or(inside_brackets)
+    } else {
+        host_port.split(':').next().unwrap_or(host_port)
+    };
+
+    let host = host.trim().trim_matches('"').to_ascii_lowercase();
+    let is_ipv4_loopback = host
+        .strip_prefix("127.")
+        .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == '.'));
+    host == "localhost" || host == "::1" || host == "0.0.0.0" || is_ipv4_loopback
+}
+
 pub async fn get_connection_info(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -407,14 +477,30 @@ pub async fn get_connection_info(
     }
 
     let tunnel_url = state.tunnel_url.read().await.clone();
+    let tunnel_is_loopback = tunnel_url
+        .as_deref()
+        .is_some_and(relay_target_is_loopback);
 
-    // Determine tunnel status without spawning a subprocess per HTTP request (CORE-368)
-    let tunnel_status = if tunnel_url.is_some() {
-        "active".to_string()
+    // Determine tunnel status without spawning a subprocess per HTTP request (CORE-368).
+    // CORE-424: never advertise a loopback relay as a working remote tunnel.
+    let (tunnel_status, tunnel_message) = if tunnel_is_loopback {
+        (
+            "local_only".to_string(),
+            Some(
+                "El relay del túnel apunta a 127.0.0.1 (loopback): funciona en esta PC pero no es alcanzable desde el celular. Usá la IP de la misma Wi-Fi o configurá un relay público (wss://).".to_string(),
+            ),
+        )
+    } else if tunnel_url.is_some() {
+        ("active".to_string(), None)
     } else if is_cloudflared_installed() {
-        "connecting".to_string()
+        ("connecting".to_string(), None)
     } else {
-        "disabled".to_string()
+        (
+            "disabled".to_string(),
+            Some(
+                "No hay túnel público configurado. El acceso remoto requiere un relay público; mientras tanto usá la IP de la misma Wi-Fi.".to_string(),
+            ),
+        )
     };
 
     // Get local IP
@@ -430,8 +516,13 @@ pub async fn get_connection_info(
     };
     let local_url = format!("{}://{}:{}", protocol, local_ip, state.config.port);
 
-    // CORE-146: If tunnel is active, it's the preferred URL for the app
-    let qr_url = tunnel_url.clone().unwrap_or_else(|| local_url.clone());
+    // CORE-424: when the relay is loopback the QR must point at the LAN address,
+    // never at 127.0.0.1 (which on the phone is the phone itself).
+    let qr_url = if tunnel_is_loopback {
+        local_url.clone()
+    } else {
+        tunnel_url.clone().unwrap_or_else(|| local_url.clone())
+    };
 
     tracing::info!(
         local = %local_url,
@@ -444,6 +535,7 @@ pub async fn get_connection_info(
         local_url,
         tunnel_url,
         tunnel_status,
+        tunnel_message,
         qr_url,
     }))
 }
@@ -467,6 +559,165 @@ pub struct LogsResponse {
 
 const MAX_LOG_LINES: usize = 2_000;
 const MAX_LOG_TAIL_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_CLIENT_LOG_BYTES: u64 = 5 * 1024 * 1024;
+
+#[derive(serde::Deserialize)]
+pub struct ClientLogPayload {
+    pub level: Option<String>,
+    pub source: Option<String>,
+    pub message: String,
+    pub path: Option<String>,
+    pub stack: Option<String>,
+    pub meta: Option<String>,
+}
+
+pub(crate) fn sanitize_client_field(raw: &str, max_chars: usize) -> String {
+    static SETUP_TOKEN_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static CITADEL_TOKEN_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static API_KEY_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+
+    let truncated: String = raw
+        .chars()
+        .take(max_chars)
+        .filter(|&c| c != '\r' && c != '\0')
+        .collect();
+
+    let setup_re = SETUP_TOKEN_RE
+        .get_or_init(|| regex::Regex::new(r#"setup_token=[^&\s"']+"#).expect("valid regex"));
+    let citadel_re = CITADEL_TOKEN_RE
+        .get_or_init(|| regex::Regex::new(r"cst_[A-Za-z0-9_-]+").expect("valid regex"));
+    let api_re = API_KEY_RE
+        .get_or_init(|| regex::Regex::new(r"sk-[A-Za-z0-9_-]{8,}").expect("valid regex"));
+
+    let step1 = setup_re.replace_all(&truncated, "setup_token=[REDACTED]");
+    let step2 = citadel_re.replace_all(&step1, "cst_[REDACTED]");
+    api_re.replace_all(&step2, "sk-[REDACTED]").into_owned()
+}
+
+pub(crate) fn is_loopback_non_proxied(
+    peer_addr: Option<SocketAddr>,
+    headers: &HeaderMap,
+) -> bool {
+    peer_addr.is_some_and(|addr| addr.ip().is_loopback()) && !has_proxy_headers(headers)
+}
+
+pub(crate) fn append_client_log_entry(
+    data_dir: &std::path::Path,
+    payload: &ClientLogPayload,
+) -> std::io::Result<serde_json::Value> {
+    use std::io::Write;
+    static CLIENT_LOG_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _write_guard = CLIENT_LOG_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    let raw_level = payload
+        .level
+        .as_deref()
+        .unwrap_or("error")
+        .trim()
+        .to_ascii_lowercase();
+    let level = match raw_level.as_str() {
+        "warn" | "warning" => "warn",
+        "info" => "info",
+        _ => "error",
+    };
+
+    let source = sanitize_client_field(
+        payload.source.as_deref().unwrap_or("ui"),
+        120,
+    );
+    let message = sanitize_client_field(&payload.message, 2_000);
+    let path = payload
+        .path
+        .as_deref()
+        .map(|s| sanitize_client_field(s, 300))
+        .filter(|s| !s.is_empty());
+    let stack = payload
+        .stack
+        .as_deref()
+        .map(|s| sanitize_client_field(s, 4_000))
+        .filter(|s| !s.is_empty());
+    let meta = payload
+        .meta
+        .as_deref()
+        .map(|s| sanitize_client_field(s, 2_000))
+        .filter(|s| !s.is_empty());
+
+    let entry = serde_json::json!({
+        "ts": chrono::Utc::now().to_rfc3339(),
+        "level": level,
+        "source": source,
+        "path": path,
+        "message": message,
+        "stack": stack,
+        "meta": meta,
+    });
+
+    let logs_dir = data_dir.join("logs");
+    std::fs::create_dir_all(&logs_dir)?;
+    let log_path = logs_dir.join("ui_client.log");
+    if let Ok(metadata) = std::fs::metadata(&log_path) {
+        if metadata.len() >= MAX_CLIENT_LOG_BYTES {
+            let prev_path = logs_dir.join("ui_client.log.prev");
+            let _ = std::fs::remove_file(&prev_path);
+            let _ = std::fs::rename(&log_path, &prev_path);
+        }
+    }
+
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)?;
+    writeln!(file, "{}", entry)?;
+
+    Ok(entry)
+}
+
+pub async fn post_client_log(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    OptionalPeerAddr(peer_addr): OptionalPeerAddr,
+    Json(payload): Json<ClientLogPayload>,
+) -> Result<StatusCode, AegisHttpError> {
+    let authorized = state.config.dev_mode
+        || is_loopback_non_proxied(peer_addr, &headers)
+        || crate::citadel::authenticate_headers(&state, &headers)
+            .await
+            .is_ok();
+
+    if !authorized {
+        return Err(AegisHttpError::Citadel(CitadelError::Unauthorized));
+    }
+
+    let data_dir = state.config.data_dir.clone();
+    let entry = tokio::task::spawn_blocking(move || append_client_log_entry(&data_dir, &payload))
+        .await
+        .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("Client log join error: {}", e)))?
+        .map_err(|e| AegisHttpError::Kernel(format!("Failed to write client log: {}", e)))?;
+
+    let level = entry
+        .get("level")
+        .and_then(|v| v.as_str())
+        .unwrap_or("error");
+    let source = entry
+        .get("source")
+        .and_then(|v| v.as_str())
+        .unwrap_or("ui");
+    let path = entry.get("path").and_then(|v| v.as_str()).unwrap_or("-");
+    let message = entry
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    if level == "error" {
+        tracing::error!(target: "ui_client", %source, %path, %message, "UI client error");
+    } else {
+        tracing::warn!(target: "ui_client", %source, %path, %message, "UI client warning");
+    }
+
+    Ok(StatusCode::NO_CONTENT)
+}
 
 fn read_tail_lines(
     path: &std::path::Path,
@@ -659,5 +910,88 @@ mod tests {
         }
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn client_log_sanitizes_tokens_and_writes_bounded_jsonl() {
+        let mut temp_dir = std::env::temp_dir();
+        temp_dir.push(format!("aegis_client_log_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        let payload = ClientLogPayload {
+            level: Some("error".to_string()),
+            source: Some("api_client".to_string()),
+            message: "Failed with setup_token=secret123 and cst_abcDEF_12345".to_string(),
+            path: Some("/?setup_token=secret123".to_string()),
+            stack: Some("Error: boom\n  at render".to_string()),
+            meta: Some("key=sk-1234567890abcdef".to_string()),
+        };
+
+        let written = append_client_log_entry(&temp_dir, &payload);
+        assert!(written.is_ok());
+
+        let log_file = temp_dir.join("logs").join("ui_client.log");
+        assert!(log_file.exists());
+        let content = std::fs::read_to_string(&log_file).unwrap_or_default();
+        assert!(!content.contains("secret123"));
+        assert!(!content.contains("cst_abcDEF_12345"));
+        assert!(!content.contains("sk-1234567890abcdef"));
+        assert!(content.contains("setup_token=[REDACTED]"));
+        assert!(content.contains("cst_[REDACTED]"));
+        assert!(content.contains("sk-[REDACTED]"));
+
+        let parsed: serde_json::Value =
+            serde_json::from_str(content.lines().next().unwrap_or("")).unwrap_or_default();
+        assert_eq!(parsed["level"], "error");
+        assert_eq!(parsed["source"], "api_client");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn client_log_loopback_guard_rejects_proxied_unauthenticated() {
+        let loopback = Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 51234));
+        let clean_headers = HeaderMap::new();
+        assert!(is_loopback_non_proxied(loopback, &clean_headers));
+
+        let mut proxied_headers = HeaderMap::new();
+        proxied_headers.insert("cf-connecting-ip", HeaderValue::from_static("203.0.113.10"));
+        assert!(!is_loopback_non_proxied(loopback, &proxied_headers));
+
+        let remote_peer = Some(SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(198, 51, 100, 12)),
+            51234,
+        ));
+        assert!(!is_loopback_non_proxied(remote_peer, &clean_headers));
+    }
+
+    #[test]
+    fn relay_target_is_loopback_detects_local_relays_only() {
+        for url in [
+            "ws://127.0.0.1:8083/ws/connect",
+            "http://127.0.0.1:8083/u/tavo",
+            "https://localhost:8443/u/tavo?setup_token=x",
+            "[::1]:8083/u/tavo",
+            "wss://user:pass@[::1]:8083/ws/connect",
+            "0.0.0.0:8090",
+        ] {
+            assert!(
+                relay_target_is_loopback(url),
+                "Expected loopback relay: {url}"
+            );
+        }
+
+        for url in [
+            "wss://relay.example.com/ws/connect",
+            "https://aegistest.orioncrea.com/u/tavo",
+            "http://192.168.1.8:8090",
+            "https://127.0.0.1.evil.example/u/tavo",
+            "",
+        ] {
+            assert!(
+                !relay_target_is_loopback(url),
+                "Expected non-loopback relay: {url}"
+            );
+        }
     }
 }

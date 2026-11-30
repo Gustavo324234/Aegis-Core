@@ -551,6 +551,18 @@ fn test_chat_agent_guard_helpers() {
     assert!(CognitiveHAL::is_technical_request(
         "Escribí un script en Python para ordenar archivos"
     ));
+    assert!(!CognitiveHAL::is_technical_request(
+        "Recordame mañana a las 10 revisar servidor"
+    ));
+    assert!(!CognitiveHAL::assistant_claims_video_execution(
+        "Puedo usar video_produce_auto cuando actives el módulo de Video Studio."
+    ));
+    let tech_history = vec![ChatMessage {
+        role: ChatRole::User,
+        content: Some("Creame un script en Python".to_string()),
+        ..Default::default()
+    }];
+    assert!(!CognitiveHAL::has_technical_context("hola", &tech_history));
 
     // 2b. Stream sanitizer & paragraph break helper
     let mut san = StreamTextSanitizer::default();

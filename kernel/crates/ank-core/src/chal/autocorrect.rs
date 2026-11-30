@@ -27,6 +27,7 @@ pub fn normalize_tool_name(name: &str) -> String {
         }
         "manageaiprovider" | "add_api_key" | "add_provider" | "add_model"
         | "configure_provider" => "manage_ai_provider".to_string(),
+        "manageusers" | "create_user" | "add_user" | "list_users" => "manage_users".to_string(),
         "addledgerentry" | "add_ledger" | "ledgerentry" => "add_ledger_entry".to_string(),
         "approvepath" | "approve_paths" => "approve_path".to_string(),
         "getprojectledger" | "projectledger" => "get_project_ledger".to_string(),

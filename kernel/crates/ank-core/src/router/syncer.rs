@@ -88,9 +88,13 @@ impl CatalogSyncer {
                 )
                 .await
                 {
-                    Ok(discovered) if !discovered.is_empty() => {
-                        Some(discovered.into_iter().map(|d| d.model_id).collect())
-                    }
+                    Ok(discovered) if !discovered.is_empty() => Some(
+                        discovered
+                            .into_iter()
+                            .map(|d| d.model_id)
+                            .filter(|id| !crate::router::discovery::is_non_chat_model_id(id))
+                            .collect(),
+                    ),
                     Ok(_) => key.active_models.clone(),
                     Err(e) => {
                         warn!(
@@ -167,7 +171,7 @@ impl CatalogSyncer {
             let parsed_output =
                 parse_pricing_per_mtok(remote.pricing.as_ref().and_then(|p| p.completion.as_ref()));
 
-            let supports_tools = remote
+            let remote_supports_tools = remote
                 .supported_parameters
                 .as_ref()
                 .map(|p| p.iter().any(|s| s == "tools"))
@@ -195,12 +199,13 @@ impl CatalogSyncer {
                     existing.cost_output_per_mtok = cost_output;
                 }
                 existing.context_window = context_window;
-                existing.supports_tools = supports_tools;
                 existing.supports_json_mode = supports_json;
                 existing.display_name = remote.name;
-                if supports_tools && existing.tool_use_support == ToolUseSupport::Unknown {
-                    existing.tool_use_support = ToolUseSupport::Supported;
-                }
+                // CORE-422: OpenRouter metadata describes the OpenRouter endpoint,
+                // not necessarily the native provider endpoint this entry routes to
+                // (e.g. `openai/gpt-oss-120b` served by a Groq key). Never let a sync
+                // downgrade a curated tool capability to false for those entries.
+                merge_remote_tool_capability(existing, remote_supports_tools);
                 if is_free {
                     existing.free_tier_eligible = true;
                 } else if existing.provider == "openrouter" {
@@ -225,7 +230,7 @@ impl CatalogSyncer {
                     context_window,
                     cost_input_per_mtok: cost_input,
                     cost_output_per_mtok: cost_output,
-                    supports_tools,
+                    supports_tools: remote_supports_tools,
                     supports_json_mode: supports_json,
                     task_scores: scores,
                     is_local: false,
@@ -235,7 +240,7 @@ impl CatalogSyncer {
                     benchmark_pct: None,
                     supports_reasoning: false,
                     free_tier_eligible: is_free,
-                    tool_use_support: if supports_tools {
+                    tool_use_support: if remote_supports_tools {
                         ToolUseSupport::Supported
                     } else {
                         ToolUseSupport::Unknown
@@ -254,6 +259,23 @@ impl CatalogSyncer {
 
         self.catalog.replace_all(current).await;
         Ok(())
+    }
+}
+
+/// CORE-422: merges tool-use capability advertised by the remote OpenRouter
+/// directory into a catalog entry. For native-provider entries the bundled
+/// capability is authoritative — the remote list only describes OpenRouter's
+/// own endpoint and must never turn a curated `supports_tools: true` into
+/// `false` (that silently removed `manage_whatsapp` from tool-enabled turns).
+/// A `Degraded` runtime probe is never overwritten by remote metadata.
+fn merge_remote_tool_capability(entry: &mut ModelEntry, remote_supports_tools: bool) {
+    if entry.provider == "openrouter" {
+        entry.supports_tools = remote_supports_tools;
+    } else if remote_supports_tools {
+        entry.supports_tools = true;
+    }
+    if entry.effective_supports_tools() && entry.tool_use_support == ToolUseSupport::Unknown {
+        entry.tool_use_support = ToolUseSupport::Supported;
     }
 }
 
@@ -276,7 +298,7 @@ pub async fn register_provider_models(
     let mut added = 0usize;
     for raw in models {
         let model_id = raw.trim();
-        if model_id.is_empty() {
+        if model_id.is_empty() || crate::router::discovery::is_non_chat_model_id(model_id) {
             continue;
         }
         if catalog.find(model_id).await.is_some() {
@@ -601,6 +623,39 @@ mod tests {
         async fn delete_voice_fingerprint(&self, _tenant_id: &str) -> anyhow::Result<()> {
             Ok(())
         }
+    }
+
+    /// CORE-422: a remote list that omits `tools` must not degrade a curated
+    /// native-provider fallback (QA-2: openai/gpt-oss-120b served by Groq).
+    #[tokio::test]
+    async fn test_remote_sync_does_not_downgrade_native_tool_capability() -> anyhow::Result<()> {
+        let catalog = ModelCatalog::load_bundled_with_profile(ModelProfile::Hybrid)?;
+        let mut groq_entry = catalog.find("openai/gpt-oss-120b").await.unwrap();
+        assert_eq!(groq_entry.provider, "groq");
+        assert!(groq_entry.effective_supports_tools());
+
+        merge_remote_tool_capability(&mut groq_entry, false);
+        assert!(
+            groq_entry.effective_supports_tools(),
+            "remote OpenRouter metadata must not disable tools on a Groq-native entry"
+        );
+
+        let mut or_entry = catalog.find("openai/gpt-4o").await.unwrap();
+        or_entry.provider = "openrouter".to_string();
+        merge_remote_tool_capability(&mut or_entry, false);
+        assert!(
+            !or_entry.effective_supports_tools(),
+            "OpenRouter-native entries still follow the remote capability list"
+        );
+
+        groq_entry.tool_use_support = ToolUseSupport::Degraded;
+        merge_remote_tool_capability(&mut groq_entry, true);
+        assert_eq!(
+            groq_entry.tool_use_support,
+            ToolUseSupport::Degraded,
+            "a runtime-degraded model must stay degraded after a catalog sync"
+        );
+        Ok(())
     }
 
     #[tokio::test]

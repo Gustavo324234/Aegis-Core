@@ -1156,6 +1156,43 @@ impl CognitiveHAL {
                     return "{\"error\":\"missing_session_key\"}".to_string();
                 };
 
+                let action = args["action"]
+                    .as_str()
+                    .unwrap_or("summary")
+                    .trim()
+                    .to_lowercase();
+
+                if action == "delete" {
+                    let id_opt = args.get("id").and_then(|v| {
+                        v.as_i64().or_else(|| {
+                            v.as_str()
+                                .map(|s| s.trim().trim_start_matches('#').trim())
+                                .and_then(|s| s.parse::<i64>().ok())
+                        })
+                    });
+                    let Some(expense_id) = id_opt else {
+                        return "{\"error\":\"missing_id\",\"detail\":\"Indicá el id del gasto a eliminar.\"}".to_string();
+                    };
+                    return match crate::enclave::TenantDB::open(&tenant_id, session_key) {
+                        Ok(db) => match db.delete_expense(expense_id) {
+                            Ok(true) => serde_json::json!({
+                                "status": "deleted",
+                                "id": expense_id
+                            })
+                            .to_string(),
+                            Ok(false) => serde_json::json!({
+                                "status": "not_found",
+                                "id": expense_id
+                            })
+                            .to_string(),
+                            Err(e) => {
+                                format!("{{\"error\":\"delete_failed\",\"detail\":\"{}\"}}", e)
+                            }
+                        },
+                        Err(e) => format!("{{\"error\":\"enclave_open_failed\",\"detail\":\"{}\"}}", e),
+                    };
+                }
+
                 let category_opt = args["category"].as_str();
 
                 match crate::enclave::TenantDB::open(&tenant_id, session_key) {
@@ -1256,6 +1293,183 @@ impl CognitiveHAL {
                         }
                     },
                     Err(e) => format!("{{\"error\":\"enclave_open_failed\",\"detail\":\"{}\"}}", e),
+                }
+            }
+
+            // CORE-420: Directorio de Personas Unificado. Toda resolución
+            // ambigua se devuelve como pregunta; nunca se adivina una ficha.
+            "manage_people" => {
+                let tenant_id = match &pcb.tenant_id {
+                    Some(t) => t.clone(),
+                    None => return "{\"error\":\"no_tenant_id\"}".to_string(),
+                };
+                let Some(session_key) = Self::valid_pcb_session_key(pcb) else {
+                    return "{\"error\":\"missing_session_key\"}".to_string();
+                };
+                let action = args["action"]
+                    .as_str()
+                    .unwrap_or("list")
+                    .trim()
+                    .to_lowercase();
+
+                let db = match crate::enclave::TenantDB::open(&tenant_id, session_key) {
+                    Ok(db) => db,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "error": "enclave_open_failed",
+                            "detail": e.to_string()
+                        })
+                        .to_string();
+                    }
+                };
+
+                let query = args["alias"]
+                    .as_str()
+                    .or_else(|| args["name"].as_str())
+                    .or_else(|| args["relationship"].as_str())
+                    .unwrap_or("")
+                    .trim();
+
+                let resolve_or_question = || -> Result<i64, String> {
+                    if query.is_empty() {
+                        return Err(
+                            "Decime el nombre, alias o vínculo de la persona (por ejemplo 'Ana' o 'mi hija')."
+                                .to_string(),
+                        );
+                    }
+                    match db.resolve_person(query) {
+                        Ok(crate::enclave::PersonResolution::Found(id)) => Ok(id),
+                        Ok(crate::enclave::PersonResolution::NotFound) => Err(format!(
+                            "No tengo una ficha para '{}' en el directorio de personas.",
+                            query
+                        )),
+                        Ok(crate::enclave::PersonResolution::Ambiguous(ids)) => Err(format!(
+                            "Hay {} personas que podrían ser '{}' (ids: {}). ¿Cuál querés decir?",
+                            ids.len(),
+                            query,
+                            ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", ")
+                        )),
+                        Err(e) => Err(format!("No pude consultar el directorio: {}", e)),
+                    }
+                };
+
+                let result: Result<serde_json::Value, String> = match action.as_str() {
+                    "upsert" => {
+                        let name = args["name"].as_str().unwrap_or("").trim();
+                        let relationship = args["relationship"].as_str().map(str::trim);
+                        let aliases: Vec<String> = match args.get("aliases") {
+                            Some(serde_json::Value::Array(items)) => items
+                                .iter()
+                                .filter_map(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                                .collect(),
+                            Some(serde_json::Value::String(s)) if !s.trim().is_empty() => {
+                                vec![s.trim().to_string()]
+                            }
+                            _ => Vec::new(),
+                        };
+                        let fields = args.get("fields").cloned().unwrap_or(serde_json::json!({}));
+                        let notes = args["notes"].as_str().map(str::trim);
+                        let merge_by = args["merge_by"].as_str().map(str::trim);
+                        db.upsert_person(name, relationship, &aliases, &fields, notes, merge_by, "chat")
+                            .map(|p| serde_json::json!({ "status": "saved", "person": p.to_json() }))
+                            .map_err(|e| e.to_string())
+                    }
+                    "get" => match resolve_or_question() {
+                        Ok(id) => db
+                            .get_person_by_id(id)
+                            .map(|opt| match opt {
+                                Some(p) => serde_json::json!({ "status": "ok", "person": p.to_json() }),
+                                None => serde_json::json!({ "status": "not_found", "query": query }),
+                            })
+                            .map_err(|e| e.to_string()),
+                        Err(msg) => Err(msg),
+                    },
+                    "list" => db
+                        .list_people()
+                        .map(|people| {
+                            let items: Vec<serde_json::Value> =
+                                people.iter().map(|p| p.to_json()).collect();
+                            serde_json::json!({ "status": "ok", "count": items.len(), "people": items })
+                        })
+                        .map_err(|e| e.to_string()),
+                    "set_field" => {
+                        let field = args["field"].as_str().unwrap_or("").trim();
+                        let value = args["value"]
+                            .as_str()
+                            .unwrap_or_else(|| args["field_value"].as_str().unwrap_or(""))
+                            .trim();
+                        if field.is_empty() || value.is_empty() {
+                            Err("Indicá 'field' y 'value' para actualizar la ficha.".to_string())
+                        } else {
+                            db.set_person_field(query, field, value, "chat")
+                                .map(|opt| match opt {
+                                    Some(p) => serde_json::json!({
+                                        "status": "updated",
+                                        "field": field,
+                                        "value": value,
+                                        "person": p.to_json()
+                                    }),
+                                    None => serde_json::json!({ "status": "not_found", "query": query }),
+                                })
+                                .map_err(|e| e.to_string())
+                        }
+                    }
+                    "link_fact" => {
+                        let fact_id = args.get("fact_id").and_then(|v| {
+                            v.as_i64().or_else(|| {
+                                v.as_str()
+                                    .map(|s| s.trim().trim_start_matches('#').trim())
+                                    .and_then(|s| s.parse::<i64>().ok())
+                            })
+                        });
+                        match fact_id {
+                            Some(id) => db
+                                .link_person_fact(query, id)
+                                .map(|opt| match opt {
+                                    Some(p) => serde_json::json!({
+                                        "status": "linked",
+                                        "fact_id": id,
+                                        "person": p.to_json()
+                                    }),
+                                    None => serde_json::json!({ "status": "not_found", "query": query }),
+                                })
+                                .map_err(|e| e.to_string()),
+                            None => Err("Indicá el 'fact_id' de la nota a vincular.".to_string()),
+                        }
+                    }
+                    "delete" => {
+                        if args["confirm"].as_bool() == Some(false) {
+                            Err("Borrado cancelado: la confirmación fue explícitamente falsa.".to_string())
+                        } else {
+                            match resolve_or_question() {
+                                Ok(id) => db.delete_person(&id.to_string())
+                                    .map(|deleted| serde_json::json!({
+                                        "status": if deleted { "deleted" } else { "not_found" },
+                                        "id": id,
+                                        "note": "Las notas originales se conservan sin vínculo."
+                                    }))
+                                    .map_err(|e| e.to_string()),
+                                Err(msg) => Err(msg),
+                            }
+                        }
+                    }
+                    _ => Err(format!(
+                        "Acción desconocida '{}'. Usá upsert, get, list, set_field, link_fact o delete.",
+                        action
+                    )),
+                };
+
+                match result {
+                    Ok(value) => value.to_string(),
+                    Err(message) => serde_json::json!({
+                        "error": "manage_people_failed",
+                        "detail": message,
+                        "message": message
+                    })
+                    .to_string(),
                 }
             }
 
@@ -2266,12 +2480,36 @@ impl CognitiveHAL {
                         Ok(db) => match crate::whatsapp::save_contact_alias(
                             &db, alias, target, note,
                         ) {
-                            Ok(entry) => serde_json::json!({
-                                "status": "saved",
-                                "contact": entry,
-                                "total_aliases": crate::whatsapp::list_contact_aliases(&db).len(),
-                            })
-                            .to_string(),
+                            Ok(entry) => {
+                                // CORE-420: el contacto guardado también queda en el
+                                // directorio de personas. Si la ficha falla, el alias
+                                // de WhatsApp ya quedó guardado (degradación graceful).
+                                let relationship = entry
+                                    .note
+                                    .as_deref()
+                                    .and_then(crate::enclave::extract_person_relationship);
+                                let fields = serde_json::json!({ "phone": entry.target.clone() });
+                                if let Err(err) = db.upsert_person(
+                                    &entry.alias,
+                                    relationship.as_deref(),
+                                    &[],
+                                    &fields,
+                                    entry.note.as_deref(),
+                                    Some(&entry.alias),
+                                    "chat",
+                                ) {
+                                    tracing::warn!(
+                                        error = %err,
+                                        "CORE-420: could not mirror WhatsApp contact into people directory"
+                                    );
+                                }
+                                serde_json::json!({
+                                    "status": "saved",
+                                    "contact": entry,
+                                    "total_aliases": crate::whatsapp::list_contact_aliases(&db).len(),
+                                })
+                                .to_string()
+                            }
                             Err(e) => serde_json::json!({
                                 "error": "save_contact_failed",
                                 "detail": e.to_string(),
@@ -2363,6 +2601,253 @@ impl CognitiveHAL {
                         "detail": e.to_string()
                     })
                     .to_string(),
+                }
+            }
+
+            "manage_users" => {
+                let caller = match &pcb.tenant_id {
+                    Some(t) => t.as_str(),
+                    None => return "{\"error\":\"no_tenant_id\"}".to_string(),
+                };
+                let enclave_opt = self.master_enclave.read().await.clone();
+                let Some(enclave) = enclave_opt else {
+                    return "{\"error\":\"master_enclave_unavailable\",\"message\":\"La administración de usuarios no está disponible en este contexto.\"}".to_string();
+                };
+
+                if !enclave.is_owner_or_master(caller).await.unwrap_or(false) {
+                    return serde_json::json!({
+                        "error": "forbidden",
+                        "message": "Only the primary Owner account can manage sub-users."
+                    })
+                    .to_string();
+                }
+
+                let action = args["action"]
+                    .as_str()
+                    .unwrap_or("list")
+                    .trim()
+                    .to_lowercase();
+                let raw_username = args["username"].as_str().unwrap_or("").trim();
+                let username_lc = raw_username.to_ascii_lowercase();
+                let password = args["password"].as_str().unwrap_or("");
+                let permissions = args["permissions"].as_str().unwrap_or("").trim();
+
+                let validate_subuser = |name: &str| -> Result<(), String> {
+                    if name.is_empty() || name.len() > 64 {
+                        return Err("El nombre de usuario debe tener entre 1 y 64 caracteres.".to_string());
+                    }
+                    if !name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                    {
+                        return Err(
+                            "El usuario solo puede usar letras ASCII, dígitos, '_' y '-'."
+                                .to_string(),
+                        );
+                    }
+                    if matches!(name, "admin" | "root" | "default" | "system") {
+                        return Err("Ese nombre de usuario está reservado.".to_string());
+                    }
+                    Ok(())
+                };
+
+                match action.as_str() {
+                    "list" => match enclave.list_tenants().await {
+                        Ok(tenants) => {
+                            let mut users = Vec::with_capacity(tenants.len());
+                            for t in tenants {
+                                let perms = enclave
+                                    .get_config(&format!("subuser_perms:{}", t.tenant_id))
+                                    .await
+                                    .ok()
+                                    .flatten();
+                                users.push(serde_json::json!({
+                                    "username": t.tenant_id,
+                                    "role": t.role,
+                                    "created_at": t.created_at,
+                                    "permissions": perms,
+                                }));
+                            }
+                            serde_json::json!({ "status": "ok", "users": users }).to_string()
+                        }
+                        Err(e) => serde_json::json!({
+                            "error": "list_users_failed",
+                            "detail": e.to_string()
+                        })
+                        .to_string(),
+                    },
+                    "create" => {
+                        if let Err(msg) = validate_subuser(&username_lc) {
+                            return serde_json::json!({ "error": "invalid_username", "message": msg })
+                                .to_string();
+                        }
+                        if password.is_empty() {
+                            match enclave.create_tenant(&username_lc).await {
+                                Ok((port, temp_pass)) => {
+                                    if !permissions.is_empty() {
+                                        let _ = enclave
+                                            .set_config(
+                                                &format!("subuser_perms:{}", username_lc),
+                                                permissions,
+                                            )
+                                            .await;
+                                    }
+                                    serde_json::json!({
+                                        "status": "created",
+                                        "username": username_lc,
+                                        "temporary_password": temp_pass,
+                                        "password_must_change": true,
+                                        "port": port,
+                                        "permissions": (!permissions.is_empty()).then_some(permissions),
+                                    })
+                                    .to_string()
+                                }
+                                Err(e) => serde_json::json!({
+                                    "error": "create_user_failed",
+                                    "detail": e.to_string()
+                                })
+                                .to_string(),
+                            }
+                        } else if password.chars().count() < 6 {
+                            serde_json::json!({
+                                "error": "weak_password",
+                                "message": "La contraseña debe tener al menos 6 caracteres."
+                            })
+                            .to_string()
+                        } else {
+                            use sha2::{Digest, Sha256};
+                            let sha256_pass =
+                                format!("{:x}", Sha256::digest(password.as_bytes()));
+                            match enclave.create_personal_tenant(&username_lc, &sha256_pass).await {
+                                Ok(port) => {
+                                    if !permissions.is_empty() {
+                                        let _ = enclave
+                                            .set_config(
+                                                &format!("subuser_perms:{}", username_lc),
+                                                permissions,
+                                            )
+                                            .await;
+                                    }
+                                    serde_json::json!({
+                                        "status": "created",
+                                        "username": username_lc,
+                                        "password_must_change": false,
+                                        "port": port,
+                                        "permissions": (!permissions.is_empty()).then_some(permissions),
+                                    })
+                                    .to_string()
+                                }
+                                Err(e) => serde_json::json!({
+                                    "error": "create_user_failed",
+                                    "detail": e.to_string()
+                                })
+                                .to_string(),
+                            }
+                        }
+                    }
+                    "reset_password" => {
+                        if let Err(msg) = validate_subuser(&username_lc) {
+                            return serde_json::json!({ "error": "invalid_username", "message": msg })
+                                .to_string();
+                        }
+                        if password.chars().count() < 6 {
+                            return serde_json::json!({
+                                "error": "weak_password",
+                                "message": "Indicá una nueva contraseña de al menos 6 caracteres."
+                            })
+                            .to_string();
+                        }
+                        use sha2::{Digest, Sha256};
+                        let sha256_pass = format!("{:x}", Sha256::digest(password.as_bytes()));
+                        match enclave.reset_tenant_password(&username_lc, &sha256_pass).await {
+                            Ok(()) => {
+                                crate::enclave::TenantDB::evict_tenant(&username_lc);
+                                serde_json::json!({
+                                    "status": "password_reset",
+                                    "username": username_lc
+                                })
+                                .to_string()
+                            }
+                            Err(e) => serde_json::json!({
+                                "error": "reset_password_failed",
+                                "detail": e.to_string()
+                            })
+                            .to_string(),
+                        }
+                    }
+                    "set_permissions" => {
+                        if let Err(msg) = validate_subuser(&username_lc) {
+                            return serde_json::json!({ "error": "invalid_username", "message": msg })
+                                .to_string();
+                        }
+                        match enclave.get_tenant_role(&username_lc).await {
+                            Ok(Some(_)) => {
+                                match enclave
+                                    .set_config(
+                                        &format!("subuser_perms:{}", username_lc),
+                                        permissions,
+                                    )
+                                    .await
+                                {
+                                    Ok(()) => serde_json::json!({
+                                        "status": "permissions_updated",
+                                        "username": username_lc,
+                                        "permissions": permissions
+                                    })
+                                    .to_string(),
+                                    Err(e) => serde_json::json!({
+                                        "error": "set_permissions_failed",
+                                        "detail": e.to_string()
+                                    })
+                                    .to_string(),
+                                }
+                            }
+                            _ => serde_json::json!({
+                                "error": "user_not_found",
+                                "username": username_lc
+                            })
+                            .to_string(),
+                        }
+                    }
+                    "delete" => {
+                        if username_lc.is_empty() {
+                            return "{\"error\":\"missing_username\"}".to_string();
+                        }
+                        if username_lc == caller.to_ascii_lowercase() {
+                            return serde_json::json!({
+                                "error": "forbidden",
+                                "message": "No podés eliminar tu propia cuenta Owner."
+                            })
+                            .to_string();
+                        }
+                        if enclave
+                            .get_tenant_role(&username_lc)
+                            .await
+                            .ok()
+                            .flatten()
+                            .as_deref()
+                            == Some("owner")
+                        {
+                            return serde_json::json!({
+                                "error": "forbidden",
+                                "message": "No se puede eliminar una cuenta Owner."
+                            })
+                            .to_string();
+                        }
+                        match enclave.delete_tenant(&username_lc).await {
+                            Ok(()) => serde_json::json!({
+                                "status": "deleted",
+                                "username": username_lc
+                            })
+                            .to_string(),
+                            Err(e) => serde_json::json!({
+                                "error": "delete_user_failed",
+                                "detail": e.to_string()
+                            })
+                            .to_string(),
+                        }
+                    }
+                    _ => "{\"error\":\"invalid_action\"}".to_string(),
                 }
             }
 

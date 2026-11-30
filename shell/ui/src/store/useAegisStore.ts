@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { setTtsAuthProvider } from '../audio/naturalVoice';
 import { STORE_VERSION } from './shared';
 import { TAB_SESSION_KEY, type AegisState } from './types';
 import { createAuthSlice } from './slices/authSlice';
@@ -27,6 +28,7 @@ export const useAegisStore = create<AegisState>()(
             activePid: null,
             isAuthenticated: false,
             isAdmin: false,
+            isOwner: false,
             systemState: 'UNKNOWN',
             tenantId: null,
             sessionKey: null,
@@ -56,6 +58,7 @@ export const useAegisStore = create<AegisState>()(
             inputMode: 'text',
             voiceEnabled: false,
             agentName: null,
+            wakePhrase: null,
             isWakewordListening: false,
             liveToolProgress: null,
 
@@ -93,6 +96,7 @@ export const useAegisStore = create<AegisState>()(
             partialize: (state) => ({
                 isAuthenticated: state.isAuthenticated,
                 isAdmin: state.isAdmin,
+                isOwner: state.isOwner,
                 tenantId: state.tenantId,
                 // sessionKey y messages NO se persisten en localStorage — seguridad (CORE-073 / CORE-369)
                 isEngineConfigured: state.isEngineConfigured,
@@ -109,3 +113,8 @@ export const useAegisStore = create<AegisState>()(
         }
     )
 );
+
+setTtsAuthProvider(() => ({
+    tenantId: useAegisStore.getState().tenantId,
+    sessionKey: useAegisStore.getState().sessionKey,
+}));
