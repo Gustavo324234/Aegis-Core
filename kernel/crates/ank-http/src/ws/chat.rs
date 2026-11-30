@@ -109,8 +109,18 @@ fn is_pure_thanks(raw: &str) -> bool {
 }
 
 fn thanks_reply(ui_lang: Option<&str>) -> &'static str {
-    const ES: [&str; 4] = ["De nada 😊", "Con gusto", "No hay de qué", "Encantado de ayudarte"];
-    const EN: [&str; 4] = ["You're welcome 😊", "Happy to help", "No problem", "Anytime"];
+    const ES: [&str; 4] = [
+        "De nada 😊",
+        "Con gusto",
+        "No hay de qué",
+        "Encantado de ayudarte",
+    ];
+    const EN: [&str; 4] = [
+        "You're welcome 😊",
+        "Happy to help",
+        "No problem",
+        "Anytime",
+    ];
     let is_en = ui_lang
         .map(|l| l.trim().eq_ignore_ascii_case("en"))
         .unwrap_or(false);
@@ -1476,7 +1486,8 @@ async fn send_local_reply(socket: &mut WebSocket, text: &str) {
     let pid = format!("onboard_{}", uuid::Uuid::new_v4().simple());
     let _ = socket
         .send(Message::Text(
-            json!({ "event": "kernel_event", "pid": pid, "data": { "pid": pid, "output": text } }).to_string(),
+            json!({ "event": "kernel_event", "pid": pid, "data": { "pid": pid, "output": text } })
+                .to_string(),
         ))
         .await;
     let _ = socket

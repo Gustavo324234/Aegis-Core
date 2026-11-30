@@ -1189,7 +1189,9 @@ impl CognitiveHAL {
                                 format!("{{\"error\":\"delete_failed\",\"detail\":\"{}\"}}", e)
                             }
                         },
-                        Err(e) => format!("{{\"error\":\"enclave_open_failed\",\"detail\":\"{}\"}}", e),
+                        Err(e) => {
+                            format!("{{\"error\":\"enclave_open_failed\",\"detail\":\"{}\"}}", e)
+                        }
                     };
                 }
 
@@ -1343,12 +1345,14 @@ impl CognitiveHAL {
                             "No tengo una ficha para '{}' en el directorio de personas.",
                             query
                         )),
-                        Ok(crate::enclave::PersonResolution::Ambiguous(ids)) => Err(format!(
+                        Ok(crate::enclave::PersonResolution::Ambiguous(ids)) => {
+                            Err(format!(
                             "Hay {} personas que podrían ser '{}' (ids: {}). ¿Cuál querés decir?",
                             ids.len(),
                             query,
                             ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", ")
-                        )),
+                        ))
+                        }
                         Err(e) => Err(format!("No pude consultar el directorio: {}", e)),
                     }
                 };
@@ -2477,45 +2481,46 @@ impl CognitiveHAL {
                         .unwrap_or("");
                     let note = args["note"].as_str().or_else(|| args["message"].as_str());
                     return match crate::enclave::TenantDB::open(&tenant_id, session_key) {
-                        Ok(db) => match crate::whatsapp::save_contact_alias(
-                            &db, alias, target, note,
-                        ) {
-                            Ok(entry) => {
-                                // CORE-420: el contacto guardado también queda en el
-                                // directorio de personas. Si la ficha falla, el alias
-                                // de WhatsApp ya quedó guardado (degradación graceful).
-                                let relationship = entry
-                                    .note
-                                    .as_deref()
-                                    .and_then(crate::enclave::extract_person_relationship);
-                                let fields = serde_json::json!({ "phone": entry.target.clone() });
-                                if let Err(err) = db.upsert_person(
-                                    &entry.alias,
-                                    relationship.as_deref(),
-                                    &[],
-                                    &fields,
-                                    entry.note.as_deref(),
-                                    Some(&entry.alias),
-                                    "chat",
-                                ) {
-                                    tracing::warn!(
-                                        error = %err,
-                                        "CORE-420: could not mirror WhatsApp contact into people directory"
-                                    );
-                                }
-                                serde_json::json!({
+                        Ok(db) => {
+                            match crate::whatsapp::save_contact_alias(&db, alias, target, note) {
+                                Ok(entry) => {
+                                    // CORE-420: el contacto guardado también queda en el
+                                    // directorio de personas. Si la ficha falla, el alias
+                                    // de WhatsApp ya quedó guardado (degradación graceful).
+                                    let relationship = entry
+                                        .note
+                                        .as_deref()
+                                        .and_then(crate::enclave::extract_person_relationship);
+                                    let fields =
+                                        serde_json::json!({ "phone": entry.target.clone() });
+                                    if let Err(err) = db.upsert_person(
+                                        &entry.alias,
+                                        relationship.as_deref(),
+                                        &[],
+                                        &fields,
+                                        entry.note.as_deref(),
+                                        Some(&entry.alias),
+                                        "chat",
+                                    ) {
+                                        tracing::warn!(
+                                            error = %err,
+                                            "CORE-420: could not mirror WhatsApp contact into people directory"
+                                        );
+                                    }
+                                    serde_json::json!({
                                     "status": "saved",
                                     "contact": entry,
                                     "total_aliases": crate::whatsapp::list_contact_aliases(&db).len(),
                                 })
                                 .to_string()
+                                }
+                                Err(e) => serde_json::json!({
+                                    "error": "save_contact_failed",
+                                    "detail": e.to_string(),
+                                })
+                                .to_string(),
                             }
-                            Err(e) => serde_json::json!({
-                                "error": "save_contact_failed",
-                                "detail": e.to_string(),
-                            })
-                            .to_string(),
-                        },
+                        }
                         Err(e) => serde_json::json!({
                             "error": "enclave_open_failed",
                             "detail": e.to_string(),
@@ -2634,7 +2639,9 @@ impl CognitiveHAL {
 
                 let validate_subuser = |name: &str| -> Result<(), String> {
                     if name.is_empty() || name.len() > 64 {
-                        return Err("El nombre de usuario debe tener entre 1 y 64 caracteres.".to_string());
+                        return Err(
+                            "El nombre de usuario debe tener entre 1 y 64 caracteres.".to_string()
+                        );
                     }
                     if !name
                         .chars()
@@ -2716,9 +2723,11 @@ impl CognitiveHAL {
                             .to_string()
                         } else {
                             use sha2::{Digest, Sha256};
-                            let sha256_pass =
-                                format!("{:x}", Sha256::digest(password.as_bytes()));
-                            match enclave.create_personal_tenant(&username_lc, &sha256_pass).await {
+                            let sha256_pass = format!("{:x}", Sha256::digest(password.as_bytes()));
+                            match enclave
+                                .create_personal_tenant(&username_lc, &sha256_pass)
+                                .await
+                            {
                                 Ok(port) => {
                                     if !permissions.is_empty() {
                                         let _ = enclave
@@ -2759,7 +2768,10 @@ impl CognitiveHAL {
                         }
                         use sha2::{Digest, Sha256};
                         let sha256_pass = format!("{:x}", Sha256::digest(password.as_bytes()));
-                        match enclave.reset_tenant_password(&username_lc, &sha256_pass).await {
+                        match enclave
+                            .reset_tenant_password(&username_lc, &sha256_pass)
+                            .await
+                        {
                             Ok(()) => {
                                 crate::enclave::TenantDB::evict_tenant(&username_lc);
                                 serde_json::json!({

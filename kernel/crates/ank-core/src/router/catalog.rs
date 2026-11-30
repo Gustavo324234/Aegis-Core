@@ -403,7 +403,10 @@ mod tests {
     async fn test_effective_supports_tools() -> anyhow::Result<()> {
         let catalog = ModelCatalog::load_bundled_with_profile(ModelProfile::Hybrid)?;
         let mut entry = catalog.find("openai/gpt-oss-120b").await.unwrap();
-        assert!(entry.supports_tools, "QA-2 model is curated as tool-capable");
+        assert!(
+            entry.supports_tools,
+            "QA-2 model is curated as tool-capable"
+        );
         assert!(entry.effective_supports_tools());
 
         entry.supports_tools = false;

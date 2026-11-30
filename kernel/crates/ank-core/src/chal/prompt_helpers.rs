@@ -344,18 +344,8 @@ impl CognitiveHAL {
             "revisar",
         ];
         let dev_objects = [
-            "archivo",
-            "funcion",
-            "api",
-            "test",
-            "tests",
-            "repo",
-            "backend",
-            "frontend",
-            "cli",
-            "sql",
-            "json",
-            "programa",
+            "archivo", "funcion", "api", "test", "tests", "repo", "backend", "frontend", "cli",
+            "sql", "json", "programa",
         ];
         generic_action_verbs.iter().any(|v| norm.contains(v))
             && dev_objects.iter().any(|obj| norm.contains(obj))

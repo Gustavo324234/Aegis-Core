@@ -191,8 +191,8 @@ const SHA256_STATE: [u32; 8] = [
 ];
 
 const SHA256_SCHEDULE: [u32; 14] = [
-    0xEB24BF9E, 0x1558691F, 0xA0C09EE2, 0x0CFA32BA, 0xA622EE8C, 0xD1DD9491, 0xC0DD25A0,
-    0xF9E70AB6, 0xF0C31573, 0x7058CE4E, 0x7188E606, 0x00E5AB33, 0xD258B060, 0x72766564,
+    0xEB24BF9E, 0x1558691F, 0xA0C09EE2, 0x0CFA32BA, 0xA622EE8C, 0xD1DD9491, 0xC0DD25A0, 0xF9E70AB6,
+    0xF0C31573, 0x7058CE4E, 0x7188E606, 0x00E5AB33, 0xD258B060, 0x72766564,
 ];
 
 const SHA256_ROUND_CONSTANTS: [u32; 64] = [
@@ -381,7 +381,10 @@ fn words_le4_even(data: &[u8]) -> Vec<u32> {
 fn cs64_digest(data: &[u8], digest: &[u8; 32]) -> (u32, u32) {
     let key_a = u32::from_le_bytes([digest[0], digest[1], digest[2], digest[3]]) | 1;
     let key_b = u32::from_le_bytes([digest[4], digest[5], digest[6], digest[7]]) | 1;
-    let factors = [key_a.wrapping_mul(CS64_FACTOR), key_b.wrapping_mul(CS64_FACTOR)];
+    let factors = [
+        key_a.wrapping_mul(CS64_FACTOR),
+        key_b.wrapping_mul(CS64_FACTOR),
+    ];
 
     let mut with_prefix = Vec::with_capacity(1 + data.len());
     with_prefix.push(0);
@@ -398,8 +401,11 @@ fn cs64_digest(data: &[u8], digest: &[u8; 32]) -> (u32, u32) {
 
     for (index, &word) in data_words.iter().enumerate() {
         let mut term = word.wrapping_mul(if index % 2 == 0 { key_a } else { key_b });
-        let mut offset =
-            rol16(word).wrapping_mul(if index % 2 == 0 { 0xEF0569FB } else { 0xC31713DB });
+        let mut offset = rol16(word).wrapping_mul(if index % 2 == 0 {
+            0xEF0569FB
+        } else {
+            0xC31713DB
+        });
         if index == 0 {
             term = term.wrapping_add(CS64_ADJUSTMENT0.wrapping_mul(factors[0]));
             offset = offset.wrapping_add(CS64_ADJUSTMENT1);
@@ -534,8 +540,7 @@ fn build_ssml(voice: &str, rate: f32, pitch: f32, text: &str) -> String {
     )
 }
 
-fn build_ws_request(
-) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request> {
+fn build_ws_request() -> Result<tokio_tungstenite::tungstenite::handshake::client::Request> {
     let conn_id = Uuid::new_v4().simple().to_string();
     let gec = generate_sec_ms_gec();
     let url = format!(
@@ -615,7 +620,9 @@ impl EdgeTtsClient {
                     }
                     return Err(anyhow!("Edge Neural TTS HTTP 403 Forbidden"));
                 }
-                Ok(Err(e)) => return Err(anyhow!("Edge Neural TTS WebSocket connect failed: {}", e)),
+                Ok(Err(e)) => {
+                    return Err(anyhow!("Edge Neural TTS WebSocket connect failed: {}", e))
+                }
                 Err(_) => return Err(anyhow!("Edge Neural TTS WebSocket connect timed out")),
             }
         };

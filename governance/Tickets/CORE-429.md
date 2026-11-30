@@ -20,7 +20,10 @@ Además, `naturalVoice.test.ts` construía la respuesta HTTP con un `Response` q
 - `shell/ui/src/__tests__/naturalVoice.test.ts`:
   - Respuesta `fetch` simulada como objeto mínimo (`ok`, `status`, `blob`) para evitar `Response`/`Blob` cross-realm.
   - `URL` mockeado como subclase del constructor original, preservando `new URL()` y exponiendo `createObjectURL`/`revokeObjectURL`.
-  - `vi.waitFor` espera explícitamente a que `createdAudio.onended` esté disponible antes de dispararlo.
+  - Mock de `Audio` usa `static instances` en vez de aliasar `this` (regla `no-this-alias` del lint).
+  - `vi.waitFor` espera explícitamente a que `onended` esté disponible antes de dispararlo.
+- Archivos Rust cambiados por el PR formateados con `rustfmt --edition 2021` (el check `fmt` fallaba).
+- `app/package-lock.json` regenerado con `npm install --package-lock-only`; faltaban `expo-build-properties`, `query-string` y `expo-crypto`, por lo que `npm ci` del job Mobile fallaba.
 
 ## Acceptance Criteria
 

@@ -46,15 +46,8 @@ describe('naturalVoice backend neural playback & fallback', () => {
         }
         vi.stubGlobal('URL', MockUrl);
 
-        let createdAudio: {
-            onended: (() => void) | null;
-            play: ReturnType<typeof vi.fn>;
-            pause: ReturnType<typeof vi.fn>;
-            removeAttribute: ReturnType<typeof vi.fn>;
-            load: ReturnType<typeof vi.fn>;
-        } | null = null;
-
         class MockAudio {
+            static instances: MockAudio[] = [];
             onended: (() => void) | null = null;
             onerror: (() => void) | null = null;
             play = vi.fn().mockResolvedValue(undefined);
@@ -62,7 +55,7 @@ describe('naturalVoice backend neural playback & fallback', () => {
             removeAttribute = vi.fn();
             load = vi.fn();
             constructor(public src: string) {
-                createdAudio = this;
+                MockAudio.instances.push(this);
             }
         }
         vi.stubGlobal('Audio', MockAudio as unknown as typeof Audio);
@@ -74,8 +67,8 @@ describe('naturalVoice backend neural playback & fallback', () => {
 
         await vi.waitFor(() => {
             expect(fetchMock).toHaveBeenCalledTimes(1);
-            expect(createdAudio).not.toBeNull();
-            expect(createdAudio!.onended).toBeTypeOf('function');
+            expect(MockAudio.instances.length).toBeGreaterThan(0);
+            expect(MockAudio.instances[0].onended).toBeTypeOf('function');
         });
 
         expect(fetchMock).toHaveBeenCalledWith(
@@ -90,7 +83,7 @@ describe('naturalVoice backend neural playback & fallback', () => {
         );
         expect(isSpeakingNow()).toBe(true);
 
-        createdAudio!.onended?.();
+        MockAudio.instances[0].onended?.();
         await vi.waitFor(() => {
             expect(onDone).toHaveBeenCalledTimes(1);
         });

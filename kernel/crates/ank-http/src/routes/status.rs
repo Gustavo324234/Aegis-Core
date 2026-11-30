@@ -383,7 +383,10 @@ pub async fn get_local_apk(State(state): State<AppState>) -> axum::response::Res
         Ok(bytes) => axum::response::Response::builder()
             .status(axum::http::StatusCode::OK)
             .header("Content-Type", "application/vnd.android.package-archive")
-            .header("Content-Disposition", "attachment; filename=\"aegis-android.apk\"")
+            .header(
+                "Content-Disposition",
+                "attachment; filename=\"aegis-android.apk\"",
+            )
             .header("Content-Length", bytes.len().to_string())
             .body(axum::body::Body::from(bytes))
             .unwrap_or_else(|_| axum::response::Response::new(axum::body::Body::empty())),
@@ -428,14 +431,8 @@ pub(crate) fn is_direct_local_cli_probe(
 /// desde el celular: para ese dispositivo 127.0.0.1 es el propio teléfono.
 /// Acepta URLs http/https/ws/wss, con o sin esquema, puerto, usuario y ruta.
 fn relay_target_is_loopback(raw: &str) -> bool {
-    let authority = raw
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(raw);
-    let authority = authority
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or(authority);
+    let authority = raw.split_once("://").map(|(_, rest)| rest).unwrap_or(raw);
+    let authority = authority.split(['/', '?', '#']).next().unwrap_or(authority);
     let host_port = authority
         .rsplit_once('@')
         .map(|(_, host)| host)
@@ -477,9 +474,7 @@ pub async fn get_connection_info(
     }
 
     let tunnel_url = state.tunnel_url.read().await.clone();
-    let tunnel_is_loopback = tunnel_url
-        .as_deref()
-        .is_some_and(relay_target_is_loopback);
+    let tunnel_is_loopback = tunnel_url.as_deref().is_some_and(relay_target_is_loopback);
 
     // Determine tunnel status without spawning a subprocess per HTTP request (CORE-368).
     // CORE-424: never advertise a loopback relay as a working remote tunnel.
@@ -586,18 +581,15 @@ pub(crate) fn sanitize_client_field(raw: &str, max_chars: usize) -> String {
         .get_or_init(|| regex::Regex::new(r#"setup_token=[^&\s"']+"#).expect("valid regex"));
     let citadel_re = CITADEL_TOKEN_RE
         .get_or_init(|| regex::Regex::new(r"cst_[A-Za-z0-9_-]+").expect("valid regex"));
-    let api_re = API_KEY_RE
-        .get_or_init(|| regex::Regex::new(r"sk-[A-Za-z0-9_-]{8,}").expect("valid regex"));
+    let api_re =
+        API_KEY_RE.get_or_init(|| regex::Regex::new(r"sk-[A-Za-z0-9_-]{8,}").expect("valid regex"));
 
     let step1 = setup_re.replace_all(&truncated, "setup_token=[REDACTED]");
     let step2 = citadel_re.replace_all(&step1, "cst_[REDACTED]");
     api_re.replace_all(&step2, "sk-[REDACTED]").into_owned()
 }
 
-pub(crate) fn is_loopback_non_proxied(
-    peer_addr: Option<SocketAddr>,
-    headers: &HeaderMap,
-) -> bool {
+pub(crate) fn is_loopback_non_proxied(peer_addr: Option<SocketAddr>, headers: &HeaderMap) -> bool {
     peer_addr.is_some_and(|addr| addr.ip().is_loopback()) && !has_proxy_headers(headers)
 }
 
@@ -623,10 +615,7 @@ pub(crate) fn append_client_log_entry(
         _ => "error",
     };
 
-    let source = sanitize_client_field(
-        payload.source.as_deref().unwrap_or("ui"),
-        120,
-    );
+    let source = sanitize_client_field(payload.source.as_deref().unwrap_or("ui"), 120);
     let message = sanitize_client_field(&payload.message, 2_000);
     let path = payload
         .path
@@ -700,15 +689,9 @@ pub async fn post_client_log(
         .get("level")
         .and_then(|v| v.as_str())
         .unwrap_or("error");
-    let source = entry
-        .get("source")
-        .and_then(|v| v.as_str())
-        .unwrap_or("ui");
+    let source = entry.get("source").and_then(|v| v.as_str()).unwrap_or("ui");
     let path = entry.get("path").and_then(|v| v.as_str()).unwrap_or("-");
-    let message = entry
-        .get("message")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let message = entry.get("message").and_then(|v| v.as_str()).unwrap_or("");
 
     if level == "error" {
         tracing::error!(target: "ui_client", %source, %path, %message, "UI client error");

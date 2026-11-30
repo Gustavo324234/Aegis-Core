@@ -134,11 +134,7 @@ pub(crate) async fn run_server_with_shutdown(
         "OLLAMA_API_KEY",
     ]
     .iter()
-    .any(|k| {
-        std::env::var(k)
-            .ok()
-            .is_some_and(|v| !v.trim().is_empty())
-    });
+    .any(|k| std::env::var(k).ok().is_some_and(|v| !v.trim().is_empty()));
     if !has_env_ai_provider {
         warn!(
             "⚠️  No AI provider configured. Agents will not work correctly. \

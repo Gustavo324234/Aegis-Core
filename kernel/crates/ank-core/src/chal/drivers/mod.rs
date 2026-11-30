@@ -10,6 +10,5 @@ pub use embeddings::{CloudEmbeddingDriver, LocalEmbeddingDriver};
 #[cfg(feature = "local_llm")]
 pub use native::LlamaNativeDriver;
 pub use siren::{
-    EdgeTtsClient, ElevenLabsDriver, EspeakEngine, GroqSttEngine, VoxtralDriver,
-    WhisperLocalEngine,
+    EdgeTtsClient, ElevenLabsDriver, EspeakEngine, GroqSttEngine, VoxtralDriver, WhisperLocalEngine,
 };

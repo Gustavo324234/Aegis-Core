@@ -469,10 +469,10 @@ impl TenantDB {
 
         // Migración best-effort: vínculo opcional de notas existentes a una ficha.
         // No altera el contenido de las notas; solo agrega una columna nullable.
-        if let Err(e) = self
-            .connection
-            .execute("ALTER TABLE personal_facts ADD COLUMN person_id INTEGER", [])
-        {
+        if let Err(e) = self.connection.execute(
+            "ALTER TABLE personal_facts ADD COLUMN person_id INTEGER",
+            [],
+        ) {
             let msg = e.to_string().to_lowercase();
             if !msg.contains("duplicate column") {
                 return Err(anyhow::anyhow!(
@@ -2489,12 +2489,46 @@ const WA_CONTACT_ALIASES_KEY: &str = "wa_contact_aliases";
 /// Vínculos conocidos, ordenados de más específico a más genérico para que
 /// "mi hija" gane sobre "hija" al extraer relaciones de texto libre.
 const PERSON_RELATIONSHIP_HINTS: &[&str] = &[
-    "mi hija", "mi hijo", "mi pareja", "mi esposa", "mi esposo", "mi marido",
-    "mi mamá", "mi mama", "mi madre", "mi papá", "mi papa", "mi padre",
-    "mi abuela", "mi abuelo", "mi hermana", "mi hermano", "mi amiga", "mi amigo",
-    "hija", "hijo", "pareja", "esposa", "esposo", "marido", "madre", "mama",
-    "padre", "papa", "abuela", "abuelo", "hermana", "hermano", "amiga", "amigo",
-    "sobrina", "sobrino", "prima", "primo", "novia", "novio",
+    "mi hija",
+    "mi hijo",
+    "mi pareja",
+    "mi esposa",
+    "mi esposo",
+    "mi marido",
+    "mi mamá",
+    "mi mama",
+    "mi madre",
+    "mi papá",
+    "mi papa",
+    "mi padre",
+    "mi abuela",
+    "mi abuelo",
+    "mi hermana",
+    "mi hermano",
+    "mi amiga",
+    "mi amigo",
+    "hija",
+    "hijo",
+    "pareja",
+    "esposa",
+    "esposo",
+    "marido",
+    "madre",
+    "mama",
+    "padre",
+    "papa",
+    "abuela",
+    "abuelo",
+    "hermana",
+    "hermano",
+    "amiga",
+    "amigo",
+    "sobrina",
+    "sobrino",
+    "prima",
+    "primo",
+    "novia",
+    "novio",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2557,7 +2591,11 @@ fn json_value_to_text(value: &serde_json::Value) -> String {
 }
 
 fn relationship_variants(relationship: &str) -> Vec<String> {
-    let clean = relationship.trim().trim_start_matches("mi ").trim().to_lowercase();
+    let clean = relationship
+        .trim()
+        .trim_start_matches("mi ")
+        .trim()
+        .to_lowercase();
     if clean.is_empty() {
         return Vec::new();
     }
@@ -2622,18 +2660,23 @@ pub fn normalize_birthday(raw: &str) -> Option<String> {
         if parts.len() == 2 {
             let month = parts[0].parse::<u32>().ok();
             let day = parts[1].parse::<u32>().ok();
-            if matches!((month, day), (Some(m), Some(d)) if (1..=12).contains(&m) && (1..=31).contains(&d)) {
+            if matches!((month, day), (Some(m), Some(d)) if (1..=12).contains(&m) && (1..=31).contains(&d))
+            {
                 return Some(trimmed.to_string());
             }
         }
     }
-    if trimmed.len() == 10 && trimmed.chars().nth(4) == Some('-') && trimmed.chars().nth(7) == Some('-') {
+    if trimmed.len() == 10
+        && trimmed.chars().nth(4) == Some('-')
+        && trimmed.chars().nth(7) == Some('-')
+    {
         let parts: Vec<&str> = trimmed.split('-').collect();
         if parts.len() == 3 && parts[0].len() == 4 {
             let year = parts[0].parse::<u32>().ok();
             let month = parts[1].parse::<u32>().ok();
             let day = parts[2].parse::<u32>().ok();
-            if matches!((year, month, day), (Some(y), Some(m), Some(d)) if (1900..=2100).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d)) {
+            if matches!((year, month, day), (Some(y), Some(m), Some(d)) if (1900..=2100).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d))
+            {
                 return Some(trimmed.to_string());
             }
         }
@@ -2818,9 +2861,27 @@ fn extract_name_from_fact(fact: &str) -> Option<String> {
             .trim_matches(|c: char| !c.is_alphanumeric())
             .to_string();
         let skip = [
-            "cumple", "cumpleaños", "cumpleanos", "fecha", "nacimiento", "nacio",
-            "teléfono", "telefono", "mi", "la", "el", "de", "del", "es", "se",
-            "llama", "son", "sus", "su", "y", "en",
+            "cumple",
+            "cumpleaños",
+            "cumpleanos",
+            "fecha",
+            "nacimiento",
+            "nacio",
+            "teléfono",
+            "telefono",
+            "mi",
+            "la",
+            "el",
+            "de",
+            "del",
+            "es",
+            "se",
+            "llama",
+            "son",
+            "sus",
+            "su",
+            "y",
+            "en",
         ];
         if w.len() >= 2
             && w.chars().next()?.is_alphabetic()
@@ -2833,10 +2894,20 @@ fn extract_name_from_fact(fact: &str) -> Option<String> {
     }
 
     let lower = fold_spanish_lowercase(fact);
-    for marker in ["se llama ", "llamada ", "cumple de ", "nacimiento de ", "teléfono de ", "telefono de "] {
+    for marker in [
+        "se llama ",
+        "llamada ",
+        "cumple de ",
+        "nacimiento de ",
+        "teléfono de ",
+        "telefono de ",
+    ] {
         if let Some(pos) = lower.find(marker) {
             let tail = &fact[pos + marker.len()..];
-            if let Some(word) = tail.split(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty()) {
+            if let Some(word) = tail
+                .split(|c: char| !c.is_alphanumeric())
+                .find(|w| !w.is_empty())
+            {
                 if let Some(name) = clean(word) {
                     return Some(name);
                 }
@@ -2851,7 +2922,14 @@ fn extract_name_from_fact(fact: &str) -> Option<String> {
 
 impl TenantDB {
     fn load_person_record(&self, id: i64) -> Result<Option<PersonRecord>> {
-        let row: Option<(String, Option<String>, Option<String>, String, String, String)> = self
+        let row: Option<(
+            String,
+            Option<String>,
+            Option<String>,
+            String,
+            String,
+            String,
+        )> = self
             .connection
             .query_row(
                 "SELECT canonical_name, relationship, notes, source,
@@ -3006,7 +3084,8 @@ impl TenantDB {
             let partial: Vec<i64> = entries
                 .iter()
                 .filter(|(_, keys)| {
-                    keys.iter().any(|k| k.contains(&q) || (!k.is_empty() && q.contains(k)))
+                    keys.iter()
+                        .any(|k| k.contains(&q) || (!k.is_empty() && q.contains(k)))
                 })
                 .map(|(id, _)| *id)
                 .collect();
@@ -3075,7 +3154,12 @@ impl TenantDB {
         let merge_hint = merge_by
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .or_else(|| aliases.iter().find(|a| !a.trim().is_empty()).map(|a| a.trim()))
+            .or_else(|| {
+                aliases
+                    .iter()
+                    .find(|a| !a.trim().is_empty())
+                    .map(|a| a.trim())
+            })
             .or_else(|| (!clean_name.is_empty()).then_some(clean_name.as_str()))
             .or_else(|| clean_relationship.as_deref());
 
@@ -3094,10 +3178,14 @@ impl TenantDB {
             }
             PersonResolution::NotFound => {
                 if clean_name.is_empty() && clean_relationship.is_none() {
-                    anyhow::bail!("Indicá un nombre o un vínculo para crear la ficha de la persona.");
+                    anyhow::bail!(
+                        "Indicá un nombre o un vínculo para crear la ficha de la persona."
+                    );
                 }
                 let stored_name = if clean_name.is_empty() {
-                    clean_relationship.clone().unwrap_or_else(|| "Sin nombre".to_string())
+                    clean_relationship
+                        .clone()
+                        .unwrap_or_else(|| "Sin nombre".to_string())
                 } else {
                     clean_name.clone()
                 };
@@ -3120,7 +3208,11 @@ impl TenantDB {
                 )
                 .ok();
             if let Some((old_name, old_rel, old_notes, old_source)) = current {
-                let next_name = if clean_name.is_empty() { old_name } else { clean_name.clone() };
+                let next_name = if clean_name.is_empty() {
+                    old_name
+                } else {
+                    clean_name.clone()
+                };
                 let next_rel = clean_relationship.clone().or(old_rel);
                 let next_notes = clean_notes.map(str::to_string).or(old_notes);
                 // No degradar una ficha real a "migrated" al reimportar.
@@ -3169,25 +3261,40 @@ impl TenantDB {
         let _ = self.record_sync_log(
             "persons",
             &id.to_string(),
-            if target == PersonResolution::NotFound { "INSERT" } else { "UPDATE" },
-            Some(&serde_json::json!({ "name": clean_name, "relationship": clean_relationship }).to_string()),
+            if target == PersonResolution::NotFound {
+                "INSERT"
+            } else {
+                "UPDATE"
+            },
+            Some(
+                &serde_json::json!({ "name": clean_name, "relationship": clean_relationship })
+                    .to_string(),
+            ),
         );
 
         self.load_person_record(id)?
             .ok_or_else(|| anyhow::anyhow!("No se pudo cargar la ficha de persona creada"))
     }
 
-    fn set_person_field_by_id(&self, id: i64, field: &str, value: &str, source: &str) -> Result<()> {
+    fn set_person_field_by_id(
+        &self,
+        id: i64,
+        field: &str,
+        value: &str,
+        source: &str,
+    ) -> Result<()> {
         let clean_field = field.trim().to_lowercase().replace(' ', "_");
         if clean_field.is_empty() {
             anyhow::bail!("El campo a guardar no puede estar vacío.");
         }
         let clean_value = value.trim();
         let stored_value = match clean_field.as_str() {
-            "birthday" | "cumple" | "cumpleanos" => normalize_birthday(clean_value)
-                .unwrap_or_else(|| clean_value.to_string()),
-            "phone" | "telefono" | "whatsapp" => normalize_phone_e164(clean_value)
-                .unwrap_or_else(|| clean_value.to_string()),
+            "birthday" | "cumple" | "cumpleanos" => {
+                normalize_birthday(clean_value).unwrap_or_else(|| clean_value.to_string())
+            }
+            "phone" | "telefono" | "whatsapp" => {
+                normalize_phone_e164(clean_value).unwrap_or_else(|| clean_value.to_string())
+            }
             _ => clean_value.to_string(),
         };
         let src = if source.trim().is_empty() {
@@ -3246,7 +3353,11 @@ impl TenantDB {
         };
         let exists: bool = self
             .connection
-            .query_row("SELECT 1 FROM personal_facts WHERE id = ?1", [fact_id], |_| Ok(true))
+            .query_row(
+                "SELECT 1 FROM personal_facts WHERE id = ?1",
+                [fact_id],
+                |_| Ok(true),
+            )
             .unwrap_or(false);
         if !exists {
             anyhow::bail!("No existe una nota con id #{}.", fact_id);
@@ -3264,13 +3375,16 @@ impl TenantDB {
             PersonResolution::Found(id) => id,
             PersonResolution::NotFound | PersonResolution::Ambiguous(_) => return Ok(false),
         };
-        self.connection
-            .execute("UPDATE personal_facts SET person_id = NULL WHERE person_id = ?1", [id])?;
+        self.connection.execute(
+            "UPDATE personal_facts SET person_id = NULL WHERE person_id = ?1",
+            [id],
+        )?;
         self.connection
             .execute("DELETE FROM person_aliases WHERE person_id = ?1", [id])?;
         self.connection
             .execute("DELETE FROM person_fields WHERE person_id = ?1", [id])?;
-        self.connection.execute("DELETE FROM persons WHERE id = ?1", [id])?;
+        self.connection
+            .execute("DELETE FROM persons WHERE id = ?1", [id])?;
         let _ = self.record_sync_log("persons", &id.to_string(), "DELETE", None);
         Ok(true)
     }
@@ -3279,10 +3393,26 @@ impl TenantDB {
     pub fn build_people_directory_block(&self, query: &str) -> Result<String> {
         let lower = fold_spanish_lowercase(query);
         let wants_people = [
-            "mi hija", "mi hijo", "mi pareja", "mi mama", "mi mamá", "mi madre",
-            "mi papa", "mi papá", "mi padre", "cumple de", "cumpleaños de",
-            "fecha de nacimiento", "nacimiento de", "telefono de", "teléfono de",
-            "directorio", "personas", "ficha de", "quien es", "quién es",
+            "mi hija",
+            "mi hijo",
+            "mi pareja",
+            "mi mama",
+            "mi mamá",
+            "mi madre",
+            "mi papa",
+            "mi papá",
+            "mi padre",
+            "cumple de",
+            "cumpleaños de",
+            "fecha de nacimiento",
+            "nacimiento de",
+            "telefono de",
+            "teléfono de",
+            "directorio",
+            "personas",
+            "ficha de",
+            "quien es",
+            "quién es",
         ]
         .iter()
         .any(|kw| lower.contains(kw));
@@ -3343,7 +3473,13 @@ impl TenantDB {
             let aliases = if person.aliases.is_empty() {
                 person.canonical_name.clone()
             } else {
-                person.aliases.iter().take(8).cloned().collect::<Vec<_>>().join(", ")
+                person
+                    .aliases
+                    .iter()
+                    .take(8)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
             };
             block.push_str(&format!(
                 "- {} | vínculo: {} | cumple: {} | tel: {} | alias: {}\n",
@@ -3368,19 +3504,35 @@ impl TenantDB {
 
         // 1) wa_contact_aliases (KV): alias → JID/teléfono + nota libre.
         if let Some(raw) = self.get_kv(WA_CONTACT_ALIASES_KEY)? {
-            if let Ok(serde_json::Value::Array(entries)) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Ok(serde_json::Value::Array(entries)) =
+                serde_json::from_str::<serde_json::Value>(&raw)
+            {
                 for entry in entries {
-                    let alias = entry.get("alias").and_then(json_value_to_text_opt).unwrap_or_default();
-                    let target = entry.get("target").and_then(json_value_to_text_opt).unwrap_or_default();
-                    let note = entry.get("note").and_then(json_value_to_text_opt).unwrap_or_default();
+                    let alias = entry
+                        .get("alias")
+                        .and_then(json_value_to_text_opt)
+                        .unwrap_or_default();
+                    let target = entry
+                        .get("target")
+                        .and_then(json_value_to_text_opt)
+                        .unwrap_or_default();
+                    let note = entry
+                        .get("note")
+                        .and_then(json_value_to_text_opt)
+                        .unwrap_or_default();
                     if alias.is_empty() && target.is_empty() {
                         continue;
                     }
-                    let name = if alias.is_empty() { note.clone() } else { alias.clone() };
+                    let name = if alias.is_empty() {
+                        note.clone()
+                    } else {
+                        alias.clone()
+                    };
                     if name.is_empty() {
                         continue;
                     }
-                    let relationship = extract_relationship(&note).or_else(|| extract_relationship(&alias));
+                    let relationship =
+                        extract_relationship(&note).or_else(|| extract_relationship(&alias));
                     let mut aliases: Vec<String> = Vec::new();
                     aliases.push(alias.clone());
                     if !note.is_empty()
@@ -4199,8 +4351,14 @@ mod tests {
     fn test_people_normalization_helpers() {
         assert_eq!(normalize_birthday("5/3"), Some("--03-05".to_string()));
         assert_eq!(normalize_birthday("05-03"), Some("--03-05".to_string()));
-        assert_eq!(normalize_birthday("05/03/2015"), Some("2015-03-05".to_string()));
-        assert_eq!(normalize_birthday("5 de marzo"), Some("--03-05".to_string()));
+        assert_eq!(
+            normalize_birthday("05/03/2015"),
+            Some("2015-03-05".to_string())
+        );
+        assert_eq!(
+            normalize_birthday("5 de marzo"),
+            Some("--03-05".to_string())
+        );
         assert_eq!(normalize_birthday("marzo 5"), Some("--03-05".to_string()));
         assert_eq!(normalize_birthday("no es una fecha"), None);
         assert_eq!(
@@ -4212,7 +4370,10 @@ mod tests {
             Some("+5491112345678".to_string())
         );
         assert_eq!(normalize_phone_e164("123"), None);
-        assert_eq!(extract_relationship("la fecha de nacimiento de mi hija"), Some("hija".to_string()));
+        assert_eq!(
+            extract_relationship("la fecha de nacimiento de mi hija"),
+            Some("hija".to_string())
+        );
     }
 
     #[test]
@@ -4234,8 +4395,14 @@ mod tests {
             "chat",
         )?;
         assert_eq!(ana.relationship.as_deref(), Some("hija"));
-        assert_eq!(ana.fields.get("birthday").map(String::as_str), Some("--03-05"));
-        assert_eq!(ana.fields.get("phone").map(String::as_str), Some("+5491112345678"));
+        assert_eq!(
+            ana.fields.get("birthday").map(String::as_str),
+            Some("--03-05")
+        );
+        assert_eq!(
+            ana.fields.get("phone").map(String::as_str),
+            Some("+5491112345678")
+        );
         assert!(ana.aliases.iter().any(|a| a == "mi hija"));
 
         // Reingreso por vínculo: fusiona, no crea otra ficha.
@@ -4257,7 +4424,10 @@ mod tests {
         let updated = db
             .set_person_field("mi hija", "birthday", "06/07", "chat")?
             .expect("field update must return the person");
-        assert_eq!(updated.fields.get("birthday").map(String::as_str), Some("--07-06"));
+        assert_eq!(
+            updated.fields.get("birthday").map(String::as_str),
+            Some("--07-06")
+        );
 
         // >8 notas léxicas: el bloque del directorio va ANTES del top-8 y trae el cumple.
         for i in 0..10 {
@@ -4266,8 +4436,10 @@ mod tests {
         let block = db.build_contextual_personal_memory_block("¿cuándo cumple mi hija?")?;
         assert!(block.contains("[DIRECTORIO DE PERSONAS]"));
         assert!(block.contains("cumple: --07-06"));
-        assert!(block.find("[DIRECTORIO DE PERSONAS]").unwrap()
-            < block.find("[MEMORIA A LARGO PLAZO DEL USUARIO]").unwrap());
+        assert!(
+            block.find("[DIRECTORIO DE PERSONAS]").unwrap()
+                < block.find("[MEMORIA A LARGO PLAZO DEL USUARIO]").unwrap()
+        );
 
         // Borrado explícito no elimina las notas originales.
         let facts_before = db.get_personal_facts(50)?.len();
@@ -4308,7 +4480,15 @@ mod tests {
             other => panic!("expected ambiguous resolution, got {:?}", other),
         }
         let err = db
-            .upsert_person("Ana", None, &[], &serde_json::json!({}), None, Some("Ana"), "chat")
+            .upsert_person(
+                "Ana",
+                None,
+                &[],
+                &serde_json::json!({}),
+                None,
+                Some("Ana"),
+                "chat",
+            )
             .expect_err("ambiguous upsert must fail instead of guessing");
         assert!(err.to_string().contains("Decime cuál"));
         Ok(())
@@ -4334,22 +4514,51 @@ mod tests {
         let facts_before = db.get_personal_facts(50)?.len();
 
         let migrated = db.backfill_people_from_existing_data_with_force(true)?;
-        assert!(migrated >= 2, "expected WA alias + family fact migration, got {}", migrated);
+        assert!(
+            migrated >= 2,
+            "expected WA alias + family fact migration, got {}",
+            migrated
+        );
 
         let ana = db.get_person("Ana")?.expect("Ana should be migrated");
         assert_eq!(ana.relationship.as_deref(), Some("hija"));
-        assert_eq!(ana.fields.get("birthday").map(String::as_str), Some("--03-05"));
-        assert_eq!(ana.fields.get("phone").map(String::as_str), Some("+5491112345678"));
-        assert!(ana.linked_facts.iter().any(|f| f["fact"].as_str().unwrap_or("").contains("Mi hija Ana")));
+        assert_eq!(
+            ana.fields.get("birthday").map(String::as_str),
+            Some("--03-05")
+        );
+        assert_eq!(
+            ana.fields.get("phone").map(String::as_str),
+            Some("+5491112345678")
+        );
+        assert!(ana
+            .linked_facts
+            .iter()
+            .any(|f| f["fact"].as_str().unwrap_or("").contains("Mi hija Ana")));
 
-        let guada = db.get_person("Guada")?.expect("WA alias should be migrated");
+        let guada = db
+            .get_person("Guada")?
+            .expect("WA alias should be migrated");
         assert_eq!(guada.relationship.as_deref(), Some("pareja"));
-        assert_eq!(guada.fields.get("phone").map(String::as_str), Some("+5491122223333"));
+        assert_eq!(
+            guada.fields.get("phone").map(String::as_str),
+            Some("+5491122223333")
+        );
         assert_eq!(guada.source, "migrated");
 
-        assert_eq!(db.backfill_people_from_existing_data()?, 0, "marker must make backfill idempotent");
-        assert_eq!(db.get_personal_facts(50)?.len(), facts_before, "original facts must survive");
-        assert!(db.get_kv("wa_contact_aliases")?.is_some(), "original aliases must survive");
+        assert_eq!(
+            db.backfill_people_from_existing_data()?,
+            0,
+            "marker must make backfill idempotent"
+        );
+        assert_eq!(
+            db.get_personal_facts(50)?.len(),
+            facts_before,
+            "original facts must survive"
+        );
+        assert!(
+            db.get_kv("wa_contact_aliases")?.is_some(),
+            "original aliases must survive"
+        );
         Ok(())
     }
 }

@@ -1873,7 +1873,8 @@ impl CognitiveHAL {
                 // que el equipo/supervisor trabajaría, o si el pedido del usuario es técnico (script, código, etc.),
                 // NO permitir alucinación en texto sin ejecución real. Sintetizar spawn_agent para garantizar
                 // que el supervisor se cree, aparezca en el Dashboard y ejecute la tarea en segundo plano.
-                let video_module_active = extra_tools.iter().any(|t| t.name == "video_produce_auto");
+                let video_module_active =
+                    extra_tools.iter().any(|t| t.name == "video_produce_auto");
                 if tool_calls.is_empty()
                     && pcb.agent_id.is_none()
                     && iteration == 0

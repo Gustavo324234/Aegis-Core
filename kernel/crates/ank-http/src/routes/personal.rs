@@ -478,7 +478,14 @@ async fn get_person_by_id(
 fn write_person_payload(
     body: PersonWriteRequest,
     id_hint: Option<i64>,
-) -> (String, Option<String>, Vec<String>, serde_json::Value, Option<String>, String) {
+) -> (
+    String,
+    Option<String>,
+    Vec<String>,
+    serde_json::Value,
+    Option<String>,
+    String,
+) {
     let name = body.name.unwrap_or_default();
     let target = body
         .alias
@@ -508,7 +515,8 @@ async fn apply_person_write(
     body: PersonWriteRequest,
     id_hint: Option<i64>,
 ) -> Result<Json<serde_json::Value>, AegisHttpError> {
-    let (name, relationship, aliases, fields, notes, merge_by) = write_person_payload(body, id_hint);
+    let (name, relationship, aliases, fields, notes, merge_by) =
+        write_person_payload(body, id_hint);
     let person = TenantDB::with_async(tenant_id, session_key, move |db| {
         db.upsert_person(
             name.trim(),
@@ -563,7 +571,9 @@ async fn delete_person_route(
         .or_else(|| query.name.filter(|s| !s.trim().is_empty()))
         .or_else(|| query.id.map(|id| format!("id:{}", id)))
         .ok_or_else(|| {
-            AegisHttpError::BadRequest("Indicá 'id', 'alias' o 'name' de la persona a borrar.".to_string())
+            AegisHttpError::BadRequest(
+                "Indicá 'id', 'alias' o 'name' de la persona a borrar.".to_string(),
+            )
         })?;
     delete_person_common(auth.tenant_id, auth.session_key_hash, target).await
 }
@@ -583,15 +593,20 @@ async fn delete_person_common(
 ) -> Result<Json<serde_json::Value>, AegisHttpError> {
     let deleted = TenantDB::with_async(tenant_id, session_key, move |db| {
         match db.resolve_person(&target)? {
-            ank_core::enclave::PersonResolution::Found(id) => db.delete_person(&format!("id:{}", id)),
-            ank_core::enclave::PersonResolution::NotFound | ank_core::enclave::PersonResolution::Ambiguous(_) => Ok(false),
+            ank_core::enclave::PersonResolution::Found(id) => {
+                db.delete_person(&format!("id:{}", id))
+            }
+            ank_core::enclave::PersonResolution::NotFound
+            | ank_core::enclave::PersonResolution::Ambiguous(_) => Ok(false),
         }
     })
     .await
     .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("Failed to delete person: {}", e)))?;
 
     if deleted {
-        Ok(Json(json!({ "success": true, "note": "Las notas originales se conservan." })))
+        Ok(Json(
+            json!({ "success": true, "note": "Las notas originales se conservan." }),
+        ))
     } else {
         Err(AegisHttpError::NotFound("Person not found".to_string()))
     }

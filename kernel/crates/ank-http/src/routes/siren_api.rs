@@ -1176,8 +1176,14 @@ async fn synthesize_neural_tts(
                                 return Ok((
                                     StatusCode::OK,
                                     [
-                                        (header::CONTENT_TYPE, HeaderValue::from_static("audio/mpeg")),
-                                        (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+                                        (
+                                            header::CONTENT_TYPE,
+                                            HeaderValue::from_static("audio/mpeg"),
+                                        ),
+                                        (
+                                            header::CACHE_CONTROL,
+                                            HeaderValue::from_static("no-store"),
+                                        ),
                                         (
                                             HeaderName::from_static("x-aegis-tts-engine"),
                                             HeaderValue::from_static("elevenlabs"),
@@ -1191,7 +1197,10 @@ async fn synthesize_neural_tts(
                                 tracing::warn!("ElevenLabs returned empty MP3; falling back to Edge Neural TTS.");
                             }
                             Err(e) => {
-                                tracing::warn!("ElevenLabs MP3 failed ({}); falling back to Edge Neural TTS.", e);
+                                tracing::warn!(
+                                    "ElevenLabs MP3 failed ({}); falling back to Edge Neural TTS.",
+                                    e
+                                );
                             }
                         }
                     }
@@ -1804,16 +1813,16 @@ mod tests {
         assert!(validate_neural_tts_text("   ").is_err());
         let too_long = "a".repeat(MAX_NEURAL_TTS_CHARS + 1);
         assert!(validate_neural_tts_text(&too_long).is_err());
-        assert_eq!(validate_neural_tts_text("  Hola Aegis  ").unwrap(), "Hola Aegis");
+        assert_eq!(
+            validate_neural_tts_text("  Hola Aegis  ").unwrap(),
+            "Hola Aegis"
+        );
 
         assert_eq!(
             normalize_edge_voice_override(Some("neural:es-AR-ElenaNeural")),
             Some("es-AR-ElenaNeural".to_string())
         );
-        assert_eq!(
-            normalize_edge_voice_override(Some("browser:Sabina")),
-            None
-        );
+        assert_eq!(normalize_edge_voice_override(Some("browser:Sabina")), None);
 
         let payload = build_neural_voices_payload(false);
         assert_eq!(payload["engine"], "edge-neural");

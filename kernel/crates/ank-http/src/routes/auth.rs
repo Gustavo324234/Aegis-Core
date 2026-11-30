@@ -138,7 +138,9 @@ fn is_loopback_host_str(host: &str) -> bool {
     let bare = if let Some(bracketed) = h.strip_prefix('[') {
         bracketed.split(']').next().unwrap_or("")
     } else {
-        h.rsplit_once(':').map(|(left, _)| left).unwrap_or(h.as_str())
+        h.rsplit_once(':')
+            .map(|(left, _)| left)
+            .unwrap_or(h.as_str())
     };
     matches!(bare, "localhost" | "127.0.0.1" | "::1")
 }
@@ -990,8 +992,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_quick_personal_setup_loopback_zero_token_and_remote_enforcement() -> anyhow::Result<()>
-    {
+    async fn test_quick_personal_setup_loopback_zero_token_and_remote_enforcement(
+    ) -> anyhow::Result<()> {
         use axum::http::HeaderValue;
 
         let enclave = MasterEnclave::new_in_memory().await?;

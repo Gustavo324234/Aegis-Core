@@ -383,12 +383,7 @@ impl CognitiveRouter {
                         }
                         let fb_refs: Vec<&ModelEntry> = healthy_fallbacks.iter().collect();
                         let fallback_chain = self
-                            .build_fallback_chain(
-                                &entry.provider,
-                                &fb_refs,
-                                tenant_id,
-                                needs_tools,
-                            )
+                            .build_fallback_chain(&entry.provider, &fb_refs, tenant_id, needs_tools)
                             .await;
                         return Ok(RoutingDecision {
                             model_id: bare_model_id(&entry.model_id, &effective_provider),
@@ -2641,25 +2636,21 @@ mod tests {
             chat_complexity: pcb.chat_complexity,
             model_pref: ModelPreference::CloudOnly,
         };
-        router
-            .sticky
-            .write()
-            .await
-            .insert(
-                sticky_key,
-                (
-                    Instant::now(),
-                    RoutingDecision {
-                        model_id: "text-only".to_string(),
-                        provider: "groq".to_string(),
-                        api_url: "https://api.groq.com/openai/v1/chat/completions".to_string(),
-                        api_key: "stale".to_string(),
-                        key_id: None,
-                        supports_tools: false,
-                        fallback_chain: Vec::new(),
-                    },
-                ),
-            );
+        router.sticky.write().await.insert(
+            sticky_key,
+            (
+                Instant::now(),
+                RoutingDecision {
+                    model_id: "text-only".to_string(),
+                    provider: "groq".to_string(),
+                    api_url: "https://api.groq.com/openai/v1/chat/completions".to_string(),
+                    api_key: "stale".to_string(),
+                    key_id: None,
+                    supports_tools: false,
+                    fallback_chain: Vec::new(),
+                },
+            ),
+        );
 
         let decision = router.decide(&pcb).await?;
         assert_ne!(
