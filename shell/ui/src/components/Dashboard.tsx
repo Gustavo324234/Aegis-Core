@@ -18,10 +18,8 @@ import {
     Puzzle,
     RefreshCw,
     Calendar,
-    Check,
     Trash2,
     Pencil,
-    ListChecks,
     Tag,
     Cpu,
     Sparkles,
@@ -32,6 +30,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore, AgentNodeSummary, AgentRole, ProjectSummary, AgentNodeState, RoutingInfo } from '../store/useAegisStore';
 import { useTranslation } from '../i18n';
 import type { ModuleSummary } from './modules/types';
+import { RemindersCalendarView } from './RemindersCalendarView';
+import type { ChronosEventItem } from '../utils/reminderCalendar';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -128,24 +128,6 @@ interface ProjectCard {
     status: 'active' | 'archived';
     agentState: AgentNodeState | null;
     model: string | null;
-}
-
-function formatRecurrenceLabel(rec?: string): string | null {
-    if (!rec) return null;
-    const map: Record<string, string> = {
-        daily: 'Todos los días',
-        weekdays: 'Lunes a viernes',
-        weekly: 'Semanal',
-        monthly: 'Mensual',
-        'weekly:mon': 'Todos los lunes',
-        'weekly:tue': 'Todos los martes',
-        'weekly:wed': 'Todos los miércoles',
-        'weekly:thu': 'Todos los jueves',
-        'weekly:fri': 'Todos los viernes',
-        'weekly:sat': 'Todos los sábados',
-        'weekly:sun': 'Todos los domingos',
-    };
-    return map[rec] ?? rec;
 }
 
 function roleName(role: AgentRole): string {
@@ -346,6 +328,7 @@ const Dashboard: React.FC = () => {
 
     // Personal summary data (adaptive, zero empty box clutter)
     const [summary, setSummary] = useState<PersonalSummaryData | null>(null);
+    const [chronosUrgencyMap, setChronosUrgencyMap] = useState<Map<string, 'high' | 'normal'>>(new Map());
     const [modules, setModules] = useState<ModuleSummary[]>([]);
     const [loadingSummary, setLoadingSummary] = useState(false);
     const [isConsolidating, setIsConsolidating] = useState(false);
@@ -367,9 +350,10 @@ const Dashboard: React.FC = () => {
         setLoadingSummary(true);
         try {
             const headers = { 'x-citadel-tenant': tenantId, 'x-citadel-key': sessionKey };
-            const [sumRes, modRes] = await Promise.all([
+            const [sumRes, modRes, chronosRes] = await Promise.all([
                 fetch('/api/personal/summary', { headers }),
                 fetch('/api/router/modules', { headers }),
+                fetch('/api/chronos/events?limit=50', { headers }).catch(() => null),
             ]);
             if (sumRes.ok) {
                 setSummary((await sumRes.json()) as PersonalSummaryData);
@@ -379,6 +363,16 @@ const Dashboard: React.FC = () => {
             if (modRes.ok) {
                 const modData = (await modRes.json()) as { modules?: ModuleSummary[] };
                 setModules(modData.modules || []);
+            }
+            if (chronosRes && chronosRes.ok) {
+                const chronosData = (await chronosRes.json()) as { events?: ChronosEventItem[] };
+                const map = new Map<string, 'high' | 'normal'>();
+                for (const ev of chronosData.events ?? []) {
+                    if (ev.urgency === 'high' || ev.urgency === 'normal') {
+                        map.set(String(ev.id), ev.urgency);
+                    }
+                }
+                setChronosUrgencyMap(map);
             }
         } catch {
             setSummary({ ledger: { total: 0, totals_by_category: {}, recent_entries: [] }, facts: [], reminders: [] });
@@ -727,55 +721,12 @@ const Dashboard: React.FC = () => {
                                                     {t('reminders_empty')}
                                                 </p>
                                             ) : (
-                                                <div className="space-y-2">
-                                                    {reminders.map((rem, idx) => {
-                                                        const when = rem.remind_at || rem.due_date;
-                                                        const recLabel = formatRecurrenceLabel(rem.recurrence);
-                                                        const isDone = rem.status === 'completed';
-                                                        return (
-                                                            <div
-                                                                key={rem.id ?? idx}
-                                                                className={cn(
-                                                                    'p-3 rounded-xl bg-white/[0.04] border border-white/5 flex items-start gap-3 text-xs',
-                                                                    isDone && 'opacity-50',
-                                                                )}
-                                                            >
-                                                                <ListChecks className={cn('w-4 h-4 mt-0.5 shrink-0', isDone ? 'text-emerald-400' : 'text-aegis-cyan')} />
-                                                                <div className="min-w-0 flex-1">
-                                                                    <div className={cn('text-white/90', isDone && 'line-through')}>
-                                                                        {rem.description}
-                                                                    </div>
-                                                                    <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] font-mono text-white/45">
-                                                                        {when && <span>{when}</span>}
-                                                                        {recLabel && (
-                                                                            <span className="px-1.5 py-0.5 rounded bg-aegis-cyan/10 border border-aegis-cyan/25 text-aegis-cyan">
-                                                                                {recLabel}
-                                                                            </span>
-                                                                        )}
-                                                                    </div>
-                                                                </div>
-                                                                <div className="flex items-center gap-1 shrink-0">
-                                                                    {!isDone && (
-                                                                        <button
-                                                                            onClick={() => { void handleCompleteReminder(rem.id); }}
-                                                                            className="p-1.5 rounded-lg text-white/45 hover:text-emerald-400 hover:bg-emerald-500/10 transition-colors"
-                                                                            title="Completar"
-                                                                        >
-                                                                            <Check className="w-3.5 h-3.5" />
-                                                                        </button>
-                                                                    )}
-                                                                    <button
-                                                                        onClick={() => { void handleDeleteReminder(rem.id); }}
-                                                                        className="p-1.5 rounded-lg text-white/45 hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                                                                        title="Eliminar"
-                                                                    >
-                                                                        <Trash2 className="w-3.5 h-3.5" />
-                                                                    </button>
-                                                                </div>
-                                                            </div>
-                                                        );
-                                                    })}
-                                                </div>
+                                                <RemindersCalendarView
+                                                    reminders={reminders}
+                                                    chronosUrgencyMap={chronosUrgencyMap}
+                                                    onComplete={handleCompleteReminder}
+                                                    onDelete={handleDeleteReminder}
+                                                />
                                             )}
                                         </div>
                                     )}
