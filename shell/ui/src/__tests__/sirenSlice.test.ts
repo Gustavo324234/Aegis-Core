@@ -46,14 +46,17 @@ describe('sirenSlice (CORE-431)', () => {
 
     it('restartMicForConversation does not call startSirenStream when suppressAutoRestart=true (autoContinueMic=true and conversation mode)', async () => {
         vi.spyOn(naturalVoice, 'loadVoicePrefs').mockReturnValue({
-            autoPlayReplies: false,
+            voiceURI: '',
+            voiceGender: 'female',
+            voicePreset: 'female-warm',
+            rate: 1.02,
+            pitch: 1.0,
+            lang: 'es-AR',
             autoContinueMic: true,
             silenceHangoverMs: 2400,
             followupWindowSecs: 8,
-            lang: 'es-AR',
-            speechRate: 1.0,
-            voiceName: '',
-            neuralVoiceId: 'es-AR-ElenaNeural',
+            avatarId: 'sol-amber',
+            customAvatarUrl: '',
         });
 
         const startSpy = vi.fn().mockResolvedValue(undefined);
