@@ -28,8 +28,8 @@ El sandbox anuncia un túnel "activo" que en realidad apunta a un relay local (`
 ## Acceptance Criteria
 
 - [x] `/api/system/connection-info` deja de anunciar "túnel activo" cuando el relay apunta a loopback: reporta `tunnel_status="local_only"` y `tunnel_message`, y el QR usa la IP LAN.
-- [ ] Existe un relay `wss://` público verificable desde otra red (bloqueado: no hay host público disponible; no se cambia la config a ciegas).
-- [ ] Escanear el QR desde la app conecta sin depender de la misma Wi-Fi (bloqueado por el relay público).
+- ➡️ Relay `wss://` público verificable desde otra red → **movido a CORE-432** (decisión de scope 2026-11-30; no hay host público disponible).
+- ➡️ Escanear el QR desde la app conecta sin depender de la misma Wi-Fi → **movido a CORE-432** (depende del relay público).
 - [x] El modo Orion no genera dominios inexistentes; la UI indica que el relay es local y ofrece LOCAL IP.
 - [x] No se filtran tokens en logs ni en el QR.
 - [ ] `cargo check --workspace`, `tsc --noEmit` y tests en verde.

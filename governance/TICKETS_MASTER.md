@@ -248,6 +248,7 @@
 | CORE-377-p5 | feat | Integración del Protocolo MCP (Model Context Protocol) (Fase 5) | ✅ Done | Alta | Kernel Engineer |
 | CORE-378-p5 | feat | Motor de Memoria Semántica y RAG Local Embebido (Fase 5) | ✅ Done | Media | Kernel Engineer |
 | CORE-379-p5 | feat | Modernización de Interfaz Web (UI/UX) y Generative Artifacts (Fase 5) | 🚧 In Progress | Media | Shell Engineer |
+| CORE-432 | feat | Relay público `wss://` de Aegis Connect | 📥 Todo | Alta | DevOps + Kernel Engineer + Shell Engineer |
 
 ## EPIC 55 — Mobile App (Orion ID & Web Redirection)
 
@@ -369,6 +370,9 @@
 | CORE-427 | fix | Cierre de QA en vivo del sandbox: prompt, owner keys, agradecimientos y accesos (QA-3/4/6/7/8/9) | ✅ Done | Alta | Kernel Engineer + Shell Engineer |
 | CORE-428 | chore | Blindar `.gitignore` contra chats, tenants, keys y snapshots de QA | ✅ Done | Alta | DevOps |
 | CORE-429 | fix | Reparar CI de UI (Node 22 y mocks deterministas de TTS neural) | ✅ Done | Alta | Shell Engineer + DevOps |
+| CORE-430 | feat | Backup y restore de la memoria del sandbox | 🚧 In Progress | Media | Sandbox Engineer + DevOps |
+| CORE-431 | fix | Evitar el auto-reinicio del micrófono al detenerlo desde la UI | 🚧 In Progress | Alta | Shell Engineer + Kernel Engineer |
+| CORE-433 | feat | Vista de calendario / agenda para recordatorios | 🚧 In Progress | Media | Shell Engineer + Product Owner |
 
 ---
 
