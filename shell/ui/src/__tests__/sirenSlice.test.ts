@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ttsPlayer } from '../audio/TTSPlayer';
 import * as naturalVoice from '../audio/naturalVoice';
 import * as smartVadRecorder from '../audio/smartVadRecorder';
 import { useAegisStore } from '../store/useAegisStore';
@@ -71,7 +72,8 @@ describe('sirenSlice (CORE-431)', () => {
     });
 
     it('startSirenStream clears suppressAutoRestart', async () => {
-        vi.spyOn(smartVadRecorder, 'startBreathAwareUtteranceCapture').mockResolvedValue({
+        vi.spyOn(ttsPlayer, 'initialize').mockResolvedValue(undefined);
+        vi.spyOn(smartVadRecorder, 'startBreathAwareUtteranceCapture').mockReturnValue({
             stopNow: vi.fn(),
             cancel: vi.fn(),
         });
