@@ -60,6 +60,20 @@ function stripWakeAndBuildVariants(agentName: string): string[] {
 }
 
 export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
+    const postAlwaysOn = (enabled: boolean) => {
+        const { tenantId, sessionKey } = get();
+        if (!tenantId || !sessionKey) return;
+        fetch('/api/siren/voice-settings', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-citadel-tenant': tenantId,
+                'x-citadel-key': sessionKey,
+            },
+            body: JSON.stringify({ always_on_enabled: enabled }),
+        }).catch(() => {});
+    };
+
     const submitUtteranceToKernel = async (pcmB64: string, mode: 'direct' | 'wakeword' | 'followup') => {
         const { tenantId, sessionKey } = get();
         if (!tenantId || !sessionKey || !pcmB64) return;
@@ -303,22 +317,14 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
             if (prev === 'wakeword') get().stopWakewordListener();
             if (prev !== 'text') get().stopSirenStream();
             set({ inputMode: mode });
+            if (prev === 'wakeword' && mode !== 'wakeword') {
+                postAlwaysOn(false);
+            }
             if (mode === 'wakeword') {
                 if (!get().voiceEnabled) {
                     get().setVoiceEnabled(true);
                 }
-                const { tenantId, sessionKey } = get();
-                if (tenantId && sessionKey) {
-                    fetch('/api/siren/voice-settings', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'x-citadel-tenant': tenantId,
-                            'x-citadel-key': sessionKey,
-                        },
-                        body: JSON.stringify({ always_on_enabled: true }),
-                    }).catch(() => {});
-                }
+                postAlwaysOn(true);
                 get()
                     .fetchSirenConfig()
                     .then(() => get().fetchAgentName())
@@ -384,6 +390,7 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
         },
 
         startSirenStream: async () => {
+            set({ suppressAutoRestart: false });
             const { tenantId, sessionKey, isRecording, sttProvider, sttReady, groqKeyDetected } = get();
             if (isRecording || !tenantId || !sessionKey) return;
 
@@ -464,6 +471,7 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
                         console.error('Continuous wake monitor error:', err);
                         delete win._aegis_wake_monitor;
                         set({ isWakewordListening: false, inputMode: 'text' });
+                        postAlwaysOn(false);
                         const friendly =
                             err.name === 'NotAllowedError'
                                 ? 'Permiso de micrófono bloqueado en esta ventana. Permitilo o abrí http://localhost:5173 en Chrome/Edge.'
@@ -559,6 +567,7 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
         },
 
         stopSirenStream: () => {
+            set({ suppressAutoRestart: true });
             const win = window as unknown as CustomWindow;
             if (win._aegis_speech_flush_timer) {
                 clearTimeout(win._aegis_speech_flush_timer);
@@ -628,8 +637,8 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
         },
 
         restartMicForConversation: async () => {
-            const { isRecording } = get();
-            if (isRecording) return;
+            const { isRecording, suppressAutoRestart } = get();
+            if (isRecording || suppressAutoRestart) return;
             await get().startSirenStream();
         },
     };

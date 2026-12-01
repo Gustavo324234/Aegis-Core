@@ -33,6 +33,7 @@ export const useAegisStore = create<AegisState>()(
             tenantId: null,
             sessionKey: null,
             isRecording: false,
+            suppressAutoRestart: false,
             sirenSocket: null,
             isEngineConfigured: false,
             taskType: 'chat',
