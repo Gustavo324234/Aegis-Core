@@ -128,6 +128,7 @@ export interface AegisState {
     tenantId: string | null;
     sessionKey: string | null;
     isRecording: boolean;
+    suppressAutoRestart: boolean;
     sirenSocket: RTCDataChannel | null;
     isEngineConfigured: boolean;
     taskType: TaskTypeValue;

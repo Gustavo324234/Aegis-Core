@@ -115,6 +115,7 @@ kernel/crates/*/users/
 tools/agent_sandbox/server_data/
 tools/agent_sandbox/logs/
 tools/agent_sandbox/workspace/
+tools/agent_sandbox/backups/
 tools/agent_sandbox/**/snapshots/
 *.sqlite
 *.sqlite3

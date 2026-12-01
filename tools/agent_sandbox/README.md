@@ -69,11 +69,40 @@ Inside the interactive chat, you can talk naturally or use these slash commands 
 
 ---
 
+## 💾 Memory backup & restore (CORE-430)
+
+`aegis_memory.json` can be exported, verified and restored without recompiling anything:
+
+```bash
+# Create a backup (facts, ledger, reminders, compacted summary; NO chat by default)
+python tools/agent_sandbox/memory_backup.py backup
+
+# Include chat explicitly (sensitive: never commit these files)
+python tools/agent_sandbox/memory_backup.py backup --include-chat
+
+# List / verify / preview a restore (prints counts only, never memory contents)
+python tools/agent_sandbox/memory_backup.py list
+python tools/agent_sandbox/memory_backup.py verify <backup-id>
+python tools/agent_sandbox/memory_backup.py restore <backup-id> --dry-run
+
+# Apply: replace managed fields, or merge by id
+python tools/agent_sandbox/memory_backup.py restore <backup-id> --mode replace
+python tools/agent_sandbox/memory_backup.py restore <backup-id> --mode merge
+```
+
+Backups live in `tools/agent_sandbox/backups/` and are git-ignored (CORE-428). Each one
+carries a schema version and a SHA-256 checksum of its payload; `verify` rejects modified
+files. A restore always writes a safety backup first. Fields absent from a backup (such as
+`chat_history` when using the default) are left untouched in the live memory file.
+
+---
+
 ## 📂 Directory Structure
 
 ```text
 tools/agent_sandbox/
 ├── sandbox.py                     # Main simulator, PersonalMemoryStore, LLM router & CLI
+├── memory_backup.py               # Memory backup/restore CLI (CORE-430, stdlib only)
 ├── scenarios.json                 # Automated Personal Assistant benchmark suite (5 core scenarios)
 ├── prompts/
 │   ├── v1_hierarchical/           # Legacy 3-tier hierarchy prompts (for A/B comparison)
@@ -81,5 +110,6 @@ tools/agent_sandbox/
 │       ├── chat_conductor.md      # Main personal assistant prompt & semantic rules
 │       └── worker_specialist.md   # Background execution worker prompt
 ├── workspace/                     # Isolated sandbox filesystem + aegis_memory.json (gitignored)
+├── backups/                       # Versioned memory backups (gitignored, CORE-428)
 └── logs/                          # Detailed .jsonl session traces (gitignored)
 ```
