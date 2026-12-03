@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.92](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.91...ank-core-v0.1.92) (2026-12-03)
+
+
+### Features
+
+* **epic-66:** multimodal vision, OAuth PKCE, GitHub inspect, and supervisor resilience (CORE-434..439) ([#397](https://github.com/Gustavo324234/Aegis-Core/issues/397)) ([b206b77](https://github.com/Gustavo324234/Aegis-Core/commit/b206b77632a7843a2c11dab64aaac4069950c8a3))
+
 ## [0.1.91](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.90...ank-core-v0.1.91) (2026-11-30)
 
 
