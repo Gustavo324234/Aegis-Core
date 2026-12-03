@@ -23,6 +23,37 @@ struct OpenRouterModel {
     context_length: Option<u32>,
     pricing: Option<OpenRouterPricing>,
     supported_parameters: Option<Vec<String>>,
+    architecture: Option<OpenRouterArchitecture>,
+}
+
+#[derive(Deserialize)]
+struct OpenRouterArchitecture {
+    input_modalities: Option<Vec<String>>,
+    modality: Option<String>,
+}
+
+/// CORE-438: Infers multimodal vision support from well-known model family names.
+pub(crate) fn infer_vision_support(model_id: &str) -> bool {
+    let lower = model_id.to_lowercase();
+    lower.contains("gemini-")
+        || lower.contains("gpt-4o")
+        || lower.contains("gpt-4.1")
+        || lower.contains("gpt-5")
+        || lower.starts_with("o3")
+        || lower.contains("/o3")
+        || lower.contains("o4-mini")
+        || lower.contains("claude-3")
+        || lower.contains("claude-sonnet-4")
+        || lower.contains("claude-opus-4")
+        || lower.contains("claude-haiku-4")
+        || lower.contains("claude-sonnet-5")
+        || lower.contains("-vision")
+        || lower.contains("llama-4")
+        || lower.contains("-vl")
+        || lower.contains("pixtral")
+        || lower.contains("gemma-3")
+        || lower.contains("gemma3")
+        || lower.contains("llava")
 }
 
 #[derive(Deserialize)]
@@ -183,6 +214,23 @@ impl CatalogSyncer {
                 .map(|p| p.iter().any(|s| s == "json_mode" || s == "response_format"))
                 .unwrap_or(false);
 
+            let remote_supports_vision = remote
+                .architecture
+                .as_ref()
+                .map(|arch| {
+                    arch.input_modalities
+                        .as_ref()
+                        .map(|mods| mods.iter().any(|m| m.eq_ignore_ascii_case("image")))
+                        .unwrap_or(false)
+                        || arch
+                            .modality
+                            .as_deref()
+                            .map(|m| m.to_lowercase().contains("image"))
+                            .unwrap_or(false)
+                })
+                .unwrap_or(false)
+                || infer_vision_support(&remote.id);
+
             let context_window = remote.context_length.unwrap_or(4096);
             let is_free = parsed_input == Some(0.0)
                 && parsed_output == Some(0.0)
@@ -200,6 +248,7 @@ impl CatalogSyncer {
                 }
                 existing.context_window = context_window;
                 existing.supports_json_mode = supports_json;
+                existing.supports_vision = existing.supports_vision || remote_supports_vision;
                 existing.display_name = remote.name;
                 // CORE-422: OpenRouter metadata describes the OpenRouter endpoint,
                 // not necessarily the native provider endpoint this entry routes to
@@ -239,6 +288,7 @@ impl CatalogSyncer {
                     free_tier_rpd: if is_free { Some(200) } else { None },
                     benchmark_pct: None,
                     supports_reasoning: false,
+                    supports_vision: remote_supports_vision,
                     free_tier_eligible: is_free,
                     tool_use_support: if remote_supports_tools {
                         ToolUseSupport::Supported
@@ -336,6 +386,7 @@ pub async fn register_provider_models(
                 free_tier_rpd: None,
                 benchmark_pct: None,
                 supports_reasoning: false,
+                supports_vision: infer_vision_support(model_id),
                 free_tier_eligible: true,
                 task_scores: scores,
             })
@@ -396,6 +447,14 @@ pub fn parse_openrouter_free_model(model: &serde_json::Value) -> Option<ModelEnt
         .unwrap_or(false);
 
     let scores = infer_task_scores(&model_id);
+    let supports_vision = model["architecture"]["input_modalities"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .any(|v| v.as_str().map(|s| s.eq_ignore_ascii_case("image")).unwrap_or(false))
+        })
+        .unwrap_or(false)
+        || infer_vision_support(&model_id);
 
     Some(ModelEntry {
         model_id,
@@ -417,6 +476,7 @@ pub fn parse_openrouter_free_model(model: &serde_json::Value) -> Option<ModelEnt
         free_tier_rpd: Some(200),
         benchmark_pct: None,
         supports_reasoning: false,
+        supports_vision,
         free_tier_eligible: true,
         task_scores: scores,
     })
@@ -702,6 +762,7 @@ mod tests {
                 free_tier_rpd: None,
                 benchmark_pct: None,
                 supports_reasoning: false,
+                supports_vision: false,
                 free_tier_eligible: true,
                 task_scores: TaskScores {
                     chat: 4,

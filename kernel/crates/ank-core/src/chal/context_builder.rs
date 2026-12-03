@@ -227,6 +227,20 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         push_unique("send_to_antigravity");
     }
 
+    // 5.1 CORE-436: Read-only GitHub repository inspection
+    let github_kws = [
+        "github.com",
+        "github",
+        "repositorio",
+        "repo ",
+        "colaborar",
+        "falla",
+        "bug",
+    ];
+    if has_any(&recent_window, &github_kws) {
+        push_unique("inspect_github_repo");
+    }
+
     // 5.5 CORE-420: Directorio de Personas Unificado (ficha por vínculo/nombre).
     // El bloque determinístico del directorio se inyecta en el prompt desde el
     // enclave; acá solo garantizamos que la herramienta esté disponible.
@@ -311,6 +325,7 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
                         "manage_google_calendar" => push_unique("manage_google_calendar"),
                         "manage_whatsapp" => push_unique("manage_whatsapp"),
                         "manage_users" => push_unique("manage_users"),
+                        "inspect_github_repo" => push_unique("inspect_github_repo"),
                         _ => {}
                     }
                 }
@@ -709,6 +724,7 @@ impl CognitiveHAL {
             messages.push(ChatMessage {
                 role: ChatRole::User,
                 content: Some(assembled_context),
+                images: pcb.pending_images.clone(),
                 ..Default::default()
             });
 
@@ -737,6 +753,7 @@ impl CognitiveHAL {
             messages.push(ChatMessage {
                 role: ChatRole::User,
                 content: Some(assembled_context),
+                images: pcb.pending_images.clone(),
                 ..Default::default()
             });
 

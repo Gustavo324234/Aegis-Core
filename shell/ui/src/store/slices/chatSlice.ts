@@ -660,7 +660,7 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
         get().disconnectTrainingStream();
     },
 
-    sendMessage: (prompt, modelOverride, isRetry = false) => {
+    sendMessage: (prompt, modelOverride, isRetry = false, images) => {
         clearPendingRetryTimer();
         const { socket, messages } = get();
         const displayPrompt = prompt.replace(
@@ -670,12 +670,12 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
         const prevAutoCount = isRetry
             ? (get().lastSubmittedPrompt?.autoRetryCount ?? get().pendingRetryPrompt?.autoRetryCount ?? 0) + 1
             : 0;
-        const nextSubmitted = { prompt, displayPrompt, modelOverride, autoRetryCount: prevAutoCount };
+        const nextSubmitted = { prompt, displayPrompt, modelOverride, autoRetryCount: prevAutoCount, images };
 
         if (!socket || socket.readyState !== WebSocket.OPEN) {
             if (!isRetry) {
                 set({
-                    messages: [...messages, { id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, role: 'user', content: displayPrompt, type: 'text', timestamp: Date.now() }],
+                    messages: [...messages, { id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, role: 'user', content: displayPrompt, type: 'text', timestamp: Date.now(), images }],
                     lastSubmittedPrompt: nextSubmitted,
                     pendingRetryPrompt: { ...nextSubmitted, errorMessage: 'Esperando reconexión del chat...' },
                 });
@@ -704,7 +704,7 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
             });
         } else {
             set({
-                messages: [...messages, { id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, role: 'user', content: displayPrompt, type: 'text', timestamp: Date.now() }],
+                messages: [...messages, { id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, role: 'user', content: displayPrompt, type: 'text', timestamp: Date.now(), images }],
                 lastSubmittedPrompt: nextSubmitted,
                 pendingRetryPrompt: null,
             });
@@ -716,6 +716,12 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
             ui_lang: getLanguage(),
         };
         if (modelOverride) payload.model_override = modelOverride;
+        if (images && images.length > 0) {
+            payload.images = images.map(({ mime_type, data_base64 }) => ({
+                mime_type,
+                data_base64,
+            }));
+        }
         socket.send(JSON.stringify(payload));
     },
 
@@ -723,7 +729,7 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
         const pending = get().pendingRetryPrompt;
         if (!pending) return;
         const effectiveOverride = newModelOverride !== undefined ? newModelOverride : pending.modelOverride;
-        get().sendMessage(pending.prompt, effectiveOverride, true);
+        get().sendMessage(pending.prompt, effectiveOverride, true, pending.images);
     },
 
     dismissPendingRetry: () => {

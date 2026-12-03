@@ -169,6 +169,12 @@ pub async fn ws_chat_handler(
     ws.on_upgrade(move |socket| handle_chat(socket, tenant_id, session_key_hash, state))
 }
 
+#[derive(Deserialize, Clone)]
+struct IncomingImage {
+    mime_type: String,
+    data_base64: String,
+}
+
 #[derive(Deserialize)]
 struct ChatAction {
     #[serde(default = "default_action")]
@@ -179,10 +185,55 @@ struct ChatAction {
     model_override: Option<String>,
     #[serde(default)]
     ui_lang: Option<String>,
+    #[serde(default)]
+    images: Vec<IncomingImage>,
 }
 
 fn default_action() -> String {
     "submit".to_string()
+}
+
+const MAX_CHAT_IMAGES_PER_TURN: usize = 4;
+const MAX_CHAT_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+
+/// CORE-439: Valida magic bytes reales de PNG/JPEG/WebP/GIF y normaliza el MIME type.
+fn validate_and_decode_image(img: &IncomingImage) -> Result<(&'static str, &'static str, Vec<u8>), &'static str> {
+    use base64::Engine as _;
+    let raw_b64 = img
+        .data_base64
+        .trim()
+        .split_once("base64,")
+        .map(|(_, rest)| rest)
+        .unwrap_or(img.data_base64.trim());
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(raw_b64)
+        .map_err(|_| "Imagen base64 inválida")?;
+    if bytes.is_empty() || bytes.len() > MAX_CHAT_IMAGE_BYTES {
+        return Err("La imagen supera el límite de 4 MB o está vacía");
+    }
+
+    let detected = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+        ("image/png", "png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        ("image/jpeg", "jpg")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        ("image/webp", "webp")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        ("image/gif", "gif")
+    } else {
+        return Err("Formato de imagen no soportado (usá PNG, JPEG, WebP o GIF)");
+    };
+
+    let claimed = img.mime_type.trim().to_ascii_lowercase();
+    if !claimed.is_empty()
+        && claimed != detected.0
+        && !(claimed == "image/jpg" && detected.0 == "image/jpeg")
+    {
+        return Err("El tipo MIME de la imagen no coincide con su contenido");
+    }
+
+    Ok((detected.0, detected.1, bytes))
 }
 
 /// CORE-FIX (A4): structured error event for the client. `code` is a stable
@@ -502,8 +553,14 @@ async fn handle_chat(
         } else {
             // submit
             let prompt = match action.prompt {
-                Some(p) => p,
-                None => {
+                Some(p) if !p.trim().is_empty() || !action.images.is_empty() => {
+                    if p.trim().is_empty() {
+                        "Analizá esta imagen.".to_string()
+                    } else {
+                        p
+                    }
+                }
+                _ => {
                     let _ = socket
                         .send(Message::Text(error_event(
                             "empty_prompt",
@@ -791,7 +848,58 @@ async fn handle_chat(
             } else {
                 prompt.clone()
             };
+            // CORE-439: Validar y persistir imágenes adjuntas en `.chat_media/` del tenant
+            if action.images.len() > MAX_CHAT_IMAGES_PER_TURN {
+                let _ = socket
+                    .send(Message::Text(error_event(
+                        "too_many_images",
+                        "Podés enviar hasta 4 imágenes por mensaje.",
+                        None,
+                    )))
+                    .await;
+                continue;
+            }
+            let mut pending_images: Vec<ank_core::chal::ImageAttachment> = Vec::new();
+            if !action.images.is_empty() {
+                use base64::Engine as _;
+                let media_dir = state
+                    .config
+                    .data_dir
+                    .join("users")
+                    .join(&tenant_id)
+                    .join("workspace")
+                    .join(".chat_media");
+                let _ = tokio::fs::create_dir_all(&media_dir).await;
+                let mut invalid_reason: Option<&'static str> = None;
+                for img in &action.images {
+                    match validate_and_decode_image(img) {
+                        Ok((mime, ext, bytes)) => {
+                            let media_id = format!("{}.{}", uuid::Uuid::new_v4().simple(), ext);
+                            let _ = tokio::fs::write(media_dir.join(&media_id), &bytes).await;
+                            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                            pending_images.push(ank_core::chal::ImageAttachment {
+                                mime_type: mime.to_string(),
+                                data_base64: b64,
+                                media_id: Some(media_id),
+                            });
+                        }
+                        Err(reason) => {
+                            invalid_reason = Some(reason);
+                            break;
+                        }
+                    }
+                }
+                if let Some(reason) = invalid_reason {
+                    let _ = socket
+                        .send(Message::Text(error_event("invalid_image", reason, None)))
+                        .await;
+                    continue;
+                }
+            }
+
             let mut pcb = PCB::new(tenant_id.clone(), 5, effective_prompt);
+            pcb.requires_vision = !pending_images.is_empty();
+            pcb.pending_images = pending_images;
             pcb.model_pref = pref;
             pcb.tenant_id = Some(tenant_id.clone());
             pcb.session_key = Some(hash.clone());

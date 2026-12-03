@@ -512,6 +512,14 @@ pub struct PCB {
     /// CORE-376: Llamadas a herramientas pendientes de ejecución.
     #[serde(default)]
     pub pending_tool_calls: Vec<ToolCall>,
+
+    /// CORE-439: Indica que el turno actual contiene imágenes y requiere un modelo con `supports_vision`.
+    #[serde(default)]
+    pub requires_vision: bool,
+
+    /// CORE-439: Imágenes adjuntas del turno actual para inyectar en `ChatMessage` al construir el prompt.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_images: Vec<crate::chal::ImageAttachment>,
 }
 
 use std::cmp::Ordering;
@@ -611,6 +619,8 @@ impl PCB {
             model_override: None,
             conversation_id: None,
             pending_tool_calls: Vec::new(),
+            requires_vision: false,
+            pending_images: Vec::new(),
         }
     }
 

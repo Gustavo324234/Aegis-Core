@@ -68,6 +68,9 @@ pub struct ModelEntry {
     /// Whether the model exposes internal reasoning / extended thinking tokens.
     #[serde(default)]
     pub supports_reasoning: bool,
+    /// CORE-438: Whether the model accepts image inputs (multimodal vision).
+    #[serde(default)]
+    pub supports_vision: bool,
     /// CORE-FIX (F): whether this model is usable AT ALL on the provider's free
     /// tier. Some models (e.g. gemini-2.5-pro, gemini-1.5-pro) return HTTP 429
     /// `RESOURCE_EXHAUSTED` with `limit: 0` for free-tier keys — they simply
@@ -190,7 +193,12 @@ impl ModelCatalog {
             "models.yaml is empty — cannot start router"
         );
 
-        let entries = profile.filter(all_entries);
+        let mut entries = profile.filter(all_entries);
+        for e in &mut entries {
+            if !e.supports_vision && crate::router::syncer::infer_vision_support(&e.model_id) {
+                e.supports_vision = true;
+            }
+        }
 
         anyhow::ensure!(
             !entries.is_empty(),

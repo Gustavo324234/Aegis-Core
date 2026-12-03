@@ -132,11 +132,7 @@ export const ConnectionQR: React.FC<{ onClose: () => void }> = ({ onClose }) => 
             <>
               <div className="p-4 bg-white rounded-2xl shadow-inner">
                 <QRCodeSVG
-                  value={
-                    info?.local_url
-                      ? `${info.local_url}${ANDROID_APK_LOCAL_PATH}`
-                      : ANDROID_APK_NIGHTLY_URL
-                  }
+                  value={ANDROID_APK_NIGHTLY_URL}
                   size={192}
                   level="H"
                   includeMargin={false}
@@ -144,26 +140,28 @@ export const ConnectionQR: React.FC<{ onClose: () => void }> = ({ onClose }) => 
               </div>
               <div className="w-full space-y-3">
                 <a
-                  href={info?.local_url ? `${info.local_url}${ANDROID_APK_LOCAL_PATH}` : ANDROID_APK_LOCAL_PATH}
+                  href={ANDROID_APK_NIGHTLY_URL}
                   target="_blank"
                   rel="noreferrer"
                   className="w-full py-2.5 px-4 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
                 >
                   <Download className="w-4 h-4" />
-                  Descargar APK compilado acá (con cleartext)
+                  Descargar APK desde GitHub
                 </a>
-                <a
-                  href={ANDROID_APK_NIGHTLY_URL}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="w-full py-2 px-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white/60 text-[11px] flex items-center justify-center gap-2 transition-colors"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Alternativa: nightly de GitHub
-                </a>
+                {info?.local_url && (
+                  <a
+                    href={`${info.local_url}${ANDROID_APK_LOCAL_PATH}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-full py-2 px-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white/60 text-[11px] flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Alternativa: APK local de este servidor
+                  </a>
+                )}
                 <div className="p-3 bg-white/5 rounded-xl border border-white/10">
                   <p className="text-[11px] text-white/65 leading-snug">
-                    Escaneá el QR desde el celular para bajar el APK de esta PC (misma Wi‑Fi). Si no conecta, abrí <strong className="text-white">/health</strong> en el navegador del teléfono y confirmá la regla de firewall. Las futuras versiones se actualizan desde <strong className="text-white">Ajustes → Buscar Actualizaciones</strong>.
+                    Escaneá el QR desde el celular para descargar el APK oficial desde GitHub Releases. Las futuras versiones se actualizan desde <strong className="text-white">Ajustes → Buscar Actualizaciones</strong>.
                   </p>
                 </div>
               </div>

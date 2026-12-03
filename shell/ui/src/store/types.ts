@@ -83,12 +83,19 @@ export interface RoutingInfo {
     latency_ms: number;
 }
 
+export interface ChatImageAttachment {
+    mime_type: string;
+    data_base64: string;
+    previewUrl?: string;
+}
+
 export interface Message {
     id: string;
     role: 'user' | 'assistant' | 'system';
     content: string;
     type: MessageType;
     timestamp: number;
+    images?: ChatImageAttachment[];
 }
 
 export interface SystemMetrics {
@@ -106,6 +113,7 @@ export interface PendingRetryPrompt {
     retryAfterSecs?: number;
     errorMessage?: string;
     autoRetryCount: number;
+    images?: ChatImageAttachment[];
 }
 
 export interface AegisState {
@@ -200,7 +208,7 @@ export interface AegisState {
     fetchSirenConfig: () => Promise<void>;
     connect: (tenantId: string, sessionKey: string) => Promise<void>;
     disconnect: () => void;
-    sendMessage: (prompt: string, modelOverride?: string | null, isRetry?: boolean) => void;
+    sendMessage: (prompt: string, modelOverride?: string | null, isRetry?: boolean, images?: ChatImageAttachment[]) => void;
     retryPendingMessage: (newModelOverride?: string | null) => void;
     dismissPendingRetry: () => void;
     appendToken: (msgId: string, token: string, type: MessageType) => void;

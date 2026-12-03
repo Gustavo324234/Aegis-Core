@@ -2,9 +2,10 @@ import React, { useRef, useEffect, useLayoutEffect, useState, useCallback, Suspe
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Send, Settings, AlertCircle, Mic, MicOff, Radio, Paperclip, Loader2, LogOut, LayoutDashboard, Volume2, VolumeX, ChevronDown, Check, X, Eraser, ArrowUp, History, RefreshCw } from 'lucide-react';
+import { Send, Settings, AlertCircle, Mic, MicOff, Radio, Paperclip, Image as ImageIcon, Loader2, LogOut, LayoutDashboard, Volume2, VolumeX, ChevronDown, Check, X, Eraser, ArrowUp, History, RefreshCw } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore, Message } from '../store/useAegisStore';
+import type { ChatImageAttachment } from '../store/types';
 import type { PassiveVoiceEventDetail } from '../store/slices/sirenSlice';
 import { AgentBadge } from './AgentBadge';
 import { getLanguage, useTranslation } from '../i18n';
@@ -177,6 +178,58 @@ const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
     );
 };
 
+const MAX_CHAT_IMAGE_SIDE = 1568;
+const MAX_CHAT_IMAGES = 4;
+
+async function resizeImageToAttachment(file: File): Promise<ChatImageAttachment> {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('No se pudo leer la imagen'));
+        reader.readAsDataURL(file);
+    });
+
+    if (file.type === 'image/gif') {
+        const commaIdx = dataUrl.indexOf(',');
+        const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+        return { mime_type: 'image/gif', data_base64: b64, previewUrl: dataUrl };
+    }
+
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Imagen inválida'));
+        el.src = dataUrl;
+    });
+
+    const maxDim = Math.max(img.width, img.height);
+    const scale = maxDim > MAX_CHAT_IMAGE_SIDE ? MAX_CHAT_IMAGE_SIDE / maxDim : 1;
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+        const commaIdx = dataUrl.indexOf(',');
+        return {
+            mime_type: file.type || 'image/png',
+            data_base64: commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl,
+            previewUrl: dataUrl,
+        };
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+    const outMime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+    const outDataUrl = canvas.toDataURL(outMime, 0.88);
+    const commaIdx = outDataUrl.indexOf(',');
+    return {
+        mime_type: outMime,
+        data_base64: commaIdx >= 0 ? outDataUrl.slice(commaIdx + 1) : outDataUrl,
+        previewUrl: outDataUrl,
+    };
+}
+
 const MessageItem: React.FC<{
     message: Message;
     tenantId?: string | null;
@@ -229,6 +282,18 @@ const MessageItem: React.FC<{
                     {isSystem && <Settings className="w-4 h-4" />}
                     {message.type === 'error' && <AlertCircle className="w-4 h-4 inline-block mr-2" />}
                     <div className="min-w-0 w-full text-sm">
+                        {message.images && message.images.length > 0 && (
+                            <div className="flex flex-wrap gap-2 mb-2">
+                                {message.images.map((img, i) => (
+                                    <img
+                                        key={`${message.id}-img-${i}`}
+                                        src={img.previewUrl || `data:${img.mime_type};base64,${img.data_base64}`}
+                                        alt={`Adjunto ${i + 1}`}
+                                        className="max-h-48 max-w-full rounded-lg border border-white/15 object-contain bg-black/30"
+                                    />
+                                ))}
+                            </div>
+                        )}
                         {message.type === 'thought' ? (
                             <p>{cleanContent}</p>
                         ) : (
@@ -341,6 +406,7 @@ const ChatTerminal: React.FC = () => {
     const scrollRef = useRef<HTMLDivElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const imageInputRef = useRef<HTMLInputElement>(null);
     const modelPickerRef = useRef<HTMLDivElement>(null);
     const isAtBottom = useRef(true);
     const scrollAnchorRef = useRef<{ mode: 'prepend' | 'reveal-from-empty'; prevScrollHeight: number; prevScrollTop: number } | null>(null);
@@ -353,6 +419,7 @@ const ChatTerminal: React.FC = () => {
     const thinkingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const processingBannerTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [input, setInput] = useState('');
+    const [pendingImages, setPendingImages] = useState<ChatImageAttachment[]>([]);
     const isLongInput = input.length > 85 || input.includes('\n');
     const [showProcessingBanner, setShowProcessingBanner] = useState(false);
     const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -571,11 +638,11 @@ const ChatTerminal: React.FC = () => {
     }, [showModelPicker]);
 
     const handleSend = () => {
-        if (!input.trim() || useAegisStore.getState().status === 'thinking') return;
+        if ((!input.trim() && pendingImages.length === 0) || useAegisStore.getState().status === 'thinking') return;
 
         // Atajo local: "gracias" suelto se responde al instante sin consumir tokens.
         // Si hay ANY pedido junto al agradecimiento, sigue por el flujo normal.
-        if (isPureThanks(input)) {
+        if (pendingImages.length === 0 && isPureThanks(input)) {
             const now = Date.now();
             const replies = getLanguage() === 'en' ? THANKS_REPLIES_EN : THANKS_REPLIES_ES;
             const reply = replies[now % replies.length];
@@ -594,8 +661,10 @@ const ChatTerminal: React.FC = () => {
             return;
         }
 
-        sendMessage(input, selectedModelId);
+        const imgsToSend = pendingImages.length > 0 ? [...pendingImages] : undefined;
+        sendMessage(input.trim() || 'Analizá esta imagen.', selectedModelId, false, imgsToSend);
         setInput('');
+        setPendingImages([]);
         setTimeout(() => { isAtBottom.current = true; scrollToBottom('auto'); }, 10);
 
         if (thinkingTimeoutRef.current) clearTimeout(thinkingTimeoutRef.current);
@@ -660,8 +729,49 @@ const ChatTerminal: React.FC = () => {
         setVoiceEnabled(!voiceEnabled);
     };
 
+    const addImageFiles = async (files: FileList | File[]) => {
+        const list = Array.from(files).filter((f) => f.type.startsWith('image/'));
+        if (list.length === 0) return;
+        const remaining = Math.max(0, MAX_CHAT_IMAGES - pendingImages.length);
+        const batch = list.slice(0, remaining);
+        if (batch.length === 0) {
+            addSystemMessage('Podés adjuntar hasta 4 imágenes por mensaje.');
+            return;
+        }
+        try {
+            const converted = await Promise.all(batch.map(resizeImageToAttachment));
+            setPendingImages((prev) => [...prev, ...converted].slice(0, MAX_CHAT_IMAGES));
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : 'Error procesando imagen';
+            addSystemMessage(message);
+        } finally {
+            if (imageInputRef.current) imageInputRef.current.value = '';
+        }
+    };
+
+    const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+        const items = e.clipboardData?.items;
+        if (!items) return;
+        const imageFiles: File[] = [];
+        for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            if (item.kind === 'file' && item.type.startsWith('image/')) {
+                const f = item.getAsFile();
+                if (f) imageFiles.push(f);
+            }
+        }
+        if (imageFiles.length > 0) {
+            e.preventDefault();
+            await addImageFiles(imageFiles);
+        }
+    };
+
     const handleFileUpload = async (file: File) => {
         if (!file || !tenantId || !sessionKey) return;
+        if (file.type.startsWith('image/')) {
+            await addImageFiles([file]);
+            return;
+        }
         setIsUploading(true);
         try {
             const formData = new FormData();
@@ -992,6 +1102,27 @@ const ChatTerminal: React.FC = () => {
                         </motion.div>
                     )}
                     <div className={cn("mx-auto relative transition-all duration-200", isLongInput ? "max-w-5xl" : "max-w-4xl")}>
+                        {pendingImages.length > 0 && (
+                            <div className="mb-2 flex flex-wrap gap-2 px-1">
+                                {pendingImages.map((img, idx) => (
+                                    <div key={`pending-img-${idx}`} className="relative group">
+                                        <img
+                                            src={img.previewUrl || `data:${img.mime_type};base64,${img.data_base64}`}
+                                            alt={`Vista previa ${idx + 1}`}
+                                            className="h-16 w-16 rounded-lg object-cover border border-aegis-cyan/40 bg-black/50"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setPendingImages((prev) => prev.filter((_, i) => i !== idx))}
+                                            className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-black border border-white/20 text-white/80 hover:text-white flex items-center justify-center text-[10px]"
+                                            title="Quitar imagen"
+                                        >
+                                            <X className="w-3 h-3" />
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                         <div className={cn(
                             "glass rounded-xl border border-white/10 flex p-2 gap-2 focus-within:border-aegis-cyan/30 transition-all shadow-2xl",
                             isLongInput ? "flex-col items-stretch" : "flex-col sm:flex-row items-stretch sm:items-end"
@@ -1001,7 +1132,8 @@ const ChatTerminal: React.FC = () => {
                                 value={input}
                                 onChange={(e) => setInput(e.target.value)}
                                 onKeyDown={handleKeyPress}
-                                placeholder="Escribí o hablá con tu asistente..."
+                                onPaste={(e) => { void handlePaste(e); }}
+                                placeholder="Escribí, pegá una imagen o hablá con tu asistente..."
                                 className="w-full bg-transparent border-none focus:ring-0 focus:outline-none text-sm py-2 px-3 resize-none max-h-[280px] min-h-[44px] overflow-y-auto leading-relaxed font-mono placeholder:text-white/20"
                                 rows={1}
                             />
@@ -1011,6 +1143,10 @@ const ChatTerminal: React.FC = () => {
                                     ? "border-t border-white/5 pt-1.5 sm:gap-2"
                                     : "sm:pb-0 sm:px-0 sm:flex-nowrap sm:gap-2"
                             )}>
+                                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple className="hidden" ref={imageInputRef} onChange={(e) => { if (e.target.files) void addImageFiles(e.target.files); }} />
+                                <button type="button" onClick={() => imageInputRef.current?.click()} disabled={pendingImages.length >= MAX_CHAT_IMAGES} className={cn("p-2 rounded-lg transition-all", pendingImages.length > 0 ? "bg-aegis-cyan/20 text-aegis-cyan" : "bg-white/5 text-white/40 hover:text-white hover:bg-white/10")} title="Adjuntar imagen (o Ctrl+V)">
+                                    <ImageIcon className="w-5 h-5" />
+                                </button>
                                 <input type="file" className="hidden" ref={fileInputRef} onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFileUpload(f); }} />
                                 <button onClick={() => fileInputRef.current?.click()} disabled={isUploading} className={cn("p-2 rounded-lg transition-all", isUploading ? "text-aegis-cyan animate-pulse" : "bg-white/5 text-white/40 hover:text-white hover:bg-white/10")} title="Adjuntar archivo">
                                     {isUploading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Paperclip className="w-5 h-5" />}
@@ -1133,7 +1269,7 @@ const ChatTerminal: React.FC = () => {
                                         </div>
                                     )}
                                 </div>
-                                <button onClick={handleSend} disabled={!input.trim() || status === 'thinking'} className={cn("p-2 rounded-lg transition-all", input.trim() ? "bg-aegis-cyan text-black hover:scale-105" : "bg-white/5 text-white/20")}>
+                                <button onClick={handleSend} disabled={(!input.trim() && pendingImages.length === 0) || status === 'thinking'} className={cn("p-2 rounded-lg transition-all", (input.trim() || pendingImages.length > 0) ? "bg-aegis-cyan text-black hover:scale-105" : "bg-white/5 text-white/20")}>
                                     <Send className="w-5 h-5" />
                                 </button>
                             </div>

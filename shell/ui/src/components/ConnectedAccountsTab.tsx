@@ -109,6 +109,11 @@ const ConnectedAccountsTab: React.FC<{
     if (typeof window === 'undefined') return '/api/oauth/google/callback';
     return `${window.location.origin}${apiBase}/api/oauth/google/callback`;
   }, [apiBase]);
+  const defaultSpotifyRedirectUri = useMemo(() => {
+    if (typeof window === 'undefined') return 'http://127.0.0.1:8090/api/oauth/spotify/callback';
+    const origin = window.location.origin.replace(/^http:\/\/localhost(?=(:|\/|$))/, 'http://127.0.0.1');
+    return `${origin}${apiBase}/api/oauth/spotify/callback`;
+  }, [apiBase]);
 
   const headers = useMemo(
     () => ({
@@ -129,6 +134,12 @@ const ConnectedAccountsTab: React.FC<{
   const [includeExtraScopes, setIncludeExtraScopes] = useState(false);
   const [savingGoogleConfig, setSavingGoogleConfig] = useState(false);
   const [startingGoogleOAuth, setStartingGoogleOAuth] = useState(false);
+  const [startingSpotifyOAuth, setStartingSpotifyOAuth] = useState(false);
+  const [showSpotifyConfig, setShowSpotifyConfig] = useState(false);
+  const [spotifyClientIdInput, setSpotifyClientIdInput] = useState('');
+  const [spotifyRedirectUriInput, setSpotifyRedirectUriInput] = useState('');
+  const [savingSpotifyConfig, setSavingSpotifyConfig] = useState(false);
+  const [copiedSpotifyRedirect, setCopiedSpotifyRedirect] = useState(false);
   const [fallbackAuthUrl, setFallbackAuthUrl] = useState<string | null>(null);
   const [copiedRedirect, setCopiedRedirect] = useState(false);
   const googleConfigInitRef = useRef(false);
@@ -165,6 +176,11 @@ const ConnectedAccountsTab: React.FC<{
             setShowGoogleConfig(true);
           }
           googleConfigInitRef.current = true;
+        }
+        const sp = data.spotify;
+        if (sp) {
+          setSpotifyClientIdInput((prev) => prev || sp.client_id || '');
+          setSpotifyRedirectUriInput((prev) => prev || sp.redirect_uri || '');
         }
       }
     } catch {
@@ -208,6 +224,7 @@ const ConnectedAccountsTab: React.FC<{
         oauthPopupTimerRef.current = null;
       }
       setStartingGoogleOAuth(false);
+      setStartingSpotifyOAuth(false);
       setFallbackAuthUrl(null);
       if (payload.success) {
         setOauthBanner({
@@ -379,6 +396,102 @@ const ConnectedAccountsTab: React.FC<{
       setOauthBanner({
         type: 'err',
         text: err instanceof Error ? err.message : 'No se pudo iniciar Google OAuth.',
+      });
+    }
+  };
+
+  const effectiveSpotifyRedirectUri =
+    spotifyRedirectUriInput.trim() || oauthStatus.spotify?.redirect_uri || defaultSpotifyRedirectUri;
+
+  const handleCopySpotifyRedirect = async () => {
+    try {
+      await navigator.clipboard.writeText(effectiveSpotifyRedirectUri);
+      setCopiedSpotifyRedirect(true);
+      setTimeout(() => setCopiedSpotifyRedirect(false), 1800);
+    } catch {
+      // Clipboard API may be unavailable on plain HTTP LAN origins
+    }
+  };
+
+  const handleSaveSpotifyConfig = async () => {
+    setSavingSpotifyConfig(true);
+    setOauthBanner(null);
+    try {
+      const clientId = spotifyClientIdInput.trim() || oauthStatus.spotify?.client_id || '';
+      const res = await fetch(`${apiBase}/api/oauth/spotify/config`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: clientId,
+          redirect_uri: spotifyRedirectUriInput.trim() || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      await fetchOAuthStatus();
+      setOauthBanner({ type: 'ok', text: 'Configuración de Spotify OAuth guardada.' });
+    } catch (err) {
+      setOauthBanner({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Error guardando la configuración de Spotify OAuth.',
+      });
+    } finally {
+      setSavingSpotifyConfig(false);
+    }
+  };
+
+  const handleConnectSpotify = async () => {
+    setStartingSpotifyOAuth(true);
+    setOauthBanner(null);
+    setFallbackAuthUrl(null);
+    try {
+      const res = await fetch(`${apiBase}/api/oauth/spotify/start`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          redirect_uri: effectiveSpotifyRedirectUri,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      const authUrl: string = data.auth_url;
+      const popup = window.open(
+        authUrl,
+        'aegis-spotify-oauth',
+        'width=540,height=680,menubar=no,toolbar=no,location=yes',
+      );
+      if (!popup) {
+        setFallbackAuthUrl(authUrl);
+        setStartingSpotifyOAuth(false);
+        setOauthBanner({
+          type: 'err',
+          text: 'El navegador bloqueó la ventana emergente. Abrí el enlace manual abajo para autorizar Spotify.',
+        });
+        return;
+      }
+
+      if (oauthPopupTimerRef.current) {
+        window.clearInterval(oauthPopupTimerRef.current);
+      }
+      oauthPopupTimerRef.current = window.setInterval(() => {
+        fetchOAuthStatus();
+        if (popup.closed) {
+          if (oauthPopupTimerRef.current) {
+            window.clearInterval(oauthPopupTimerRef.current);
+            oauthPopupTimerRef.current = null;
+          }
+          setStartingSpotifyOAuth(false);
+        }
+      }, 1500);
+    } catch (err) {
+      setStartingSpotifyOAuth(false);
+      setOauthBanner({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'No se pudo iniciar Spotify OAuth.',
       });
     }
   };
@@ -712,15 +825,24 @@ const ConnectedAccountsTab: React.FC<{
                         Desconectar
                       </button>
                     </>
-                  ) : (
+                  ) : google?.client_configured ? (
                     <button
                       type="button"
                       onClick={handleConnectGoogle}
-                      disabled={startingGoogleOAuth || !google?.client_configured}
+                      disabled={startingGoogleOAuth}
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-aegis-cyan text-black font-bold text-[11px] font-mono hover:opacity-90 transition-opacity disabled:opacity-40"
                     >
                       {startingGoogleOAuth ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Chrome className="w-3.5 h-3.5" />}
                       Conectar Google
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowGoogleConfig(true)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-aegis-cyan/15 hover:bg-aegis-cyan/25 border border-aegis-cyan/40 text-aegis-cyan font-bold text-[11px] font-mono transition-colors"
+                    >
+                      <Key className="w-3.5 h-3.5" />
+                      Configurar Google
                     </button>
                   )}
                 </div>
@@ -837,41 +959,142 @@ const ConnectedAccountsTab: React.FC<{
             </div>
 
             {/* Spotify Card */}
-            <div className="flex items-center justify-between p-4 bg-white/[0.03] border border-white/10 rounded-xl gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="p-2 rounded-lg bg-white/5 shrink-0">
-                  <Music2 className="w-5 h-5 text-green-400" />
+            <div className="p-4 bg-white/[0.03] border border-white/10 rounded-xl space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2 rounded-lg bg-white/5 shrink-0">
+                    <Music2 className="w-5 h-5 text-green-400" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-sm font-mono font-bold text-white/90">Spotify</p>
+                      {spotify?.connected ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono bg-green-500/10 border border-green-500/30 text-green-400">
+                          <CheckCircle className="w-3 h-3" />
+                          Conectado
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-white/5 border border-white/10 text-white/40">
+                          Desconectado
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] font-mono text-white/40 truncate mt-0.5">
+                      {spotify?.connected
+                        ? spotify.email || 'Cuenta vinculada (PKCE activo)'
+                        : 'Listo para vincular vía OAuth PKCE desde Web o App Móvil'}
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-mono font-bold text-white/90">Spotify</p>
-                  <p className="text-[11px] font-mono text-white/40 truncate">
-                    {spotify?.connected
-                      ? spotify.email || 'Conectado vía Orion Connect'
-                      : 'Desconectado (se vincula desde Orion Connect / app móvil)'}
-                  </p>
-                </div>
-              </div>
-              {spotify?.connected ? (
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono bg-green-500/10 border border-green-500/30 text-green-400">
-                    <CheckCircle className="w-3 h-3" />
-                    Conectado
-                  </span>
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
                   <button
                     type="button"
-                    onClick={() => handleDisconnectOAuth('spotify')}
-                    className="p-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-red-400 transition-colors"
-                    title="Desconectar Spotify"
+                    onClick={() => setShowSpotifyConfig((v) => !v)}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-mono text-white/70 transition-colors"
                   >
-                    <Unplug className="w-3.5 h-3.5" />
+                    <Key className="w-3.5 h-3.5 text-green-400" />
+                    Redirect URI
+                    {showSpotifyConfig ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                   </button>
+                  {spotify?.connected ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleConnectSpotify}
+                        disabled={startingSpotifyOAuth}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-green-500/10 hover:bg-green-500/20 border border-green-500/30 text-[11px] font-mono text-green-300 transition-colors disabled:opacity-50"
+                      >
+                        {startingSpotifyOAuth ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                        Reautorizar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDisconnectOAuth('spotify')}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-[11px] font-mono text-red-400 transition-colors"
+                        title="Desconectar Spotify"
+                      >
+                        <Unplug className="w-3.5 h-3.5" />
+                        Desconectar
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleConnectSpotify}
+                      disabled={startingSpotifyOAuth}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-green-500 text-black font-bold text-[11px] font-mono hover:opacity-90 transition-opacity disabled:opacity-40"
+                    >
+                      {startingSpotifyOAuth ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Music2 className="w-3.5 h-3.5" />}
+                      Conectar Spotify
+                    </button>
+                  )}
                 </div>
-              ) : (
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-white/5 border border-white/10 text-white/30 shrink-0">
-                  Desconectado
-                </span>
+              </div>
+
+              {showSpotifyConfig && (
+                <div className="pt-3 border-t border-white/10 space-y-3">
+                  <div className="p-3 rounded-xl bg-black/40 border border-white/10 space-y-2">
+                    <p className="text-[11px] font-mono text-white/60 leading-relaxed">
+                      Spotify exige <code className="text-white">127.0.0.1</code> (no <code className="text-white">localhost</code>). Agregá exactamente esta Redirect URI en tu Spotify Developer Dashboard:
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <code className="flex-1 text-[11px] font-mono text-green-400 bg-black/60 border border-white/10 rounded-lg px-2.5 py-1.5 break-all">
+                        {effectiveSpotifyRedirectUri}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={handleCopySpotifyRedirect}
+                        className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-mono text-white/80 flex items-center gap-1 shrink-0"
+                      >
+                        {copiedSpotifyRedirect ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedSpotifyRedirect ? 'Copiado' : 'Copiar'}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-mono text-white/60">Client ID (opcional, sobrescribe el default)</label>
+                      <input
+                        type="text"
+                        value={spotifyClientIdInput}
+                        onChange={(e) => setSpotifyClientIdInput(e.target.value)}
+                        placeholder={oauthStatus.spotify?.client_id || 'Spotify Client ID'}
+                        className="w-full bg-black/50 border border-white/15 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder:text-white/25 focus:outline-none focus:border-green-400/50"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-mono text-white/60">Redirect URI personalizada</label>
+                      <input
+                        type="text"
+                        value={spotifyRedirectUriInput}
+                        onChange={(e) => setSpotifyRedirectUriInput(e.target.value)}
+                        placeholder={defaultSpotifyRedirectUri}
+                        className="w-full bg-black/50 border border-white/15 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder:text-white/25 focus:outline-none focus:border-green-400/50"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleSaveSpotifyConfig}
+                      disabled={savingSpotifyConfig}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-green-500 text-black font-bold text-[11px] font-mono hover:opacity-90 transition-opacity disabled:opacity-50"
+                    >
+                      {savingSpotifyConfig && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      Guardar configuración
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
+            {typeof window !== 'undefined' &&
+              window.location.protocol === 'http:' &&
+              /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(window.location.hostname) && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] font-mono text-amber-200/90 leading-relaxed">
+                  <strong>Nota sobre IP LAN HTTP:</strong> Google OAuth rechaza Redirect URIs con IPs privadas en HTTP. Si estás en el navegador del celular, vinculá Google desde{' '}
+                  <code className="text-white">http://localhost:8090</code> en tu PC o usá el botón nativo en la app móvil.
+                </div>
+              )}
           </div>
         )}
       </div>

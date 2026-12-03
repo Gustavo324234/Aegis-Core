@@ -1,6 +1,8 @@
 use crate::{citadel::CitadelAuthenticated, error::AegisHttpError, state::AppState};
 use axum::{
-    extract::{Query, State},
+    extract::{Path as AxumPath, Query, State},
+    http::{header, StatusCode},
+    response::IntoResponse,
     routing::{get, post},
     Json, Router,
 };
@@ -17,6 +19,7 @@ pub fn router() -> Router<AppState> {
             get(get_chat_ui_state).patch(update_chat_ui_state),
         )
         .route("/visual-clear", post(visual_clear_chat))
+        .route("/media/:id", get(get_chat_media))
 }
 
 #[derive(Deserialize)]
@@ -392,6 +395,46 @@ async fn clear_agent_traces(
     })?;
 
     Ok(Json(json!({ "success": true })))
+}
+
+// ── GET /api/chat/media/:id (CORE-439) ──────────────────────────────────────
+
+fn is_valid_media_filename(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 80
+        && !id.contains("..")
+        && !id.contains('/')
+        && !id.contains('\\')
+        && id.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+}
+
+async fn get_chat_media(
+    State(state): State<AppState>,
+    auth: CitadelAuthenticated,
+    AxumPath(id): AxumPath<String>,
+) -> Result<impl IntoResponse, AegisHttpError> {
+    if !is_valid_media_filename(&id) {
+        return Err(AegisHttpError::BadRequest("Invalid media id".into()));
+    }
+    let path = tenant_workspace_dir(&state, &auth.tenant_id)
+        .join(".chat_media")
+        .join(&id);
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|_| AegisHttpError::NotFound("Media not found".into()))?;
+    let content_type = match path.extension().and_then(|e| e.to_str()) {
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ => "application/octet-stream",
+    };
+    Ok((
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, content_type)],
+        bytes,
+    ))
 }
 
 #[cfg(test)]

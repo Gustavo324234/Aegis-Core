@@ -26,6 +26,7 @@ import {
   consumePendingVoiceCommand,
 } from '@/services/aegisAssistantNative';
 import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import ModeSelector from '@/components/ModeSelector';
 import ChatBubble from '@/components/ChatBubble';
@@ -57,6 +58,7 @@ export default function ChatScreen() {
   const t = TRANSLATIONS[language];
 
   const [inputText, setInputText] = useState('');
+  const [pendingImages, setPendingImages] = useState<Array<{ mime_type: string; data_base64: string; name?: string }>>([]);
   const [isListening, setIsListening] = useState(false);
   const [sirenEngine, setSirenEngine] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -155,10 +157,16 @@ export default function ChatScreen() {
   }, [messages.length, messages]);
 
   const handleSendMessage = async (customText?: string) => {
-    const textToSend = customText || inputText.trim();
+    const textToSend = customText || inputText.trim() || (pendingImages.length > 0 ? 'Analizá esta imagen.' : '');
     if (!textToSend || isStreaming) return;
     
-    if (!customText) setInputText('');
+    const imagesToSend = !customText && pendingImages.length > 0
+      ? pendingImages.map(({ mime_type, data_base64 }) => ({ mime_type, data_base64 }))
+      : undefined;
+    if (!customText) {
+      setInputText('');
+      setPendingImages([]);
+    }
     clearError();
     
     if (mode === 'cloud') {
@@ -200,7 +208,7 @@ export default function ChatScreen() {
       addUserMessage(textToSend);
       startAssistantMessage();
       try {
-        bffClient.sendChatMessage(wsRef.current!, textToSend);
+        bffClient.sendChatMessage(wsRef.current!, textToSend, 'chat', imagesToSend);
       } catch (e: any) {
         setError(e.message || 'Failed to send message');
       }
@@ -286,6 +294,20 @@ export default function ChatScreen() {
 
       setIsUploading(true);
       const asset = result.assets[0];
+      if (asset.mimeType?.startsWith('image/') && mode !== 'cloud') {
+        if (pendingImages.length >= 4) {
+          Alert.alert('Límite', 'Podés adjuntar hasta 4 imágenes por mensaje.');
+          return;
+        }
+        const b64 = await FileSystem.readAsStringAsync(asset.uri, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        setPendingImages((prev) => [
+          ...prev,
+          { mime_type: asset.mimeType || 'image/jpeg', data_base64: b64, name: asset.name },
+        ]);
+        return;
+      }
       
       const formData = new FormData();
       formData.append('tenant_id', tenantId!);
@@ -392,6 +414,22 @@ export default function ChatScreen() {
       )}
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}>
+        {pendingImages.length > 0 && (
+          <View style={styles.imageStrip}>
+            {pendingImages.map((img, idx) => (
+              <TouchableOpacity
+                key={`img-${idx}`}
+                style={styles.imageChip}
+                onPress={() => setPendingImages((prev) => prev.filter((_, i) => i !== idx))}
+              >
+                <Ionicons name="image-outline" size={14} color="#00E5CC" />
+                <Text style={styles.imageChipText} numberOfLines={1}>
+                  {img.name || `Imagen ${idx + 1}`} ×
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
         <View style={styles.inputContainer}>
           <TouchableOpacity style={styles.actionButton} onPress={handlePickDocument} disabled={isUploading}>
             {isUploading ? <ActivityIndicator size="small" color="#00E5CC" /> : <Ionicons name="add-circle-outline" size={24} color="#00E5CC" />}
@@ -410,9 +448,9 @@ export default function ChatScreen() {
           />
           
           <TouchableOpacity
-            style={[styles.sendButton, (!inputText.trim() || isStreaming) && styles.sendButtonDisabled]}
+            style={[styles.sendButton, ((!inputText.trim() && pendingImages.length === 0) || isStreaming) && styles.sendButtonDisabled]}
             onPress={() => handleSendMessage()}
-            disabled={!inputText.trim() || isStreaming}
+            disabled={(!inputText.trim() && pendingImages.length === 0) || isStreaming}
           >
             {isStreaming ? <ActivityIndicator size="small" color="#000" /> : <Ionicons name="send" size={18} color="#000" />}
           </TouchableOpacity>
@@ -443,6 +481,9 @@ const styles = StyleSheet.create({
   errorBanner: { backgroundColor: 'rgba(255, 0, 0, 0.1)', padding: 8, alignItems: 'center' },
   errorText: { color: '#FF4444', fontSize: 12 },
   inputContainer: { flexDirection: 'row', padding: 10, backgroundColor: '#0A0A0A', borderTopWidth: 1, borderTopColor: '#1A1A1A', alignItems: 'center' },
+  imageStrip: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: '#0A0A0A', borderTopWidth: 1, borderTopColor: '#1A1A1A' },
+  imageChip: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0, 229, 204, 0.12)', borderColor: 'rgba(0, 229, 204, 0.35)', borderWidth: 1, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4, maxWidth: 160 },
+  imageChipText: { color: '#00E5CC', fontSize: 11 },
   actionButton: { padding: 8, position: 'relative' },
   input: { flex: 1, backgroundColor: '#111', borderRadius: 20, paddingHorizontal: 16, paddingVertical: 8, marginRight: 8, color: '#FFF', fontSize: 15, maxHeight: 100 },
   sendButton: { backgroundColor: '#00E5CC', width: 40, height: 40, borderRadius: 20, justifyContent: 'center', alignItems: 'center' },
