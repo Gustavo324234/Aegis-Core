@@ -450,8 +450,11 @@ pub fn parse_openrouter_free_model(model: &serde_json::Value) -> Option<ModelEnt
     let supports_vision = model["architecture"]["input_modalities"]
         .as_array()
         .map(|arr| {
-            arr.iter()
-                .any(|v| v.as_str().map(|s| s.eq_ignore_ascii_case("image")).unwrap_or(false))
+            arr.iter().any(|v| {
+                v.as_str()
+                    .map(|s| s.eq_ignore_ascii_case("image"))
+                    .unwrap_or(false)
+            })
         })
         .unwrap_or(false)
         || infer_vision_support(&model_id);

@@ -405,7 +405,8 @@ fn is_valid_media_filename(id: &str) -> bool {
         && !id.contains("..")
         && !id.contains('/')
         && !id.contains('\\')
-        && id.chars()
+        && id
+            .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
 }
 

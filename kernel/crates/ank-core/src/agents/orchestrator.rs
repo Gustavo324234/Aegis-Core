@@ -2063,7 +2063,10 @@ fn sanitize_role_label(raw: &str, max_chars: usize) -> String {
     if count <= max_chars {
         first_line.to_string()
     } else {
-        let truncated: String = first_line.chars().take(max_chars.saturating_sub(1)).collect();
+        let truncated: String = first_line
+            .chars()
+            .take(max_chars.saturating_sub(1))
+            .collect();
         format!("{}…", truncated.trim_end())
     }
 }

@@ -197,7 +197,9 @@ const MAX_CHAT_IMAGES_PER_TURN: usize = 4;
 const MAX_CHAT_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 
 /// CORE-439: Valida magic bytes reales de PNG/JPEG/WebP/GIF y normaliza el MIME type.
-fn validate_and_decode_image(img: &IncomingImage) -> Result<(&'static str, &'static str, Vec<u8>), &'static str> {
+fn validate_and_decode_image(
+    img: &IncomingImage,
+) -> Result<(&'static str, &'static str, Vec<u8>), &'static str> {
     use base64::Engine as _;
     let raw_b64 = img
         .data_base64

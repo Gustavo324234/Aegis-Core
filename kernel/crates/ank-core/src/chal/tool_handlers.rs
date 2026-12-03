@@ -173,7 +173,9 @@ impl CognitiveHAL {
                         let role_str = args["role"].as_str().unwrap_or("").to_string();
                         // CORE-436: Si el LLM puso instrucciones largas en `role` con `scope` vacío,
                         // moverlas a `scope` y mantener un label corto (<= 48 chars) para el rol.
-                        if scope.trim().is_empty() && (role_str.chars().count() > 64 || role_str.contains('\n')) {
+                        if scope.trim().is_empty()
+                            && (role_str.chars().count() > 64 || role_str.contains('\n'))
+                        {
                             scope = role_str.clone();
                         }
                         let short_label = |s: &str| -> String {
@@ -668,7 +670,10 @@ impl CognitiveHAL {
                         if resp.status().is_success() {
                             if let Ok(text) = resp.text().await {
                                 let preview: String = text.chars().take(4000).collect();
-                                files.insert(clean_path.to_string(), serde_json::Value::String(preview));
+                                files.insert(
+                                    clean_path.to_string(),
+                                    serde_json::Value::String(preview),
+                                );
                             }
                         }
                     }

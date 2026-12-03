@@ -468,7 +468,11 @@ fn render_callback_html_for(
 
     let color = if success { "#10b981" } else { "#f87171" };
     let icon = if success { "✓" } else { "✕" };
-    let provider_label = if provider == "spotify" { "Spotify" } else { "Google" };
+    let provider_label = if provider == "spotify" {
+        "Spotify"
+    } else {
+        "Google"
+    };
 
     Html(format!(
         r#"<!DOCTYPE html>

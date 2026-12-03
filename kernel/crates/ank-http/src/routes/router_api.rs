@@ -220,9 +220,9 @@ async fn add_global_key(
     let normalized_provider = ank_core::router::normalize_provider_id(provider_raw);
     let detected_free = match req.is_free_tier {
         Some(v) => v,
-        None if normalized_provider == "openrouter" => {
-            detect_openrouter_is_free_tier(&api_key).await.unwrap_or(false)
-        }
+        None if normalized_provider == "openrouter" => detect_openrouter_is_free_tier(&api_key)
+            .await
+            .unwrap_or(false),
         None => false,
     };
 
@@ -371,9 +371,9 @@ async fn add_tenant_key(
     let normalized_provider = ank_core::router::normalize_provider_id(provider_raw);
     let detected_free = match req.is_free_tier {
         Some(v) => v,
-        None if normalized_provider == "openrouter" => {
-            detect_openrouter_is_free_tier(&api_key).await.unwrap_or(false)
-        }
+        None if normalized_provider == "openrouter" => detect_openrouter_is_free_tier(&api_key)
+            .await
+            .unwrap_or(false),
         None => false,
     };
 
