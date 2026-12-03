@@ -4,12 +4,12 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, Mutex, Notify};
 use tracing::{info, warn};
 
 const MAX_STDERR_LINES: usize = 40;
@@ -32,6 +32,8 @@ struct WorkerHandle {
     pending: PendingRequests,
     recent_stderr: Arc<Mutex<VecDeque<String>>>,
     alive: Arc<AtomicBool>,
+    transient_err_count: Arc<AtomicUsize>,
+    transient_err_notify: Arc<Notify>,
 }
 
 /// CORE-384 / CORE-403: Runner que conecta `AgentOrchestrator` con
@@ -275,14 +277,26 @@ impl AntigravityRunner {
         let pending: PendingRequests = Arc::new(Mutex::new(HashMap::new()));
         let recent_stderr = Arc::new(Mutex::new(VecDeque::with_capacity(MAX_STDERR_LINES)));
         let alive = Arc::new(AtomicBool::new(true));
+        let transient_err_count = Arc::new(AtomicUsize::new(0));
+        let transient_err_notify = Arc::new(Notify::new());
 
         let stderr_buf = Arc::clone(&recent_stderr);
+        let stderr_err_count = Arc::clone(&transient_err_count);
+        let stderr_err_notify = Arc::clone(&transient_err_notify);
         tokio::spawn(async move {
             let mut err_lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = err_lines.next_line().await {
                 let trimmed = line.trim();
                 if !trimmed.is_empty() {
                     warn!(target: "antigravity_worker_stderr", "[agy_worker stderr] {}", trimmed);
+                    if trimmed.contains("Error 503")
+                        || trimmed.contains("Status: UNAVAILABLE")
+                        || trimmed.contains("HTTP 503")
+                        || trimmed.contains("HTTP 429")
+                    {
+                        stderr_err_count.fetch_add(1, Ordering::SeqCst);
+                        stderr_err_notify.notify_waiters();
+                    }
                 }
                 let mut q = stderr_buf.lock().await;
                 if q.len() >= MAX_STDERR_LINES {
@@ -349,6 +363,8 @@ impl AntigravityRunner {
             pending,
             recent_stderr,
             alive,
+            transient_err_count,
+            transient_err_notify,
         })
     }
 
@@ -432,6 +448,13 @@ impl AntigravityRunner {
         }
 
         Ok(rx)
+    }
+
+    async fn send_cancel(&self, handle: &WorkerHandle, req_id: &str) {
+        let line = json!({ "id": req_id, "cmd": "cancel" }).to_string() + "\n";
+        let mut stdin = handle.stdin.lock().await;
+        let _ = stdin.write_all(line.as_bytes()).await;
+        let _ = stdin.flush().await;
     }
 
     /// Apaga limpiamente el subproceso `agy_worker.py` (CORE-403).
@@ -585,12 +608,32 @@ impl AntigravityRunner {
             "allow_write": true,
         });
 
+        let baseline_err_count = handle.transient_err_count.load(Ordering::SeqCst);
         let mut rx = self.send_request(&handle, &req_id, payload).await?;
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(300);
         let mut accumulated_tokens = String::new();
 
         loop {
-            let next_ev = tokio::time::timeout_at(deadline, rx.recv()).await;
+            let next_ev = tokio::select! {
+                res = tokio::time::timeout_at(deadline, rx.recv()) => res,
+                _ = handle.transient_err_notify.notified(), if accumulated_tokens.is_empty() => {
+                    let delta = handle
+                        .transient_err_count
+                        .load(Ordering::SeqCst)
+                        .saturating_sub(baseline_err_count);
+                    if delta >= 2 {
+                        handle.pending.lock().await.remove(&req_id);
+                        let _ = self
+                            .send_cancel(&handle, &req_id)
+                            .await;
+                        anyhow::bail!(
+                            "Antigravity SDK proveedor 503/429 persistente ({} reintentos) — activando fallback CMR",
+                            delta
+                        );
+                    }
+                    continue;
+                }
+            };
             let ev = match next_ev {
                 Ok(Some(ev)) => ev,
                 Ok(None) => {

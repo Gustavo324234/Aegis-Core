@@ -355,8 +355,6 @@
 |---|---|---|---|---|---|
 | CORE-420 | feat | Directorio de Personas Unificado (registro único, lookup por vínculo y campos tipados) | 🚧 In Progress | Alta | Kernel Engineer + Shell Engineer + AI Architect |
 
----
-
 ## EPIC 65 — Cierre de QA del Sandbox y App Móvil
 
 | ID | Tipo | Título | Estado | Prioridad | Asignado a |
@@ -367,14 +365,23 @@
 | CORE-424 | fix | Acceso remoto real desde la app / Aegis Connect (QA-10) | 🚧 In Progress | Alta | Kernel Engineer + Shell Engineer + DevOps |
 | CORE-425 | fix | APK Android con HTTP claro habilitado y errores de login accionables (QA-13) | 🚧 In Progress | Crítica | Shell Engineer + DevOps |
 | CORE-426 | chore | Regla de Firewall de Windows para el sandbox LAN (QA-11) | 🚧 In Progress | Alta | DevOps + Usuario (aprobación UAC) |
-| CORE-427 | fix | Cierre de QA en vivo del sandbox: prompt, owner keys, agradecimientos y accesos (QA-3/4/6/7/8/9) | ✅ Done | Alta | Kernel Engineer + Shell Engineer |
-| CORE-428 | chore | Blindar `.gitignore` contra chats, tenants, keys y snapshots de QA | ✅ Done | Alta | DevOps |
+| CORE-427 | fix | Cierre de QA en vivo del sandbox — prompt, owner keys, agradecimientos y accesos de cuenta/app (QA-3, QA-4, QA-6, QA-7, QA-8, QA-9) | ✅ Done | Alta | Kernel Engineer + Shell Engineer |
+| CORE-428 | chore | Blindar `.gitignore` contra datos sensibles del sandbox y QA | ✅ Done | Alta | DevOps |
 | CORE-429 | fix | Reparar CI de UI (Node 22 y mocks deterministas de TTS neural) | ✅ Done | Alta | Shell Engineer + DevOps |
 | CORE-430 | feat | Backup y restore de la memoria del sandbox | 🚧 In Progress | Media | Sandbox Engineer + DevOps |
-| CORE-431 | fix | Evitar el auto-reinicio del micrófono al detenerlo desde la UI | 🚧 In Progress | Alta | Shell Engineer + Kernel Engineer |
+| CORE-431 | fix | El botón de detener micrófono se auto-reinicia en la UI | 🚧 In Progress | Alta | Shell Engineer + Kernel Engineer |
 | CORE-433 | feat | Vista de calendario / agenda para recordatorios | 🚧 In Progress | Media | Shell Engineer + Product Owner |
 
----
+## EPIC 66 — Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores
+
+| ID | Tipo | Título | Estado | Prioridad | Asignado a |
+|---|---|---|---|---|---|
+| CORE-434 | fix | Pulido responsive móvil, accesibilidad e i18n en `LoginScreen` (QA-16, QA-17) | 🚧 In Progress | Media | Shell Engineer |
+| CORE-435 | fix | Resiliencia de supervisores: failover en `iteration >= 1`, fast-fail 503 en Antigravity SDK y cancelación de hijos (QA-20) | 🚧 In Progress | Alta | Kernel Engineer + AI Architect |
+| CORE-436 | feat | Inspección read-only de repositorios GitHub sin `git clone` intrusivo y límite de `role` en `spawn_agent` (QA-19) | 🚧 In Progress | Alta | Kernel Engineer + AI Architect |
+| CORE-437 | feat | OAuth unificado Web + App Móvil (PKCE) para Spotify y Google sin deadlocks (QA-18) | 🚧 In Progress | Alta | Kernel Engineer + Shell Engineer |
+| CORE-438 | feat | Catálogo 2026 con `supports_vision`, autodetección de tier Paid/Free y priorización de modelos conversacionales potentes (QA-21A) | 🚧 In Progress | Alta | Kernel Engineer + AI Architect + Shell Engineer |
+| CORE-439 | feat | Pipeline multimodal end-to-end para imágenes en Chat Web, App Móvil, WebSocket y CHAL (QA-21B) | 🚧 In Progress | Alta | Kernel Engineer + Shell Engineer + AI Architect |
 
 ## Governance & Tooling
 

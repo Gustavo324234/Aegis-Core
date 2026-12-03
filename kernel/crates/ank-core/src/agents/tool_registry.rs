@@ -128,6 +128,7 @@ impl ToolRegistry {
                 Self::manage_google_calendar(),
                 Self::manage_whatsapp(),
                 Self::manage_users(),
+                Self::inspect_github_repo(),
             ],
             AgentRole::ProjectSupervisor { .. } | AgentRole::Supervisor { .. } => {
                 vec![
@@ -142,6 +143,7 @@ impl ToolRegistry {
                     Self::list_files(),
                     Self::execute_command(),
                     Self::web_search(),
+                    Self::inspect_github_repo(),
                 ]
             }
             AgentRole::Specialist { .. } => vec![
@@ -1108,6 +1110,28 @@ impl ToolRegistry {
             }),
         }
     }
+
+    fn inspect_github_repo() -> ToolDefinition {
+        ToolDefinition {
+            name: "inspect_github_repo",
+            description: "Read-only inspection of a GitHub repository via HTTPS API (metadata, file tree sample, README and optionally requested files) WITHOUT cloning or writing to disk. Use this whenever the user asks to review, analyze, or give an opinion on a GitHub repository.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "repo": {
+                        "type": "string",
+                        "description": "GitHub repository URL (e.g. 'https://github.com/owner/repo') or 'owner/repo' slug."
+                    },
+                    "paths": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional list of up to 5 relative file paths to fetch (e.g. ['README.md', 'Cargo.toml', 'package.json']). Defaults to ['README.md']."
+                    }
+                },
+                "required": ["repo"]
+            }),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1144,8 +1168,8 @@ mod tests {
             scope: "kernel modules".into(),
         };
         let tools = ToolRegistry::tools_for(&role, &ProviderKind::OpenAI);
-        // CORE-276 / CORE-FIX: supervisores tienen 11 tools (incluyendo ejecución directa)
-        assert_eq!(tools.len(), 11);
+        // CORE-276 / CORE-436: supervisores tienen 12 tools (incluyendo ejecución directa e inspect_github_repo)
+        assert_eq!(tools.len(), 12);
         let names: Vec<&str> = tools
             .iter()
             .map(|t| t["function"]["name"].as_str().unwrap())
@@ -1156,6 +1180,7 @@ mod tests {
         assert!(names.contains(&"ask_user"));
         assert!(names.contains(&"add_ledger_entry"));
         assert!(names.contains(&"approve_path"));
+        assert!(names.contains(&"inspect_github_repo"));
     }
 
     #[test]
@@ -1166,12 +1191,13 @@ mod tests {
         // personales (CORE-375) y manage_people (CORE-420).
         let role = AgentRole::ChatAgent;
         let tools = ToolRegistry::tools_for(&role, &ProviderKind::Groq);
-        assert_eq!(tools.len(), 15);
+        assert_eq!(tools.len(), 16);
         let names: Vec<&str> = tools
             .iter()
             .map(|t| t["function"]["name"].as_str().unwrap())
             .collect();
         assert!(names.contains(&"spawn_agent"));
+        assert!(names.contains(&"inspect_github_repo"));
         assert!(names.contains(&"answer_supervisor"));
         assert!(names.contains(&"send_to_antigravity"));
         assert!(names.contains(&"manage_ai_provider"));

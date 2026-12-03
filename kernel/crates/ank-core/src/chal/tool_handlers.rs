@@ -168,8 +168,25 @@ impl CognitiveHAL {
                 match orchestrator_opt {
                     None => "{\"error\":\"AgentOrchestrator not configured\"}".to_string(),
                     Some(orchestrator) => {
-                        let name = args["name"].as_str().map(String::from);
-                        let scope = args["scope"].as_str().unwrap_or("").to_string();
+                        let raw_name = args["name"].as_str().map(String::from);
+                        let mut scope = args["scope"].as_str().unwrap_or("").to_string();
+                        let role_str = args["role"].as_str().unwrap_or("").to_string();
+                        // CORE-436: Si el LLM puso instrucciones largas en `role` con `scope` vacío,
+                        // moverlas a `scope` y mantener un label corto (<= 48 chars) para el rol.
+                        if scope.trim().is_empty()
+                            && (role_str.chars().count() > 64 || role_str.contains('\n'))
+                        {
+                            scope = role_str.clone();
+                        }
+                        let short_label = |s: &str| -> String {
+                            let line = s.lines().next().unwrap_or("").trim();
+                            if line.chars().count() <= 48 {
+                                line.to_string()
+                            } else {
+                                format!("{}…", line.chars().take(47).collect::<String>().trim_end())
+                            }
+                        };
+                        let name = raw_name.map(|n| short_label(&n));
                         let task_type_str = args["task_type"].as_str();
                         let task_type = task_type_str
                             .map(crate::syscalls::parse_task_type)
@@ -182,20 +199,19 @@ impl CognitiveHAL {
                             });
 
                         if let Some(caller_id) = pcb.agent_id {
-                            let role_str = args["role"].as_str().unwrap_or("").to_string();
                             let agent_role = match role_str.to_lowercase().as_str() {
                                 "project_supervisor" => {
                                     crate::agents::node::AgentRole::ProjectSupervisor {
-                                        name: name.clone().unwrap_or_else(|| scope.clone()),
-                                        description: scope.clone(),
+                                        name: name.clone().unwrap_or_else(|| short_label(&scope)),
+                                        description: short_label(&scope),
                                     }
                                 }
                                 "supervisor" => crate::agents::node::AgentRole::Supervisor {
-                                    name: name.clone().unwrap_or_else(|| scope.clone()),
-                                    scope: scope.clone(),
+                                    name: name.clone().unwrap_or_else(|| short_label(&scope)),
+                                    scope: short_label(&scope),
                                 },
                                 _ => crate::agents::node::AgentRole::Specialist {
-                                    scope: scope.clone(),
+                                    scope: short_label(&scope),
                                 },
                             };
 
@@ -522,6 +538,161 @@ impl CognitiveHAL {
                     },
                     Err(e) => format!("{{\"error\":\"search_failed\",\"detail\":\"{}\"}}", e),
                 }
+            }
+
+            // CORE-436: Inspección read-only de repositorios GitHub vía HTTPS API (sin git clone)
+            "inspect_github_repo" => {
+                let raw_repo = args["repo"].as_str().unwrap_or("").trim();
+                let Some((owner, repo)) = parse_github_repo_slug(raw_repo) else {
+                    return "{\"error\":\"invalid_github_repo\",\"detail\":\"Se esperaba una URL https://github.com/owner/repo o slug owner/repo\"}".to_string();
+                };
+
+                let requested_paths: Vec<String> = args
+                    .get("paths")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(str::trim))
+                            .filter(|s| !s.is_empty() && !s.contains(".."))
+                            .take(5)
+                            .map(String::from)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+                let gh_token = std::env::var("GITHUB_TOKEN")
+                    .ok()
+                    .filter(|t| !t.trim().is_empty());
+
+                let meta_url = format!("https://api.github.com/repos/{}/{}", owner, repo);
+                let mut meta_req = self
+                    .http_client
+                    .get(&meta_url)
+                    .header("User-Agent", "Aegis-Core/1.0")
+                    .header("Accept", "application/vnd.github+json")
+                    .timeout(std::time::Duration::from_secs(12));
+                if let Some(ref tok) = gh_token {
+                    meta_req = meta_req.bearer_auth(tok);
+                }
+
+                let meta_resp = match meta_req.send().await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "error": "github_request_failed",
+                            "detail": e.to_string()
+                        })
+                        .to_string();
+                    }
+                };
+                if !meta_resp.status().is_success() {
+                    let status = meta_resp.status().as_u16();
+                    return serde_json::json!({
+                        "error": "github_api_error",
+                        "status": status,
+                        "repo": format!("{}/{}", owner, repo)
+                    })
+                    .to_string();
+                }
+
+                let meta: serde_json::Value = match meta_resp.json().await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "error": "github_parse_error",
+                            "detail": e.to_string()
+                        })
+                        .to_string();
+                    }
+                };
+
+                let default_branch = meta["default_branch"]
+                    .as_str()
+                    .unwrap_or("main")
+                    .to_string();
+
+                let tree_url = format!(
+                    "https://api.github.com/repos/{}/{}/git/trees/{}?recursive=1",
+                    owner, repo, default_branch
+                );
+                let mut tree_req = self
+                    .http_client
+                    .get(&tree_url)
+                    .header("User-Agent", "Aegis-Core/1.0")
+                    .header("Accept", "application/vnd.github+json")
+                    .timeout(std::time::Duration::from_secs(12));
+                if let Some(ref tok) = gh_token {
+                    tree_req = tree_req.bearer_auth(tok);
+                }
+
+                let mut tree_sample: Vec<String> = Vec::new();
+                let mut tree_truncated = false;
+                if let Ok(tr) = tree_req.send().await {
+                    if tr.status().is_success() {
+                        if let Ok(tv) = tr.json::<serde_json::Value>().await {
+                            tree_truncated = tv["truncated"].as_bool().unwrap_or(false);
+                            if let Some(arr) = tv["tree"].as_array() {
+                                if arr.len() > 180 {
+                                    tree_truncated = true;
+                                }
+                                tree_sample = arr
+                                    .iter()
+                                    .take(180)
+                                    .filter_map(|e| e["path"].as_str().map(String::from))
+                                    .collect();
+                            }
+                        }
+                    }
+                }
+
+                let paths_to_fetch = if requested_paths.is_empty() {
+                    vec!["README.md".to_string()]
+                } else {
+                    requested_paths
+                };
+
+                let mut files = serde_json::Map::new();
+                for path in paths_to_fetch {
+                    let clean_path = path.trim_start_matches('/');
+                    let raw_url = format!(
+                        "https://raw.githubusercontent.com/{}/{}/{}/{}",
+                        owner, repo, default_branch, clean_path
+                    );
+                    let mut raw_req = self
+                        .http_client
+                        .get(&raw_url)
+                        .header("User-Agent", "Aegis-Core/1.0")
+                        .timeout(std::time::Duration::from_secs(10));
+                    if let Some(ref tok) = gh_token {
+                        raw_req = raw_req.bearer_auth(tok);
+                    }
+                    if let Ok(resp) = raw_req.send().await {
+                        if resp.status().is_success() {
+                            if let Ok(text) = resp.text().await {
+                                let preview: String = text.chars().take(4000).collect();
+                                files.insert(
+                                    clean_path.to_string(),
+                                    serde_json::Value::String(preview),
+                                );
+                            }
+                        }
+                    }
+                }
+
+                serde_json::json!({
+                    "repo": format!("{}/{}", owner, repo),
+                    "description": meta["description"],
+                    "language": meta["language"],
+                    "stars": meta["stargazers_count"],
+                    "forks": meta["forks_count"],
+                    "default_branch": default_branch,
+                    "topics": meta["topics"],
+                    "tree_truncated": tree_truncated,
+                    "tree_sample": tree_sample,
+                    "files": files,
+                    "read_only": true
+                })
+                .to_string()
             }
 
             // CORE-263: Chat Agent entrega la respuesta del usuario al supervisor pausado
@@ -2992,5 +3163,63 @@ impl CognitiveHAL {
                 }
             }
         }
+    }
+}
+
+/// CORE-436: Extrae `(owner, repo)` de URLs `https://github.com/owner/repo[.git][/...]`
+/// o slugs `owner/repo` sin permitir traversal ni hosts externos.
+pub(crate) fn parse_github_repo_slug(raw: &str) -> Option<(String, String)> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let rest = if let Some(after) = trimmed
+        .strip_prefix("https://github.com/")
+        .or_else(|| trimmed.strip_prefix("http://github.com/"))
+        .or_else(|| trimmed.strip_prefix("github.com/"))
+    {
+        after
+    } else if !trimmed.contains("://") && trimmed.contains('/') {
+        trimmed
+    } else {
+        return None;
+    };
+
+    let mut parts = rest.split('/').filter(|p| !p.is_empty());
+    let owner = parts.next()?.trim();
+    let repo_raw = parts.next()?.trim();
+    let repo = repo_raw.strip_suffix(".git").unwrap_or(repo_raw);
+
+    let valid = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    };
+    if valid(owner) && valid(repo) {
+        Some((owner.to_string(), repo.to_string()))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod github_inspect_tests {
+    use super::parse_github_repo_slug;
+
+    #[test]
+    fn parses_github_urls_and_slugs() {
+        assert_eq!(
+            parse_github_repo_slug("https://github.com/Gustavo324234/Aegis-Core"),
+            Some(("Gustavo324234".into(), "Aegis-Core".into()))
+        );
+        assert_eq!(
+            parse_github_repo_slug("https://github.com/owner/repo.git/"),
+            Some(("owner".into(), "repo".into()))
+        );
+        assert_eq!(
+            parse_github_repo_slug("owner/repo-1"),
+            Some(("owner".into(), "repo-1".into()))
+        );
+        assert_eq!(parse_github_repo_slug("https://gitlab.com/a/b"), None);
+        assert_eq!(parse_github_repo_slug("../etc/passwd"), None);
     }
 }

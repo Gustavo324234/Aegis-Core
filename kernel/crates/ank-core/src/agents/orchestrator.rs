@@ -1289,11 +1289,19 @@ impl AgentOrchestrator {
                         "planning".to_string(),
                     ),
                     AgentRole::Supervisor { name, .. } => (
-                        format!("Supervisor — {}{}", name, degraded_suffix),
+                        format!(
+                            "Supervisor — {}{}",
+                            sanitize_role_label(name, 48),
+                            degraded_suffix
+                        ),
                         "analysis".to_string(),
                     ),
                     AgentRole::Specialist { scope } => (
-                        format!("Specialist — {}{}", scope, degraded_suffix),
+                        format!(
+                            "Specialist — {}{}",
+                            sanitize_role_label(scope, 48),
+                            degraded_suffix
+                        ),
                         "code".to_string(),
                     ),
                 };
@@ -1396,7 +1404,7 @@ impl AgentOrchestrator {
         let (role_label, task_type, model_preference, node_tenant_id) = {
             let t = tree.read().await;
             if let Some(n) = t.get(&agent_id) {
-                let label = n.role.display_name().to_string();
+                let label = sanitize_role_label(n.role.display_name(), 64);
                 (label, n.task_type, n.model_preference, n.tenant_id.clone())
             } else {
                 (
@@ -1964,9 +1972,9 @@ impl AgentOrchestrator {
         parent_tx: &Option<mpsc::Sender<AgentMessage>>,
         hal: &Arc<crate::chal::CognitiveHAL>,
     ) {
-        let (is_supervisor, project_name) = {
+        let (is_supervisor, project_name, cascade_children) = {
             let mut t = tree.write().await;
-            if let Some(n) = t.get_mut(&agent_id) {
+            let (sup, proj) = if let Some(n) = t.get_mut(&agent_id) {
                 n.set_state(AgentState::Failed {
                     reason: reason.to_string(),
                 });
@@ -1977,13 +1985,47 @@ impl AgentOrchestrator {
                 (sup, n.project_id.clone())
             } else {
                 (false, "proyecto".to_string())
+            };
+
+            // CORE-435: Cancelar en cascada todos los descendientes no terminales
+            // para evitar subagentes huérfanos esperando 900s de Idle timeout.
+            let mut descendants = Vec::new();
+            let mut stack = vec![agent_id];
+            while let Some(cur) = stack.pop() {
+                let kids: Vec<AgentId> = t.children(&cur).iter().map(|c| c.agent_id).collect();
+                for kid in kids {
+                    stack.push(kid);
+                    descendants.push(kid);
+                }
             }
+            let mut cancelled_kids = Vec::new();
+            for kid in descendants {
+                if let Some(child_node) = t.get_mut(&kid) {
+                    if !matches!(
+                        child_node.state,
+                        AgentState::Complete | AgentState::Failed { .. }
+                    ) {
+                        child_node.set_state(AgentState::Failed {
+                            reason: "Parent supervisor terminated".to_string(),
+                        });
+                        cancelled_kids.push(kid);
+                    }
+                }
+            }
+            (sup, proj, cancelled_kids)
         };
         if let Some(orch) = hal.agent_orchestrator.read().await.clone() {
             orch.emit_event(AgentEvent::StateChanged {
                 agent_id,
                 state: format!("Failed: {}", reason),
             });
+            for kid in &cascade_children {
+                orch.emit_event(AgentEvent::StateChanged {
+                    agent_id: *kid,
+                    state: "Failed: Parent supervisor terminated".to_string(),
+                });
+                let _ = orch.cancel_agent(kid).await;
+            }
             if is_supervisor {
                 orch.emit_event(AgentEvent::SupervisorCompleted {
                     agent_id,
@@ -2012,6 +2054,20 @@ impl AgentOrchestrator {
                 })
                 .await;
         }
+    }
+}
+
+fn sanitize_role_label(raw: &str, max_chars: usize) -> String {
+    let first_line = raw.lines().next().unwrap_or("").trim();
+    let count = first_line.chars().count();
+    if count <= max_chars {
+        first_line.to_string()
+    } else {
+        let truncated: String = first_line
+            .chars()
+            .take(max_chars.saturating_sub(1))
+            .collect();
+        format!("{}…", truncated.trim_end())
     }
 }
 

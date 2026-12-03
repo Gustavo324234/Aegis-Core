@@ -472,6 +472,21 @@ impl CognitiveRouter {
             }
         };
 
+        let filtered = if pcb.requires_vision {
+            let vision_only: Vec<ModelEntry> =
+                filtered.into_iter().filter(|e| e.supports_vision).collect();
+            if vision_only.is_empty() {
+                return Err(SystemError::ModelNotFound(
+                    "No hay modelos con soporte de visión disponibles para tu cuenta. \
+                     Activá una API key de Gemini, OpenAI, Anthropic u OpenRouter con modelos multimodales."
+                        .to_string(),
+                ));
+            }
+            vision_only
+        } else {
+            filtered
+        };
+
         if filtered.is_empty() {
             return Err(SystemError::ModelNotFound(format!(
                 "No models available for task_type={:?} with model_pref={:?}",
@@ -485,6 +500,7 @@ impl CognitiveRouter {
         // keep banging on the broken one.
         let mut available: Vec<ModelEntry> = Vec::new();
         let mut skipped_by_breaker: Vec<String> = Vec::new();
+        let mut skipped_by_tier: Vec<String> = Vec::new();
         // CORE-FIX: track which providers we skipped so we can surface a
         // "retry in Ns" countdown if everything ends up gated.
         let mut providers_in_cooldown: std::collections::HashSet<String> =
@@ -515,7 +531,7 @@ impl CognitiveRouter {
                     .has_paid_key_for_tenant(&entry.provider, &entry.model_id, tenant_id)
                     .await;
                 if !has_paid {
-                    skipped_by_breaker.push(entry.model_id.clone());
+                    skipped_by_tier.push(entry.model_id.clone());
                     continue;
                 }
             }
@@ -548,6 +564,13 @@ impl CognitiveRouter {
                 continue;
             }
             available.push(entry);
+        }
+
+        if !skipped_by_tier.is_empty() {
+            tracing::debug!(
+                skipped_tier_count = skipped_by_tier.len(),
+                "CMR: skipped paid-only models for free-tier tenant keys"
+            );
         }
 
         if !skipped_by_breaker.is_empty() {

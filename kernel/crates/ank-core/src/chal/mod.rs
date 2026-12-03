@@ -170,6 +170,14 @@ impl<S: Stream> Stream for SyncStream<S> {
 pub type GenerateStreamResult =
     Result<Pin<Box<dyn Stream<Item = Result<String, ExecutionError>> + Send + Sync>>, SystemError>;
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default, PartialEq, Eq)]
+pub struct ImageAttachment {
+    pub mime_type: String,
+    pub data_base64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_id: Option<String>,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 pub struct ChatMessage {
     pub role: ChatRole,
@@ -181,6 +189,9 @@ pub struct ChatMessage {
     pub tool_calls: Option<Vec<ToolCallRecord>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// CORE-439: Adjuntos visuales opcionales (se serializan en formato OpenAI Vision en CloudProxyDriver).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageAttachment>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Default)]
@@ -2319,7 +2330,7 @@ impl CognitiveHAL {
                     .await
                 {
                     Ok(s) => s,
-                    Err(primary_err) if iteration == 0 && autocorrect_retries == 0 => {
+                    Err(primary_err) if autocorrect_retries == 0 => {
                         self.note_model_failure(
                             &active_model_id,
                             &active_provider,
@@ -2455,6 +2466,7 @@ impl CognitiveHAL {
 
                 assistant_text = String::new();
                 tool_calls = Vec::new();
+                let mut agent_sanitizer = StreamTextSanitizer::default();
 
                 while let Some(token_result) = raw_stream.next().await {
                     match token_result {
@@ -2476,9 +2488,12 @@ impl CognitiveHAL {
                             }
                         }
                         Ok(text) => {
-                            assistant_text.push_str(&text);
-                            if autocorrect_retries == 0 {
-                                let _ = text_tx.send(Ok(text));
+                            let clean = agent_sanitizer.push(&text);
+                            if !clean.is_empty() {
+                                assistant_text.push_str(&clean);
+                                if autocorrect_retries == 0 {
+                                    let _ = text_tx.send(Ok(clean));
+                                }
                             }
                         }
                         Err(e) => {
@@ -2495,6 +2510,13 @@ impl CognitiveHAL {
                             }
                             return Err(sys_err);
                         }
+                    }
+                }
+                let tail = agent_sanitizer.flush();
+                if !tail.is_empty() {
+                    assistant_text.push_str(&tail);
+                    if autocorrect_retries == 0 {
+                        let _ = text_tx.send(Ok(tail));
                     }
                 }
 

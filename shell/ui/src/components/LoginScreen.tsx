@@ -52,7 +52,7 @@ const LoginScreen: React.FC<{ onNeedsPasswordReset?: () => void; prefillTenantId
     };
 
     return (
-        <div className="min-h-screen bg-black flex items-center justify-center p-4 overflow-hidden relative">
+        <div className="min-h-screen bg-black flex flex-col items-center justify-center p-4 pt-14 sm:pt-4 overflow-x-hidden relative">
             <div className="absolute top-4 right-4 z-20">
                 <LanguageSwitcher />
             </div>
@@ -68,12 +68,12 @@ const LoginScreen: React.FC<{ onNeedsPasswordReset?: () => void; prefillTenantId
                 transition={{ duration: 0.8, ease: "easeOut" }}
                 className="w-full max-w-md z-10"
             >
-                <div className="glass p-8 rounded-2xl border border-white/10 shadow-2xl relative overflow-hidden">
+                <div className="glass p-6 sm:p-8 rounded-2xl border border-white/10 shadow-2xl relative overflow-hidden">
                     {/* Scanline Effect */}
                     <div className="absolute inset-0 bg-gradient-to-b from-transparent via-white/5 to-transparent h-24 w-full -translate-y-full animate-[scan_4s_linear_infinity] pointer-events-none" />
 
-                    <div className="flex flex-col items-center mb-8">
-                        <div className="relative mb-6">
+                    <div className="flex flex-col items-center mb-6 sm:mb-8 text-center">
+                        <div className="relative mb-5 sm:mb-6">
                             <motion.div
                                 animate={{ rotate: 360 }}
                                 transition={{ duration: 20, repeat: Infinity, ease: "linear" }}
@@ -84,25 +84,27 @@ const LoginScreen: React.FC<{ onNeedsPasswordReset?: () => void; prefillTenantId
                             </div>
                         </div>
 
-                        <h1 className="text-2xl font-bold tracking-[0.2em] text-white uppercase mb-1">
+                        <h1 className="text-xl sm:text-2xl font-bold tracking-[0.2em] text-white uppercase mb-1 text-center">
                             AEGIS <span className="text-aegis-cyan">NEURAL KERNEL</span>
                         </h1>
-                        <div className="flex items-center gap-2">
-                            <div className="h-[1px] w-4 bg-aegis-purple/40" />
-                            <p className="text-[10px] font-mono text-aegis-purple uppercase tracking-widest">
+                        <div className="flex items-center justify-center gap-2">
+                            <div className="h-[1px] w-4 shrink-0 bg-aegis-purple/40" />
+                            <p className="text-[10px] font-mono text-aegis-purple uppercase tracking-widest text-center">
                                 {t('citadel_protocol_restricted')}
                             </p>
-                            <div className="h-[1px] w-4 bg-aegis-purple/40" />
+                            <div className="h-[1px] w-4 shrink-0 bg-aegis-purple/40" />
                         </div>
                     </div>
 
-                    <form onSubmit={handleLogin} className="space-y-6">
+                    <form onSubmit={handleLogin} className="space-y-5 sm:space-y-6">
                         <div className="space-y-2">
-                            <label className="text-[10px] font-mono text-white/40 uppercase ml-1 tracking-widest">{t('tenant_id_label')}</label>
+                            <label htmlFor="citadel-tenant-id" className="block text-[10px] font-mono text-white/50 uppercase ml-1 tracking-widest">{t('tenant_id_label')}</label>
                             <div className="relative">
                                 <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20" />
                                 <input
+                                    id="citadel-tenant-id"
                                     type="text"
+                                    autoComplete="username"
                                     value={tenantId}
                                     onChange={(e) => setTenantId(e.target.value)}
                                     placeholder="USER_ID_HEX"
@@ -113,11 +115,13 @@ const LoginScreen: React.FC<{ onNeedsPasswordReset?: () => void; prefillTenantId
                         </div>
 
                         <div className="space-y-2">
-                            <label className="text-[10px] font-mono text-white/40 uppercase ml-1 tracking-widest">{t('citadel_access_phrase_label')}</label>
+                            <label htmlFor="citadel-passphrase" className="block text-[10px] font-mono text-white/50 uppercase ml-1 tracking-widest">{t('citadel_access_phrase_label')}</label>
                             <div className="relative">
                                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20" />
                                 <input
+                                    id="citadel-passphrase"
                                     type="password"
+                                    autoComplete="current-password"
                                     value={passphrase}
                                     onChange={(e) => setPassphrase(e.target.value)}
                                     placeholder="••••••••••••"
@@ -176,16 +180,16 @@ const LoginScreen: React.FC<{ onNeedsPasswordReset?: () => void; prefillTenantId
                         </button>
                     </form>
 
-                    <div className="mt-8 pt-6 border-t border-white/5 flex justify-between items-center text-[9px] font-mono text-white/20 uppercase tracking-tighter">
+                    <div className="mt-6 sm:mt-8 pt-5 sm:pt-6 border-t border-white/5 flex justify-between items-center text-[9px] font-mono text-white/40 uppercase tracking-tighter">
                         <div className="flex flex-col">
-                            <span>Citadel Encrypted</span>
-                            <span className="text-aegis-cyan/40 underline decoration-aegis-cyan/20">CITADEL-V2-PATCHED</span>
+                            <span>{t('citadel_encrypted')}</span>
+                            <span className="text-aegis-cyan/60">CITADEL-V2-PATCHED</span>
                         </div>
                         <span>v1.1.3-SEC</span>
                     </div>
                 </div>
 
-                <p className="text-center mt-6 text-[8px] font-mono text-white/10 uppercase tracking-[0.4em]">
+                <p className="text-center mt-4 sm:mt-6 text-[9px] font-mono text-white/40 uppercase tracking-[0.3em] sm:tracking-[0.4em]">
                     {t('warning_ring0_monitoring')}
                 </p>
             </motion.div>

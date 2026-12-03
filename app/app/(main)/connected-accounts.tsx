@@ -11,7 +11,13 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '@/stores/authStore';
-import { getOAuthStatus, ConnectedAccountStatus } from '@/services/oauthService';
+import {
+  connectProvider,
+  disconnectProvider,
+  getOAuthStatus,
+  saveTokensToServer,
+  ConnectedAccountStatus,
+} from '@/services/oauthService';
 import * as WebBrowser from 'expo-web-browser';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 
@@ -37,6 +43,7 @@ export default function ConnectedAccountsScreen() {
   const { serverUrl, tenantId, sessionKey } = useAuthStore();
   const [status, setStatus] = useState<Record<string, ConnectedAccountStatus>>({});
   const [loading, setLoading] = useState(true);
+  const [busyProvider, setBusyProvider] = useState<'google' | 'spotify' | null>(null);
 
   const fetchStatus = async () => {
     if (!serverUrl || !tenantId || !sessionKey) return;
@@ -57,10 +64,43 @@ export default function ConnectedAccountsScreen() {
   const handleOpenWebDashboard = async () => {
     if (!serverUrl) return;
     try {
-      // Aegis server stores web assets in / settings tab is at server root
       await WebBrowser.openBrowserAsync(serverUrl);
     } catch (e) {
       Alert.alert('Error', 'No se pudo abrir el navegador del sistema.');
+    }
+  };
+
+  const handleConnectNative = async (providerId: 'google' | 'spotify') => {
+    if (!serverUrl || !tenantId || !sessionKey) return;
+    setBusyProvider(providerId);
+    try {
+      const tokens = await connectProvider(providerId);
+      await saveTokensToServer(serverUrl, tenantId, sessionKey, tokens);
+      await fetchStatus();
+      Alert.alert(
+        'Cuenta vinculada',
+        `${providerId === 'spotify' ? 'Spotify' : 'Google'} conectado correctamente.`,
+      );
+    } catch (e: any) {
+      Alert.alert(
+        'Error al vincular',
+        e?.message || 'No se pudo completar la autorización OAuth.',
+      );
+    } finally {
+      setBusyProvider(null);
+    }
+  };
+
+  const handleDisconnectNative = async (providerId: 'google' | 'spotify') => {
+    if (!serverUrl || !tenantId || !sessionKey) return;
+    setBusyProvider(providerId);
+    try {
+      await disconnectProvider(serverUrl, tenantId, sessionKey, providerId);
+      await fetchStatus();
+    } catch (e: any) {
+      Alert.alert('Error', e?.message || 'No se pudo desconectar la cuenta.');
+    } finally {
+      setBusyProvider(null);
     }
   };
 
@@ -123,13 +163,23 @@ export default function ConnectedAccountsScreen() {
             </View>
 
             <View style={styles.statusBadgeContainer}>
-              {isConnected ? (
-                <View style={[styles.statusBadge, { borderColor: provider.color + '50' }]}>
-                  <Text style={[styles.statusBadgeText, { color: provider.color }]}>ACTIVO</Text>
-                </View>
+              {busyProvider === provider.id ? (
+                <ActivityIndicator color={provider.color} />
+              ) : isConnected ? (
+                <TouchableOpacity
+                  onPress={() => handleDisconnectNative(provider.id)}
+                  style={[styles.statusBadge, { borderColor: provider.color + '50' }]}
+                >
+                  <Text style={[styles.statusBadgeText, { color: provider.color }]}>
+                    ACTIVO · DESCONECTAR
+                  </Text>
+                </TouchableOpacity>
               ) : (
-                <TouchableOpacity onPress={handleOpenWebDashboard} style={styles.configureBtn}>
-                  <Text style={styles.configureBtnText}>CONFIGURAR</Text>
+                <TouchableOpacity
+                  onPress={() => handleConnectNative(provider.id)}
+                  style={[styles.configureBtn, { borderColor: provider.color + '80' }]}
+                >
+                  <Text style={[styles.configureBtnText, { color: provider.color }]}>CONECTAR</Text>
                 </TouchableOpacity>
               )}
             </View>

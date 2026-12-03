@@ -204,6 +204,44 @@ impl CloudProxyDriver {
     /// We apply it to the first `system` message we find — that's where the
     /// big stable prefix lives (chat_agent.md, persona, tool definitions). A
     /// 5-minute cache hit cuts Anthropic input token cost ~90% for that prefix.
+    /// CORE-439: Transforma mensajes con `images` al formato multimodal estándar
+    /// OpenAI-compatible (`content: [{"type":"text",...}, {"type":"image_url",...}]`)
+    /// y elimina el campo interno `images` del JSON enviado al proveedor.
+    fn apply_multimodal_images(body: &mut Value, messages: &[ChatMessage]) {
+        let Some(arr) = body.get_mut("messages").and_then(|m| m.as_array_mut()) else {
+            return;
+        };
+        for (idx, msg_val) in arr.iter_mut().enumerate() {
+            if let Some(obj) = msg_val.as_object_mut() {
+                obj.remove("images");
+                let Some(src) = messages.get(idx) else {
+                    continue;
+                };
+                if src.images.is_empty() {
+                    continue;
+                }
+                let mut parts: Vec<Value> = Vec::new();
+                if let Some(ref text) = src.content {
+                    if !text.is_empty() {
+                        parts.push(serde_json::json!({
+                            "type": "text",
+                            "text": text,
+                        }));
+                    }
+                }
+                for img in &src.images {
+                    parts.push(serde_json::json!({
+                        "type": "image_url",
+                        "image_url": {
+                            "url": format!("data:{};base64,{}", img.mime_type, img.data_base64),
+                        }
+                    }));
+                }
+                obj.insert("content".to_string(), Value::Array(parts));
+            }
+        }
+    }
+
     fn is_anthropic_compatible(api_url: &str, model_id: &str) -> bool {
         let url_lc = api_url.to_lowercase();
         if url_lc.contains("anthropic.com") {
@@ -548,6 +586,12 @@ impl InferenceDriver for CloudProxyDriver {
             &processed_messages,
             tools.is_some(),
         );
+        let has_images = processed_messages.iter().any(|m| !m.images.is_empty());
+        let messages_for_images = if has_images {
+            Some(processed_messages.clone())
+        } else {
+            None
+        };
         let mut request_body = ChatCompletionRequest {
             model: self.model_id.clone(),
             messages: processed_messages,
@@ -574,6 +618,10 @@ impl InferenceDriver for CloudProxyDriver {
         let mut body_json = serde_json::to_value(&request_body).map_err(|e| {
             SystemError::HardwareFailure(format!("Failed to serialize request body: {}", e))
         })?;
+
+        if let Some(ref msgs) = messages_for_images {
+            Self::apply_multimodal_images(&mut body_json, msgs);
+        }
 
         if Self::is_anthropic_compatible(&self.api_url, &self.model_id) {
             Self::apply_anthropic_prompt_caching(&mut body_json);

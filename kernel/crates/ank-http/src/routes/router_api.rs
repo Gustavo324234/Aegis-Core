@@ -217,16 +217,25 @@ async fn add_global_key(
         }
     };
 
+    let normalized_provider = ank_core::router::normalize_provider_id(provider_raw);
+    let detected_free = match req.is_free_tier {
+        Some(v) => v,
+        None if normalized_provider == "openrouter" => detect_openrouter_is_free_tier(&api_key)
+            .await
+            .unwrap_or(false),
+        None => false,
+    };
+
     let entry = ApiKeyEntry {
         key_id: uuid::Uuid::new_v4().to_string(),
-        provider: ank_core::router::normalize_provider_id(provider_raw),
+        provider: normalized_provider,
         api_key,
         api_url: req.api_url,
         label: req.label,
         is_active: req.is_active.unwrap_or(true),
         rate_limited_until: None,
         active_models,
-        is_free_tier: req.is_free_tier.unwrap_or(false),
+        is_free_tier: detected_free,
     };
 
     let router = state.router.read().await;
@@ -359,16 +368,25 @@ async fn add_tenant_key(
         }
     };
 
+    let normalized_provider = ank_core::router::normalize_provider_id(provider_raw);
+    let detected_free = match req.is_free_tier {
+        Some(v) => v,
+        None if normalized_provider == "openrouter" => detect_openrouter_is_free_tier(&api_key)
+            .await
+            .unwrap_or(false),
+        None => false,
+    };
+
     let entry = ApiKeyEntry {
         key_id: uuid::Uuid::new_v4().to_string(),
-        provider: ank_core::router::normalize_provider_id(provider_raw),
+        provider: normalized_provider,
         api_key,
         api_url: req.api_url,
         label: req.label,
         is_active: req.is_active.unwrap_or(true),
         rate_limited_until: None,
         active_models,
-        is_free_tier: req.is_free_tier.unwrap_or(false),
+        is_free_tier: detected_free,
     };
 
     let router = state.router.read().await;
@@ -815,4 +833,27 @@ async fn import_keys(
         success: true,
         count,
     }))
+}
+
+/// CORE-438: Consulta `/api/v1/auth/key` de OpenRouter para autodetectar si una
+/// clave pertenece al tier gratuito (`is_free_tier`) o tiene créditos/billing activo.
+async fn detect_openrouter_is_free_tier(api_key: &str) -> Option<bool> {
+    if api_key.trim().is_empty() {
+        return None;
+    }
+    let client = reqwest::Client::new();
+    let resp = client
+        .get("https://openrouter.ai/api/v1/auth/key")
+        .bearer_auth(api_key)
+        .timeout(std::time::Duration::from_secs(4))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: serde_json::Value = resp.json().await.ok()?;
+    body.get("data")
+        .and_then(|d| d.get("is_free_tier"))
+        .and_then(|v| v.as_bool())
 }

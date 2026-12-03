@@ -666,6 +666,7 @@ fn test_summarize_configured_providers_free_tier_and_dedup() {
         free_tier_rpd: None,
         benchmark_pct: None,
         supports_reasoning: false,
+        supports_vision: false,
         free_tier_eligible: free_ok,
     };
 

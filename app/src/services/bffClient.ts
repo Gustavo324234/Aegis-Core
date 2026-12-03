@@ -136,17 +136,27 @@ export function connectChat(
   return ws;
 }
 
+export interface ChatImagePayload {
+  mime_type: string;
+  data_base64: string;
+}
+
 export function sendChatMessage(
   ws: WebSocket,
   message: string,
-  taskType: string = 'chat'
+  taskType: string = 'chat',
+  images?: ChatImagePayload[]
 ): void {
   if (ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({
+    const payload: Record<string, unknown> = {
       prompt: message,
       action: 'submit',
-      task_type: taskType
-    }));
+      task_type: taskType,
+    };
+    if (images && images.length > 0) {
+      payload.images = images;
+    }
+    ws.send(JSON.stringify(payload));
   }
 }
 
