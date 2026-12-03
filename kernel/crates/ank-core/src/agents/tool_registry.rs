@@ -1168,8 +1168,8 @@ mod tests {
             scope: "kernel modules".into(),
         };
         let tools = ToolRegistry::tools_for(&role, &ProviderKind::OpenAI);
-        // CORE-276 / CORE-FIX: supervisores tienen 11 tools (incluyendo ejecución directa)
-        assert_eq!(tools.len(), 11);
+        // CORE-276 / CORE-436: supervisores tienen 12 tools (incluyendo ejecución directa e inspect_github_repo)
+        assert_eq!(tools.len(), 12);
         let names: Vec<&str> = tools
             .iter()
             .map(|t| t["function"]["name"].as_str().unwrap())
@@ -1180,6 +1180,7 @@ mod tests {
         assert!(names.contains(&"ask_user"));
         assert!(names.contains(&"add_ledger_entry"));
         assert!(names.contains(&"approve_path"));
+        assert!(names.contains(&"inspect_github_repo"));
     }
 
     #[test]
