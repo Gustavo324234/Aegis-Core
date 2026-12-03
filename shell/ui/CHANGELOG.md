@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.37.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.36.0...shell-ui-v1.37.0) (2026-12-03)
+
+
+### Features
+
+* **epic-66:** multimodal vision, OAuth PKCE, GitHub inspect, and supervisor resilience (CORE-434..439) ([#397](https://github.com/Gustavo324234/Aegis-Core/issues/397)) ([b206b77](https://github.com/Gustavo324234/Aegis-Core/commit/b206b77632a7843a2c11dab64aaac4069950c8a3))
+
 ## [1.36.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.35.0...shell-ui-v1.36.0) (2026-12-01)
 
 
