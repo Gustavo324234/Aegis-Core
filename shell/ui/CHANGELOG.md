@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.36.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.35.0...shell-ui-v1.36.0) (2026-12-01)
+
+
+### Features
+
+* **shell,sandbox:** EPIC 65 closure batch (CORE-430, CORE-431, CORE-433) ([#395](https://github.com/Gustavo324234/Aegis-Core/issues/395)) ([b394449](https://github.com/Gustavo324234/Aegis-Core/commit/b39444914a99e4348666121e2d0a3cea67c4e5da))
+
 ## [1.35.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.34.0...shell-ui-v1.35.0) (2026-11-30)
 
 
