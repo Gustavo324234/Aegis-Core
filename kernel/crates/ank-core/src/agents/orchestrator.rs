@@ -1404,7 +1404,7 @@ impl AgentOrchestrator {
         let (role_label, task_type, model_preference, node_tenant_id) = {
             let t = tree.read().await;
             if let Some(n) = t.get(&agent_id) {
-                let label = sanitize_role_label(&n.role.display_name(), 64);
+                let label = sanitize_role_label(n.role.display_name(), 64);
                 (label, n.task_type, n.model_preference, n.tenant_id.clone())
             } else {
                 (
