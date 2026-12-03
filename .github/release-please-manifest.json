@@ -9,5 +9,5 @@
   "kernel/crates/aegis-sdk": "0.1.8",
   "kernel/crates/aegis-connect-relay": "0.1.5",
   "kernel/plugins_src": "0.1.9",
-  "shell/ui": "1.35.0"
+  "shell/ui": "1.36.0"
 }
