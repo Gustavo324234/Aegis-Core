@@ -644,6 +644,15 @@ impl TenantDB {
                     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
                 );
 
+                CREATE TABLE IF NOT EXISTS dashboard_panels (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    icon TEXT NOT NULL DEFAULT 'Sparkles',
+                    spec_json TEXT NOT NULL,
+                    position INTEGER NOT NULL DEFAULT 0,
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_proactive_proposals_status
                     ON proactive_proposals(status, snoozed_until, expires_at);
                 CREATE INDEX IF NOT EXISTS idx_proactive_outbox_status
@@ -1021,6 +1030,20 @@ impl TenantDB {
         self.get_proposal(id)
     }
 
+    /// Reverts a `processing` proposal back to `pending` if execution fails.
+    pub fn release_processing_proposal(&self, id: i64) -> Result<bool> {
+        let changed = self
+            .connection
+            .execute(
+                "UPDATE proactive_proposals
+                 SET status = 'pending'
+                 WHERE id = ?1 AND status = 'processing'",
+                [id],
+            )
+            .map_err(|e| anyhow::anyhow!("Failed to release processing proposal: {}", e))?;
+        Ok(changed > 0)
+    }
+
     /// Resuelve una propuesta (`approved` / `dismissed` / `pending` para snooze)
     /// y actualiza `proactive_feedback` cuando corresponde.
     pub fn resolve_proposal(
@@ -1078,6 +1101,20 @@ impl TenantDB {
         }
 
         self.get_proposal(id)
+    }
+
+    pub fn get_proactive_feedback(&self, kind: &str, source_sensor: &str) -> Result<(i64, i64)> {
+        match self.connection.query_row(
+            "SELECT approved_count, dismissed_count
+             FROM proactive_feedback
+             WHERE kind = ?1 AND source_sensor = ?2",
+            rusqlite::params![kind, source_sensor],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        ) {
+            Ok(pair) => Ok(pair),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok((0, 0)),
+            Err(e) => Err(anyhow::anyhow!("Failed to read proactive feedback: {}", e)),
+        }
     }
 
     pub fn enqueue_proactive_outbox(
@@ -1274,7 +1311,8 @@ impl TenantDB {
             anyhow::bail!("Domain cannot be empty");
         }
         let trust = match trust_level.trim() {
-            "trusted" | "restricted" => trust_level.trim(),
+            "ask_always" | "restricted" => "ask_always",
+            "trusted_non_financial" | "trusted" => "trusted_non_financial",
             _ => "standard",
         };
         self.connection.execute(
@@ -1390,6 +1428,9 @@ impl TenantDB {
         let nonce_bytes = BASE64_STANDARD
             .decode(nonce_b64)
             .map_err(|e| anyhow::anyhow!("Invalid site credential nonce: {}", e))?;
+        if nonce_bytes.len() != 12 {
+            anyhow::bail!("Invalid site credential nonce length");
+        }
         let ciphertext = BASE64_STANDARD
             .decode(secret_b64)
             .map_err(|e| anyhow::anyhow!("Invalid site credential ciphertext: {}", e))?;
@@ -1427,6 +1468,317 @@ impl TenantDB {
             .connection
             .execute("DELETE FROM site_credentials WHERE domain = ?1", [domain])?;
         Ok(rows > 0)
+    }
+
+    // ── CORE-449: Paneles Dinámicos Declarativos del Dashboard ───────────────
+
+    pub fn validate_dashboard_panel_spec(spec: &serde_json::Value) -> Result<()> {
+        let blocks = spec
+            .get("blocks")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| {
+                anyhow::anyhow!("spec_json debe incluir un arreglo 'blocks' no vacío")
+            })?;
+        if blocks.is_empty() || blocks.len() > 12 {
+            anyhow::bail!("'blocks' debe tener entre 1 y 12 bloques declarativos");
+        }
+
+        const ALLOWED_KPI_SOURCES: &[&str] = &[
+            "ledger_category_month_total",
+            "ledger_month_total",
+            "pending_reminders_count",
+            "active_watchers_count",
+            "pending_proposals_count",
+        ];
+
+        for (idx, block) in blocks.iter().enumerate() {
+            let kind = block
+                .get("type")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .ok_or_else(|| anyhow::anyhow!("Bloque #{} sin campo 'type'", idx))?;
+
+            match kind {
+                "kpi_stat" => {
+                    let source = block.get("source").and_then(|v| v.as_str()).unwrap_or("");
+                    if !ALLOWED_KPI_SOURCES.contains(&source) {
+                        anyhow::bail!(
+                            "Bloque #{} kpi_stat: 'source' inválido '{}'. Permitidos: {:?}",
+                            idx,
+                            source,
+                            ALLOWED_KPI_SOURCES
+                        );
+                    }
+                }
+                "budget_progress" => {
+                    let limit = block
+                        .get("limit_amount")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    if !limit.is_finite() || limit <= 0.0 {
+                        anyhow::bail!(
+                            "Bloque #{} budget_progress requiere 'limit_amount' > 0",
+                            idx
+                        );
+                    }
+                }
+                "watcher_status_list" | "upcoming_agenda" => {}
+                "checklist" => {
+                    let items = block
+                        .get("items")
+                        .and_then(|v| v.as_array())
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("Bloque #{} checklist requiere 'items'", idx)
+                        })?;
+                    for (j, item) in items.iter().enumerate() {
+                        let label = item.get("label").and_then(|v| v.as_str()).unwrap_or("");
+                        if label.trim().is_empty() {
+                            anyhow::bail!("Checklist bloque #{} item #{} sin 'label'", idx, j);
+                        }
+                    }
+                }
+                other => {
+                    anyhow::bail!(
+                        "Tipo de bloque desconocido '{}'. Permitidos: kpi_stat, budget_progress, watcher_status_list, upcoming_agenda, checklist",
+                        other
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn create_dashboard_panel(
+        &self,
+        title: &str,
+        icon: &str,
+        spec: &serde_json::Value,
+    ) -> Result<i64> {
+        let title = title.trim();
+        if title.is_empty() {
+            anyhow::bail!("El título del panel no puede estar vacío");
+        }
+        Self::validate_dashboard_panel_spec(spec)?;
+        let icon = if icon.trim().is_empty() {
+            "Sparkles"
+        } else {
+            icon.trim()
+        };
+        let next_pos: i64 = self
+            .connection
+            .query_row(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM dashboard_panels",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        let spec_str = serde_json::to_string(spec)?;
+        self.connection.execute(
+            "INSERT INTO dashboard_panels (title, icon, spec_json, position)
+             VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![title, icon, spec_str, next_pos],
+        )?;
+        Ok(self.connection.last_insert_rowid())
+    }
+
+    pub fn update_dashboard_panel(
+        &self,
+        id: i64,
+        title: Option<&str>,
+        icon: Option<&str>,
+        spec: Option<&serde_json::Value>,
+    ) -> Result<bool> {
+        if let Some(s) = spec {
+            Self::validate_dashboard_panel_spec(s)?;
+        }
+        let spec_str = spec.map(serde_json::to_string).transpose()?;
+        let changed = self.connection.execute(
+            "UPDATE dashboard_panels
+             SET title = COALESCE(?2, title),
+                 icon = COALESCE(?3, icon),
+                 spec_json = COALESCE(?4, spec_json),
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?1",
+            rusqlite::params![id, title, icon, spec_str],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_dashboard_panel(&self, id: i64) -> Result<bool> {
+        let changed = self
+            .connection
+            .execute("DELETE FROM dashboard_panels WHERE id = ?1", [id])?;
+        Ok(changed > 0)
+    }
+
+    pub fn toggle_dashboard_panel_checklist(
+        &self,
+        panel_id: i64,
+        item_id: &str,
+        done: bool,
+    ) -> Result<bool> {
+        let spec_raw: String = match self.connection.query_row(
+            "SELECT spec_json FROM dashboard_panels WHERE id = ?1",
+            [panel_id],
+            |row| row.get(0),
+        ) {
+            Ok(s) => s,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(false),
+            Err(e) => return Err(e.into()),
+        };
+        let mut spec: serde_json::Value = serde_json::from_str(&spec_raw)?;
+        let mut found = false;
+        if let Some(blocks) = spec.get_mut("blocks").and_then(|v| v.as_array_mut()) {
+            for block in blocks {
+                if block.get("type").and_then(|v| v.as_str()) == Some("checklist") {
+                    if let Some(items) = block.get_mut("items").and_then(|v| v.as_array_mut()) {
+                        for item in items {
+                            if item.get("id").and_then(|v| v.as_str()) == Some(item_id) {
+                                item["done"] = serde_json::Value::Bool(done);
+                                found = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !found {
+            return Ok(false);
+        }
+        self.update_dashboard_panel(panel_id, None, None, Some(&spec))
+    }
+
+    fn month_expense_total(&self, category: Option<&str>) -> Result<f64> {
+        let month_prefix = chrono::Local::now().format("%Y-%m").to_string();
+        let pattern = format!("{}%", month_prefix);
+        let total: f64 = match category.map(str::trim).filter(|c| !c.is_empty()) {
+            Some(cat) => self.connection.query_row(
+                "SELECT COALESCE(SUM(amount), 0.0)
+                 FROM expenses
+                 WHERE LOWER(category) = LOWER(?1) AND created_at LIKE ?2",
+                rusqlite::params![cat, pattern],
+                |row| row.get(0),
+            )?,
+            None => self.connection.query_row(
+                "SELECT COALESCE(SUM(amount), 0.0)
+                 FROM expenses
+                 WHERE created_at LIKE ?1",
+                [pattern],
+                |row| row.get(0),
+            )?,
+        };
+        Ok(total)
+    }
+
+    pub fn list_hydrated_dashboard_panels(&self) -> Result<Vec<serde_json::Value>> {
+        let mut stmt = self.connection.prepare(
+            "SELECT id, title, icon, spec_json, position, updated_at
+             FROM dashboard_panels
+             ORDER BY position ASC, id ASC",
+        )?;
+        let raw_rows: Vec<(i64, String, String, String, i64, String)> = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        let all_watchers = self.list_web_watchers(20).unwrap_or_default();
+        let all_reminders = self.get_reminders(30).unwrap_or_default();
+        let pending_proposals = self.list_pending_proposals(20).unwrap_or_default();
+
+        let mut panels = Vec::with_capacity(raw_rows.len());
+        for (id, title, icon, spec_raw, position, updated_at) in raw_rows {
+            let mut spec: serde_json::Value = serde_json::from_str(&spec_raw)
+                .unwrap_or_else(|_| serde_json::json!({ "blocks": [] }));
+
+            if let Some(blocks) = spec.get_mut("blocks").and_then(|v| v.as_array_mut()) {
+                for block in blocks {
+                    let kind = block
+                        .get("type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    match kind.as_str() {
+                        "kpi_stat" => {
+                            let source = block.get("source").and_then(|v| v.as_str()).unwrap_or("");
+                            let cat = block.get("category").and_then(|v| v.as_str());
+                            let value: serde_json::Value = match source {
+                                "ledger_category_month_total" | "ledger_month_total" => {
+                                    serde_json::json!(self.month_expense_total(cat).unwrap_or(0.0))
+                                }
+                                "pending_reminders_count" => serde_json::json!(all_reminders
+                                    .iter()
+                                    .filter(|r| r.get("status").and_then(|v| v.as_str())
+                                        == Some("pending"))
+                                    .count()),
+                                "active_watchers_count" => serde_json::json!(all_watchers
+                                    .iter()
+                                    .filter(|w| w.get("status").and_then(|v| v.as_str())
+                                        == Some("active"))
+                                    .count()),
+                                "pending_proposals_count" => {
+                                    serde_json::json!(pending_proposals.len())
+                                }
+                                _ => serde_json::json!(0),
+                            };
+                            block["value"] = value;
+                        }
+                        "budget_progress" => {
+                            let cat = block.get("category").and_then(|v| v.as_str());
+                            let spent = self.month_expense_total(cat).unwrap_or(0.0);
+                            block["spent_amount"] = serde_json::json!(spent);
+                        }
+                        "watcher_status_list" => {
+                            let lim =
+                                block.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
+                            let items: Vec<_> = all_watchers.iter().take(lim).cloned().collect();
+                            block["watchers"] = serde_json::Value::Array(items);
+                        }
+                        "upcoming_agenda" => {
+                            let lim =
+                                block.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
+                            let kw = block
+                                .get("keyword")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.trim().to_lowercase())
+                                .unwrap_or_default();
+                            let items: Vec<_> = all_reminders
+                                .iter()
+                                .filter(|r| {
+                                    r.get("status").and_then(|v| v.as_str()) == Some("pending")
+                                        && (kw.is_empty()
+                                            || r.get("description")
+                                                .and_then(|v| v.as_str())
+                                                .map(|d| d.to_lowercase().contains(&kw))
+                                                .unwrap_or(false))
+                                })
+                                .take(lim)
+                                .cloned()
+                                .collect();
+                            block["items"] = serde_json::Value::Array(items);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            panels.push(serde_json::json!({
+                "id": id,
+                "title": title,
+                "icon": icon,
+                "spec": spec,
+                "position": position,
+                "updated_at": updated_at,
+            }));
+        }
+        Ok(panels)
     }
 }
 
@@ -5335,13 +5687,23 @@ mod tests {
         db.set_browser_domain_policy("Example.com", "trusted")?;
         assert_eq!(
             db.get_browser_domain_policy("example.com")?.as_deref(),
-            Some("trusted")
+            Some("trusted_non_financial")
+        );
+        db.set_browser_domain_policy("bank.example.com", "restricted")?;
+        assert_eq!(
+            db.get_browser_domain_policy("bank.example.com")?.as_deref(),
+            Some("ask_always")
+        );
+        db.set_browser_domain_policy("docs.example.com", "ask_always")?;
+        assert_eq!(
+            db.get_browser_domain_policy("docs.example.com")?.as_deref(),
+            Some("ask_always")
         );
         let policies = db.list_browser_domain_policies()?;
-        assert_eq!(policies.len(), 1);
+        assert_eq!(policies.len(), 3);
         assert_eq!(
             policies[0].get("domain").and_then(|v| v.as_str()),
-            Some("example.com")
+            Some("bank.example.com")
         );
         Ok(())
     }
@@ -5383,6 +5745,99 @@ mod tests {
 
         assert!(db.delete_site_credential("example.com")?);
         assert!(db.get_site_credential_secret("example.com")?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn test_site_credential_invalid_nonce_length_returns_err() -> anyhow::Result<()> {
+        let _scoped = ScopedTestDataDir::new()?;
+        let db = TenantDB::open("test_vault_nonce", "test_key_nonce")?;
+        db.upsert_site_credential("badnonce.example.com", "alice", "secret")?;
+        db.connection().execute(
+            "UPDATE site_credentials SET nonce_b64 = 'AQIDBA==' WHERE domain = 'badnonce.example.com'",
+            [],
+        )?;
+        let err = db
+            .get_site_credential_secret("badnonce.example.com")
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("Invalid site credential nonce length"),
+            "unexpected error: {}",
+            err
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_release_processing_proposal_reverts_only_processing() -> anyhow::Result<()> {
+        let _scoped = ScopedTestDataDir::new()?;
+        let db = TenantDB::open("test_release_user", "test_key_release")?;
+        let id = db.create_proactive_proposal(
+            "send_whatsapp",
+            "Enviar mensaje",
+            "Test",
+            &serde_json::json!({ "to_jid": "123", "text": "hola" }).to_string(),
+            0.9,
+            "chronos",
+        )?;
+        assert!(db.claim_pending_proposal(id)?.is_some());
+        assert_eq!(
+            db.get_proposal(id)?
+                .and_then(|p| p.get("status").and_then(|v| v.as_str()).map(str::to_string)),
+            Some("processing".to_string())
+        );
+
+        assert!(db.release_processing_proposal(id)?);
+        assert_eq!(
+            db.get_proposal(id)?
+                .and_then(|p| p.get("status").and_then(|v| v.as_str()).map(str::to_string)),
+            Some("pending".to_string())
+        );
+
+        db.resolve_proposal(id, "approved", None)?;
+        assert!(!db.release_processing_proposal(id)?);
+        Ok(())
+    }
+
+    #[test]
+    fn test_dashboard_panels_validation_and_hydration() -> anyhow::Result<()> {
+        let _scoped = ScopedTestDataDir::new()?;
+        let db = TenantDB::open("test_panels_user", "test_key_panels")?;
+
+        // Unknown block type must be rejected
+        let bad_spec = serde_json::json!({
+            "blocks": [{ "type": "script_html", "html": "<script>alert(1)</script>" }]
+        });
+        assert!(db
+            .create_dashboard_panel("Bad", "Sparkles", &bad_spec)
+            .is_err());
+
+        db.add_expense(15_000.0, "Compra súper", Some("comida"))?;
+        let valid_spec = serde_json::json!({
+            "blocks": [
+                {
+                    "type": "budget_progress",
+                    "label": "Comida",
+                    "category": "comida",
+                    "limit_amount": 200000.0
+                },
+                {
+                    "type": "checklist",
+                    "label": "Tareas",
+                    "items": [{ "id": "i1", "label": "Pagar luz", "done": false }]
+                }
+            ]
+        });
+        let pid = db.create_dashboard_panel("Mi Mes", "Wallet", &valid_spec)?;
+        assert!(db.toggle_dashboard_panel_checklist(pid, "i1", true)?);
+
+        let hydrated = db.list_hydrated_dashboard_panels()?;
+        assert_eq!(hydrated.len(), 1);
+        let blocks = hydrated[0]["spec"]["blocks"].as_array().unwrap();
+        assert_eq!(blocks[0]["spent_amount"].as_f64(), Some(15_000.0));
+        assert_eq!(blocks[1]["items"][0]["done"].as_bool(), Some(true));
+        assert!(db.delete_dashboard_panel(pid)?);
         Ok(())
     }
 }

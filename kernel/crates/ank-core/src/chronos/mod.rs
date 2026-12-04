@@ -1,12 +1,32 @@
-use chrono::{DateTime, Utc};
+pub mod cascade;
+pub mod lookahead;
+pub mod sensors;
+
+use chrono::{DateTime, Timelike, Utc};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::{mpsc, RwLock};
 use tokio::time::{sleep, Duration};
+use tokio_stream::StreamExt;
 use tracing::{error, info};
 
+use crate::chal::CognitiveHAL;
+use crate::enclave::{MasterEnclave, TenantDB};
 use crate::pcb::PCB;
+use crate::proactive_outbox::ProactiveOutboxRouter;
 use crate::scheduler::{SchedulerEvent, SharedScheduler};
 use crate::vcm::swap::LanceSwapManager;
+
+pub const KV_CHRONOS_CONSOLIDATED_HASH: &str = "chronos_last_consolidated_hash";
+
+#[derive(Clone)]
+pub struct ChronosRuntimeDeps {
+    pub master_enclave: Arc<MasterEnclave>,
+    pub hal: Arc<CognitiveHAL>,
+    pub http_client: Arc<reqwest::Client>,
+    pub outbox_router: Arc<ProactiveOutboxRouter>,
+    pub live_sessions: Arc<RwLock<HashMap<String, String>>>,
+}
 
 /// --- CHRONOS DAEMON ---
 /// Responsable de la asimilación de memoria a largo plazo y consolidación semántica.
@@ -24,6 +44,12 @@ pub struct ChronosDaemon {
     cooldown: chrono::Duration,
     /// Timestamp de la última consolidación ejecutada.
     last_consolidation: Arc<RwLock<DateTime<Utc>>>,
+    /// Timestamp del último lookahead proactivo (cada 4 horas).
+    last_lookahead: Arc<RwLock<DateTime<Utc>>>,
+    /// Timestamp del último poll de sensores Google Calendar / Gmail (cada 15 min).
+    last_sensor_poll: Arc<RwLock<DateTime<Utc>>>,
+    /// Dependencias opcionales v2 para Server Tick 24/7, cascada y persistencia.
+    runtime: Option<ChronosRuntimeDeps>,
 }
 
 impl ChronosDaemon {
@@ -41,18 +67,46 @@ impl ChronosDaemon {
             idle_threshold: chrono::Duration::minutes(idle_minutes),
             cooldown: chrono::Duration::hours(cooldown_hours),
             last_consolidation: Arc::new(RwLock::new(Utc::now() - chrono::Duration::days(1))), // Init in the past
+            last_lookahead: Arc::new(RwLock::new(Utc::now() - chrono::Duration::hours(5))),
+            last_sensor_poll: Arc::new(RwLock::new(Utc::now() - chrono::Duration::minutes(20))),
+            runtime: None,
         }
+    }
+
+    pub fn with_runtime(mut self, deps: ChronosRuntimeDeps) -> Self {
+        self.runtime = Some(deps);
+        self
     }
 
     /// Inicia el bucle infinito del demonio en un hilo de background.
     pub fn start(self) {
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        self.start_with_shutdown(rx);
+    }
+
+    /// Inicia ChronosDaemon v2 con apagado ordenado vía `shutdown_rx`.
+    pub fn start_with_shutdown(self, mut shutdown_rx: tokio::sync::watch::Receiver<bool>) {
         tokio::spawn(async move {
-            info!("Chronos Daemon started. Monitoring for idle states...");
+            info!("Chronos Daemon v2 started. Monitoring 24/7 ticks & idle states...");
 
             loop {
-                // Dormir antes de la siguiente revisión (30 segundos por defecto)
-                sleep(Duration::from_secs(30)).await;
+                tokio::select! {
+                    _ = sleep(Duration::from_secs(30)) => {}
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            info!("Chronos Daemon v2 shutting down cleanly.");
+                            break;
+                        }
+                    }
+                }
 
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+
+                if let Err(e) = self.run_server_tick().await {
+                    error!("Chronos server tick failed: {}", e);
+                }
                 if let Err(e) = self.run_step().await {
                     error!("Chronos execution step failed: {}", e);
                 }
@@ -92,6 +146,209 @@ impl ChronosDaemon {
         pcb
     }
 
+    /// Resuelve sin duplicados la unión de tenants 24/7 y sesiones vivas en memoria.
+    async fn resolve_active_tenants(&self) -> Vec<(String, String, u32)> {
+        let Some(ref rt) = self.runtime else {
+            return Vec::new();
+        };
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut out: Vec<(String, String, u32)> = Vec::new();
+
+        if let Ok(list) = rt.master_enclave.list_active_24_7_tenants().await {
+            for cfg in list {
+                if seen.insert(cfg.tenant_id.clone()) {
+                    out.push((cfg.tenant_id, cfg.session_key_hash, cfg.daily_llm_budget));
+                }
+            }
+        }
+
+        let live = rt.live_sessions.read().await;
+        for (tid, sk) in live.iter() {
+            if !sk.is_empty() && seen.insert(tid.clone()) {
+                out.push((tid.clone(), sk.clone(), 30));
+            }
+        }
+        out
+    }
+
+    /// Server Tick central cada 30s: dispara recordatorios vencidos y ejecuta cascada periódica.
+    pub async fn run_server_tick(&self) -> anyhow::Result<()> {
+        let Some(ref rt) = self.runtime else {
+            return Ok(());
+        };
+        let tenants = self.resolve_active_tenants().await;
+        if tenants.is_empty() {
+            return Ok(());
+        }
+
+        for (tenant_id, session_key, daily_budget) in &tenants {
+            let tid = tenant_id.clone();
+            let sk = session_key.clone();
+            if let Ok(fired) = TenantDB::with_async(tid.clone(), sk.clone(), |db| {
+                db.fire_due_reminders(chrono::Local::now())
+            })
+            .await
+            {
+                for rem in fired {
+                    let desc = rem
+                        .get("description")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let next = rem.get("next_remind_at").and_then(|v| v.as_str());
+                    let hist_line = if let Some(n) = next {
+                        format!("⏰ Recordatorio: {} (próximo: {})", desc, n)
+                    } else {
+                        format!("⏰ Recordatorio: {}", desc)
+                    };
+                    let _ =
+                        Self::append_chat_history_line(tenant_id, "ASSISTANT", &hist_line).await;
+
+                    let has_ws = rt.outbox_router.has_active_ws(tenant_id).await;
+                    if has_ws {
+                        rt.outbox_router
+                            .emit_realtime(tenant_id, "reminder_due", rem.clone());
+                    } else {
+                        let _ = rt
+                            .outbox_router
+                            .dispatch(tenant_id, session_key, None, &hist_line, "high", Some(rem))
+                            .await;
+                    }
+                }
+            }
+
+            // Watchers vencidos: Nivel 0 SHA-256 diff, solo escala a Nivel 1/2 si hubo cambios.
+            if let Ok(signals) =
+                lookahead::check_due_web_watchers(tenant_id, session_key, &rt.http_client).await
+            {
+                for sig in signals {
+                    let _ = cascade::evaluate_signal_cascade(
+                        tenant_id,
+                        session_key,
+                        *daily_budget,
+                        sig,
+                        &rt.hal,
+                        &rt.outbox_router,
+                    )
+                    .await;
+                }
+            }
+        }
+
+        // Lookahead determinístico cada 4 horas (cumpleaños + choques de agenda).
+        let should_lookahead = {
+            let last = self.last_lookahead.read().await;
+            Utc::now() - *last >= chrono::Duration::hours(4)
+        };
+        if should_lookahead {
+            {
+                let mut last = self.last_lookahead.write().await;
+                *last = Utc::now();
+            }
+            let today = chrono::Local::now().date_naive();
+            for (tenant_id, session_key, _) in &tenants {
+                let _ = TenantDB::with_async(tenant_id.clone(), session_key.clone(), move |db| {
+                    let _ = lookahead::scan_upcoming_birthdays(db, today)?;
+                    let _ = lookahead::scan_reminder_overlaps(db, today)?;
+                    Ok(())
+                })
+                .await;
+            }
+        }
+
+        // Sensores Google Calendar + Gmail (cada 15 min) + Morning Pulse diario.
+        let should_poll_sensors = {
+            let last = self.last_sensor_poll.read().await;
+            Utc::now() - *last >= chrono::Duration::minutes(15)
+        };
+        if should_poll_sensors {
+            {
+                let mut last = self.last_sensor_poll.write().await;
+                *last = Utc::now();
+            }
+            let now_local = chrono::Local::now();
+            let today = now_local.date_naive();
+            let now_hhmm = format!("{:02}:{:02}", now_local.hour(), now_local.minute());
+
+            for (tenant_id, session_key, daily_budget) in &tenants {
+                let _ = sensors::run_google_sensors_for_tenant(
+                    tenant_id,
+                    session_key,
+                    *daily_budget,
+                    &rt.http_client,
+                    &rt.hal,
+                    &rt.outbox_router,
+                )
+                .await;
+
+                let pulse_hhmm = rt
+                    .master_enclave
+                    .get_tenant_24_7_config(tenant_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|c| c.quiet_hours_end)
+                    .unwrap_or_else(|| "08:30".to_string());
+                let now_str = now_hhmm.clone();
+                if let Ok(Some(pulse_msg)) =
+                    TenantDB::with_async(tenant_id.clone(), session_key.clone(), move |db| {
+                        sensors::build_morning_pulse_if_due(db, today, &now_str, &pulse_hhmm)
+                    })
+                    .await
+                {
+                    let _ = rt
+                        .outbox_router
+                        .dispatch(tenant_id, session_key, None, &pulse_msg, "normal", None)
+                        .await;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    async fn append_chat_history_line(
+        tenant_id: &str,
+        role: &str,
+        text: &str,
+    ) -> anyhow::Result<()> {
+        let base_dir = std::env::var("AEGIS_DATA_DIR").unwrap_or_else(|_| ".".to_string());
+        let path = std::path::Path::new(&base_dir)
+            .join("users")
+            .join(tenant_id)
+            .join("workspace")
+            .join("chat_history.log");
+        if let Some(parent) = path.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+        let line = format!("[{}] {}: {}\n", ts, role, text.replace('\n', " "));
+        use tokio::io::AsyncWriteExt;
+        let mut file = tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .await?;
+        file.write_all(line.as_bytes()).await?;
+        Ok(())
+    }
+
+    fn load_tenant_recent_chat_lines(tenant_id: &str) -> Option<String> {
+        let base_dir = std::env::var("AEGIS_DATA_DIR").unwrap_or_else(|_| ".".to_string());
+        let path = std::path::Path::new(&base_dir)
+            .join("users")
+            .join(tenant_id)
+            .join("workspace")
+            .join("chat_history.log");
+        let content = std::fs::read_to_string(path).ok()?;
+        let lines: Vec<&str> = content.lines().rev().take(40).collect();
+        let recent = lines.into_iter().rev().collect::<Vec<&str>>().join("\n");
+        if recent.trim().is_empty() {
+            None
+        } else {
+            Some(recent)
+        }
+    }
+
     /// Punto de entrada para la ejecución del demonio (Loop lógico).
     pub async fn run_step(&self) -> anyhow::Result<()> {
         // 1. Verificar Cooldown (Prevenir saturación)
@@ -110,6 +367,60 @@ impl ChronosDaemon {
             {
                 let mut last = self.last_consolidation.write().await;
                 *last = Utc::now();
+            }
+
+            if let Some(ref rt) = self.runtime {
+                let tenants = self.resolve_active_tenants().await;
+                for (tenant_id, session_key, daily_budget) in tenants {
+                    let Some(recent) = Self::load_tenant_recent_chat_lines(&tenant_id) else {
+                        continue;
+                    };
+                    let chat_hash = lookahead::sha256_hex(&recent);
+                    let hash_clone = chat_hash.clone();
+                    let should_run =
+                        TenantDB::with_async(tenant_id.clone(), session_key.clone(), move |db| {
+                            let prev = db.get_kv(KV_CHRONOS_CONSOLIDATED_HASH)?;
+                            if prev.as_deref() == Some(hash_clone.as_str()) {
+                                return Ok(false);
+                            }
+                            cascade::try_consume_daily_llm_budget(db, daily_budget)
+                        })
+                        .await
+                        .unwrap_or(false);
+
+                    if !should_run {
+                        continue;
+                    }
+
+                    let mut pcb = self.build_consolidation_pcb(&tenant_id, &recent);
+                    pcb.session_key = Some(session_key.clone());
+                    let shared_pcb = Arc::new(RwLock::new(pcb));
+                    if let Ok(mut stream) = rt.hal.clone().route_and_execute(shared_pcb, None).await
+                    {
+                        let mut full_resp = String::new();
+                        while let Some(chunk_res) = stream.next().await {
+                            if let Ok(chunk) = chunk_res {
+                                full_resp.push_str(&chunk);
+                            }
+                        }
+                        let resp_clone = full_resp.clone();
+                        let hash_save = chat_hash.clone();
+                        if let Ok(saved) = TenantDB::with_async(
+                            tenant_id.clone(),
+                            session_key.clone(),
+                            move |db| {
+                                let count = cascade::persist_consolidated_facts(db, &resp_clone)?;
+                                db.set_kv(KV_CHRONOS_CONSOLIDATED_HASH, &hash_save)?;
+                                Ok(count)
+                            },
+                        )
+                        .await
+                        {
+                            info!(tenant = %tenant_id, saved, "Chronos nocturnal consolidation persisted facts");
+                        }
+                    }
+                }
+                return Ok(());
             }
 
             let (tenant_id, raw_text) = Self::load_latest_tenant_chat_log();
@@ -251,5 +562,54 @@ mod tests {
             .memory_pointers
             .l1_instruction
             .contains("Usuario dijo que le gusta el café."));
+    }
+
+    #[test]
+    fn test_chronos_budget_and_level0_dedup() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("aegis_chronos_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        std::env::set_var("AEGIS_DATA_DIR", &dir);
+        let db = TenantDB::open("test_chronos_v2", "test_key_chronos")?;
+
+        // Daily LLM budget enforcement
+        assert!(cascade::try_consume_daily_llm_budget(&db, 2)?);
+        assert!(cascade::try_consume_daily_llm_budget(&db, 2)?);
+        assert!(!cascade::try_consume_daily_llm_budget(&db, 2)?);
+
+        // Feedback threshold elevation when dismissed >= 5 and approved == 0
+        assert!((cascade::confidence_threshold_for_feedback(0, 5) - 0.95).abs() < f64::EPSILON);
+        assert!((cascade::confidence_threshold_for_feedback(1, 5) - 0.70).abs() < f64::EPSILON);
+
+        // Level 0 web_text normalization + SHA-256 dedup
+        let h1 = lookahead::sha256_hex(&lookahead::normalize_web_text("Hola   mundo\n\t2026"));
+        let h2 = lookahead::sha256_hex(&lookahead::normalize_web_text("Hola mundo 2026"));
+        assert_eq!(h1, h2);
+
+        // Nocturnal consolidation fact persistence
+        let saved = cascade::persist_consolidated_facts(
+            &db,
+            r#"{"summary":"ok","facts":[{"category":"rutina","fact":"Toma café a las 8am"}]}"#,
+        )?;
+        assert_eq!(saved, 1);
+
+        // Morning pulse deduplication (max 1 per local calendar date)
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+        let pulse1 = sensors::build_morning_pulse_if_due(&db, today, "08:35", "08:30")?;
+        assert!(pulse1.is_some());
+        let pulse2 = sensors::build_morning_pulse_if_due(&db, today, "09:00", "08:30")?;
+        assert!(pulse2.is_none());
+
+        // Gmail Level 0 keyword triage
+        assert!(sensors::classify_gmail_level0(
+            "Confirmación de reserva de vuelo",
+            "Check-in abierto"
+        ));
+        assert!(!sensors::classify_gmail_level0(
+            "Newsletter semanal",
+            "Ofertas de verano"
+        ));
+
+        let _ = std::fs::remove_dir_all(dir);
+        Ok(())
     }
 }

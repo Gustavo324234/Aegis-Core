@@ -77,6 +77,23 @@ function withAegisAssistant(config) {
         });
       }
 
+      const notifListenerName = '.voice.AegisNotificationListenerService';
+      if (!application.service.some((s) => s.$ && s.$['android:name'] === notifListenerName)) {
+        application.service.push({
+          $: {
+            'android:name': notifListenerName,
+            'android:label': 'Aegis Notification Bridge',
+            'android:permission': 'android.permission.BIND_NOTIFICATION_LISTENER_SERVICE',
+            'android:exported': 'true',
+          },
+          'intent-filter': [
+            {
+              action: [{ $: { 'android:name': 'android.service.notification.NotificationListenerService' } }],
+            },
+          ],
+        });
+      }
+
       if (!isPlayStoreBuild) {
         application.provider = application.provider || [];
         const providerAuth = '${applicationId}.aegis.fileprovider';
@@ -173,6 +190,10 @@ function withAegisAssistant(config) {
         )
       );
       fs.writeFileSync(path.join(voiceDir, 'AegisVoiceForegroundService.kt'), KOTLIN_SERVICE);
+      fs.writeFileSync(
+        path.join(voiceDir, 'AegisNotificationListenerService.kt'),
+        KOTLIN_NOTIFICATION_LISTENER
+      );
 
       if (!isPlayStoreBuild) {
         const xmlDir = path.join(
@@ -236,13 +257,35 @@ import kotlin.math.sqrt
 class AegisAssistantModule(private val reactCtx: ReactApplicationContext) :
   ReactContextBaseJavaModule(reactCtx) {
 
+  init {
+    activeReactContext = reactCtx
+  }
+
   override fun getName(): String = "AegisAssistantModule"
 
   companion object {
     @Volatile
+    var activeReactContext: ReactApplicationContext? = null
+    @Volatile
     var pendingAssistTrigger: Boolean = false
     @Volatile
     var pendingVoiceCommand: String? = null
+
+    fun emitCapturedNotification(pkg: String, label: String, title: String, body: String, postedAt: Long, key: String) {
+      val ctx = activeReactContext ?: return
+      if (!ctx.hasActiveReactInstance()) return
+      val map = Arguments.createMap().apply {
+        putString("package_name", pkg)
+        putString("app_label", label)
+        putString("title", title)
+        putString("body", body)
+        putDouble("posted_at_ms", postedAt.toDouble())
+        putString("dedup_key", key)
+      }
+      ctx
+        .getJSModule(com.facebook.react.modules.core.DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+        .emit("AegisNotificationCaptured", map)
+    }
 
     fun handleLaunchIntent(intent: Intent?) {
       val cmd = intent?.getStringExtra("aegis_voice_command")?.trim()
@@ -555,6 +598,19 @@ class AegisAssistantModule(private val reactCtx: ReactApplicationContext) :
       }
     }
   }
+
+  @ReactMethod
+  fun openNotificationListenerSettings(promise: Promise) {
+    try {
+      val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      reactCtx.startActivity(intent)
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.resolve(false)
+    }
+  }
 }
 `;
 
@@ -855,6 +911,39 @@ class AegisVoiceForegroundService : Service(), TextToSpeech.OnInitListener {
     tts?.stop()
     tts?.shutdown()
     super.onDestroy()
+  }
+}
+`;
+
+const KOTLIN_NOTIFICATION_LISTENER = `package io.aegis.app.voice
+
+import android.app.Notification
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+
+class AegisNotificationListenerService : NotificationListenerService() {
+  override fun onNotificationPosted(sbn: StatusBarNotification?) {
+    if (sbn == null) return
+    val pkg = sbn.packageName ?: return
+    if (pkg.startsWith("com.aegis") || pkg.startsWith("io.aegis")) return
+    val flags = sbn.notification?.flags ?: 0
+    if ((flags and Notification.FLAG_ONGOING_EVENT) != 0) return
+    if ((flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+
+    val extras = sbn.notification?.extras ?: return
+    val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+    val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
+    if (title.isEmpty() && text.isEmpty()) return
+
+    val appLabel = try {
+      val pm = applicationContext.packageManager
+      val info = pm.getApplicationInfo(pkg, 0)
+      pm.getApplicationLabel(info).toString()
+    } catch (_: Exception) {
+      pkg
+    }
+    val dedupKey = "\${pkg}:\${sbn.id}:\${sbn.postTime}"
+    AegisAssistantModule.emitCapturedNotification(pkg, appLabel, title, text, sbn.postTime, dedupKey)
   }
 }
 `;

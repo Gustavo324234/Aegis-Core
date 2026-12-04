@@ -22,6 +22,7 @@ import {
   Key,
 } from 'lucide-react';
 import { useAegisStore } from '../store/useAegisStore';
+import { Proactive247SettingsCard } from './proactive/Proactive247SettingsCard';
 
 interface OAuthProviderStatus {
   connected: boolean;
@@ -1439,6 +1440,8 @@ const ConnectedAccountsTab: React.FC<{
           </div>
         )}
       </div>
+
+      <Proactive247SettingsCard />
     </div>
   );
 };

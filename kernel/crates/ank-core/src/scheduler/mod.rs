@@ -196,6 +196,10 @@ impl CognitiveScheduler {
         }
     }
 
+    pub fn touch_activity(&mut self) {
+        self.last_activity = Utc::now();
+    }
+
     #[instrument(skip(self), name = "ANK_Handle_Event")]
     async fn handle_event(&mut self, event: SchedulerEvent) -> anyhow::Result<()> {
         use anyhow::Context;

@@ -1,7 +1,7 @@
 # CORE-442: Enrutador multicanal (`Web/App`, `WhatsApp`, `Telegram` nativo) y entrega orgánica de la cola *"lo que estaba por decir"*
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Crítica
 - **Épica:** EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos
 - **Asignado a:** Kernel Engineer

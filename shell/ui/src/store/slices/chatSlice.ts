@@ -4,7 +4,15 @@ import { useMusicStore } from '../musicStore';
 import { useTerminalStore } from '../terminalStore';
 import { usePrStore } from '../prStore';
 import { useAgentInboxStore } from '../agentInboxStore';
-import type { AegisState, RoutingInfo, StoreGet, StoreSet, SupervisorEventPayload } from '../types';
+import type {
+    AegisState,
+    ProactiveProposal,
+    QueuedOutboxItem,
+    RoutingInfo,
+    StoreGet,
+    StoreSet,
+    SupervisorEventPayload,
+} from '../types';
 import { getLanguage } from '../../i18n';
 import {
     buildWsUrl,
@@ -14,9 +22,46 @@ import {
     storeRuntime,
 } from '../shared';
 
-export type ChatSlice = Pick<AegisState, 'loadChatHistory' | 'loadOlderHistory' | 'clearChatView' | 'setCleanOnOpen' | 'connect' | 'disconnect' | 'sendMessage' | 'retryPendingMessage' | 'dismissPendingRetry' | 'appendToken' | 'setStatus' | 'clearHistory' | 'clearAgentTraces' | 'addSystemMessage'>;
+export type ChatSlice = Pick<AegisState, 'proactiveProposals' | 'queuedOutbox' | 'fetchProactiveCards' | 'pushProactiveCard' | 'removeProactiveCard' | 'loadChatHistory' | 'loadOlderHistory' | 'clearChatView' | 'setCleanOnOpen' | 'connect' | 'disconnect' | 'sendMessage' | 'retryPendingMessage' | 'dismissPendingRetry' | 'appendToken' | 'setStatus' | 'clearHistory' | 'clearAgentTraces' | 'addSystemMessage'>;
 
 export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
+    proactiveProposals: [],
+    queuedOutbox: [],
+    fetchProactiveCards: async () => {
+        const { tenantId, sessionKey } = get();
+        if (!tenantId || !sessionKey) return;
+        try {
+            const res = await fetch('/api/personal/proactive/cards', {
+                headers: {
+                    'x-citadel-tenant': tenantId,
+                    'x-citadel-key': sessionKey,
+                },
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            const proposals = Array.isArray(data.proposals) ? (data.proposals as ProactiveProposal[]) : [];
+            const outbox = Array.isArray(data.queued_outbox) ? (data.queued_outbox as QueuedOutboxItem[]) : [];
+            set({ proactiveProposals: proposals, queuedOutbox: outbox });
+        } catch {
+            // Silent on network failure
+        }
+    },
+    pushProactiveCard: (card: ProactiveProposal) => {
+        if (!card || typeof card.id !== 'number') return;
+        set((state) => {
+            const exists = state.proactiveProposals.some((p) => p.id === card.id);
+            const next = exists
+                ? state.proactiveProposals.map((p) => (p.id === card.id ? card : p))
+                : [card, ...state.proactiveProposals];
+            return { proactiveProposals: next };
+        });
+    },
+    removeProactiveCard: (id: number) => {
+        set((state) => ({
+            proactiveProposals: state.proactiveProposals.filter((p) => p.id !== id),
+            queuedOutbox: state.queuedOutbox.filter((q) => q.proposal_id !== id),
+        }));
+    },
     loadChatHistory: async (tenantId: string, sessionKey: string) => {
         try {
             const res = await fetch('/api/chat/history?respect_clean=true&limit=25', {
@@ -490,6 +535,17 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
                 case 'chat_notification': {
                     const d = data as { message: string };
                     get().addSystemMessage(d.message || '');
+                    break;
+                }
+                case 'proactive_card': {
+                    const card = data as ProactiveProposal;
+                    if (card && typeof card.id === 'number') {
+                        get().pushProactiveCard(card);
+                        const prio = (card.priority || '').toLowerCase();
+                        if ((prio === 'high' || prio === 'critical') && get().voiceEnabled && card.title) {
+                            speakNaturalText(card.title);
+                        }
+                    }
                     break;
                 }
                 case 'reminder_due': {

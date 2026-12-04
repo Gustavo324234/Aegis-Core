@@ -1,7 +1,7 @@
 # CORE-440: Modo 24/7 en `MasterEnclave`, esquema proactivo/bóveda en `TenantDB` y ejecutor REST determinístico de `Action Cards`
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Crítica
 - **Épica:** EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos
 - **Asignado a:** Kernel Engineer
@@ -132,8 +132,16 @@ Montar en `ank-http/src/routes/personal.rs`:
 
 ## Acceptance Criteria
 
-- [ ] Activar Modo 24/7 persiste la configuración en `MasterEnclave` y permite reabrir `TenantDB` tras simular un reinicio de memoria; desactivarlo borra la fila de `background_24_7_tenants` inmediatamente.
-- [ ] `POST /api/personal/proactive/:id/approve` ejecuta `log_expense`, `create_reminder` y `reschedule_reminder` en `<50ms` con `0` llamadas al router de IA y actualiza `proactive_feedback`.
-- [ ] `site_credentials` cifra/descifra internamente con `Aes256Gcm` y nunca expone el secreto en listados JSON.
-- [ ] Tests unitarios en `enclave::tests` para ciclo de vida 24/7, `proactive_proposals`, `proactive_outbox`, `proactive_feedback` y `site_credentials`.
-- [ ] `cargo check --workspace`, `cargo test -p ank-core -p ank-http` y `cargo clippy --workspace -- -D warnings` en verde.
+- [x] Activar Modo 24/7 persiste la configuración en `MasterEnclave` y permite reabrir `TenantDB` tras simular un reinicio de memoria; desactivarlo borra la fila de `background_24_7_tenants` inmediatamente.
+- [x] `POST /api/personal/proactive/:id/approve` ejecuta `log_expense`, `create_reminder` y `reschedule_reminder` en `<50ms` con `0` llamadas al router de IA y actualiza `proactive_feedback`.
+- [x] `site_credentials` cifra/descifra internamente con `Aes256Gcm` y nunca expone el secreto en listados JSON.
+- [x] Tests unitarios en `enclave::tests` para ciclo de vida 24/7, `proactive_proposals`, `proactive_outbox`, `proactive_feedback` y `site_credentials`.
+- [x] `cargo check --workspace`, `cargo test -p ank-core -p ank-http` y `cargo clippy --workspace -- -D warnings` en verde (PR `#399`, commit `e0da802`).
+
+## Auditoría Post-Merge (`PR #399` — 2026-12-04)
+
+Implementación fusionada en `main` (`e0da802`). En la auditoría arquitectónica posterior se identificaron **4 ajustes de endurecimiento** incorporados como **Paso 0 obligatorio de `CORE-441` (Sesión 2)**:
+1. **Rollback de `status = 'processing'` a `'pending'` ante fallos en `approve_proactive_card` (`personal.rs:279-526`):** evitar que un error transitorio de WhatsApp, Google Calendar o validación deje la propuesta trabada en `'processing'` e invisible para reintentar.
+2. **Validación Zero-Panic de longitud de nonce (`enclave/mod.rs:1390-1399`):** verificar `nonce_bytes.len() == 12` antes de `Nonce::from_slice(&nonce_bytes)` devolviendo `Err` limpio en lugar de `panic!`.
+3. **Alineación de `trust_level` en `set_browser_domain_policy` (`enclave/mod.rs:1276-1279`):** aceptar `"ask_always" | "standard" | "trusted_non_financial"` (mapeando los alias `"restricted" -> "ask_always"` y `"trusted" -> "trusted_non_financial"` para compatibilidad con `CORE-446`/`CORE-448`).
+4. **Soporte de `preferred_channels = []` y mejoras en `personal.rs`:** permitir lista vacía en `sanitize_channels` (`personal.rs:100`, modo *"guardar siempre en cola para la próxima charla"*), normalizar categoría con `normalize_expense_category` en `approve_proactive_card` (`L327`) y reutilizar `state.hal.http_client` con timeout explícito (`L497`).

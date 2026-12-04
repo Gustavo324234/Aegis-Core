@@ -383,9 +383,16 @@ async fn handle_chat(
     let mut ping_interval = tokio::time::interval(std::time::Duration::from_secs(30));
     ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
-    // Disparador de recordatorios vencidos (cada 30s mientras la sesión está conectada)
-    let mut reminder_interval = tokio::time::interval(std::time::Duration::from_secs(30));
-    reminder_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // CORE-441 / CORE-442: Suscripción al canal central de eventos proactivos y recordatorios.
+    state.outbox_router.register_ws_client(&tenant_id).await;
+    if !hash.is_empty() {
+        state
+            .live_sessions
+            .write()
+            .await
+            .insert(tenant_id.clone(), hash.clone());
+    }
+    let mut realtime_rx = state.outbox_router.subscribe();
 
     // 4. Loop
     let mut last_failed_prompt: Option<String> = None;
@@ -454,29 +461,16 @@ async fn handle_chat(
                 }
                 continue;
             }
-            _ = reminder_interval.tick() => {
-                if !hash.is_empty() {
-                    let t_id = tenant_id.clone();
-                    let s_key = hash.clone();
-                    if let Ok(Ok(fired)) = tokio::task::spawn_blocking(move || {
-                        ank_core::enclave::TenantDB::open(&t_id, &s_key)
-                            .and_then(|db| db.fire_due_reminders(chrono::Local::now()))
-                    })
-                    .await
-                    {
-                        for rem in fired {
-                            let desc = rem.get("description").and_then(|v| v.as_str()).unwrap_or("");
-                            let frame = json!({ "event": "reminder_due", "data": rem });
-                            let _ = socket.send(Message::Text(frame.to_string())).await;
-                            let next = rem.get("next_remind_at").and_then(|v| v.as_str());
-                            let hist_line = if let Some(n) = next {
-                                format!("⏰ Recordatorio: {} (próximo: {})", desc, n)
-                            } else {
-                                format!("⏰ Recordatorio: {}", desc)
-                            };
-                            let _ = append_to_chat_history(&tenant_id, "ASSISTANT", &hist_line).await;
-                        }
+            rt_ev = realtime_rx.recv() => {
+                match rt_ev {
+                    Ok(ev) if ev.tenant_id == tenant_id => {
+                        let frame = json!({ "event": ev.event_type, "data": ev.payload });
+                        let _ = socket.send(Message::Text(frame.to_string())).await;
                     }
+                    Err(broadcast::error::RecvError::Lagged(n)) => {
+                        warn!("[ChatWS] tenant={} realtime_rx lagged by {} events", tenant_id, n);
+                    }
+                    _ => {}
                 }
                 continue;
             }
@@ -1007,6 +1001,22 @@ async fn handle_chat(
                 ))
                 .await;
 
+            // CORE-442: Capturar IDs de proactive_outbox que se inyectan en dynamic_ctx
+            // para marcarlos como delivered_chat solo si el turno produce tokens válidos.
+            let pending_outbox_ids: Vec<i64> = if !hash.is_empty() {
+                ank_core::enclave::TenantDB::with_async(tenant_id.clone(), hash.clone(), |db| {
+                    let items = db.list_queued_outbox(3)?;
+                    Ok(items
+                        .iter()
+                        .filter_map(|v| v.get("id").and_then(|id| id.as_i64()))
+                        .collect())
+                })
+                .await
+                .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+
             // Streamear con el receiver ya suscrito antes del dispatch.
             // CORE-FIX (C): pasamos el receiver de AgentEvents para que las preguntas
             // del supervisor (y demás eventos) sigan llegando a la UI mientras el turno
@@ -1043,6 +1053,15 @@ async fn handle_chat(
             // Save user + assistant turn to history only if the model produced output
             if !full_response.trim().is_empty() {
                 last_failed_prompt = None;
+                if !pending_outbox_ids.is_empty() && !hash.is_empty() {
+                    let ids = pending_outbox_ids;
+                    let _ = ank_core::enclave::TenantDB::with_async(
+                        tenant_id.clone(),
+                        hash.clone(),
+                        move |db| db.mark_outbox_delivered(&ids, "chat_turn"),
+                    )
+                    .await;
+                }
                 let _ = append_to_chat_history(&tenant_id, "USER", &user_message_text).await;
                 let _ = append_to_chat_history(&tenant_id, "ASSISTANT", &full_response).await;
 
@@ -1077,6 +1096,7 @@ async fn handle_chat(
     // showed up in the dashboard and never reported back ("te aviso" → silence).
     // The AGENT_IDLE_TIMEOUT (now > ask_user's 600s) is the safety net against
     // genuinely abandoned work: anything that goes idle is reaped there instead.
+    state.outbox_router.unregister_ws_client(&tenant_id).await;
     tracing::info!(
         tenant = %tenant_id,
         "ws/chat: client disconnected — detaching tenant agents (they keep running)"

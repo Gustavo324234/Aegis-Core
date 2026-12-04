@@ -45,4 +45,12 @@ pub struct AppState {
     pub shutdown_tx: tokio::sync::watch::Sender<bool>,
     /// CORE-403: Perfil de hardware en memoria (evita mutar `std::env` tras iniciar Tokio).
     pub hw_profile: Arc<RwLock<String>>,
+    /// CORE-442: Conector nativo de Telegram.
+    pub telegram: Arc<ank_core::telegram::TelegramManager>,
+    /// CORE-442: Enrutador multicanal de salida proactiva.
+    pub outbox_router: Arc<ank_core::proactive_outbox::ProactiveOutboxRouter>,
+    /// CORE-441: Mapa de sesiones activas (`tenant_id -> session_key_hash`) para Server Tick.
+    pub live_sessions: Arc<RwLock<HashMap<String, String>>>,
+    /// CORE-446: Motor del Navegador Integrado (Chromium CDP por tenant).
+    pub browser: Arc<ank_core::browser::BrowserManager>,
 }

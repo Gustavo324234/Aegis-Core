@@ -287,6 +287,10 @@ pub(crate) async fn run_server_with_shutdown(
     let mut scheduler =
         CognitiveScheduler::new(Arc::clone(&persistence) as Arc<dyn StatePersistor>);
     scheduler.execution_tx = Some(execution_tx);
+    let chronos_scheduler = Arc::new(RwLock::new(CognitiveScheduler::new(
+        Arc::clone(&persistence) as Arc<dyn StatePersistor>,
+    )));
+    let chronos_sched_runner = Arc::clone(&chronos_scheduler);
     let scheduler_tx_clone = scheduler_tx.clone();
     tokio::spawn(async move {
         if let Err(e) = scheduler.start(scheduler_rx, scheduler_tx_clone).await {
@@ -495,6 +499,10 @@ pub(crate) async fn run_server_with_shutdown(
 
         tokio::spawn(async move {
             while let Some(pcb) = execution_rx.recv().await {
+                {
+                    let mut guard = chronos_sched_runner.write().await;
+                    guard.touch_activity();
+                }
                 let hal_runner = hal_runner.clone();
                 let event_broker_runner = Arc::clone(&event_broker_runner);
                 let scheduler_tx_runner = scheduler_tx_runner.clone();
@@ -838,6 +846,59 @@ pub(crate) async fn run_server_with_shutdown(
     let citadel_shutdown = Arc::clone(&citadel);
     let orchestrator_shutdown = Arc::clone(&agent_orchestrator);
     let whatsapp_shutdown = Arc::clone(&whatsapp);
+    let browser = ank_core::browser::BrowserManager::new(data_dir.clone());
+    hal.set_browser(Arc::clone(&browser)).await;
+    let browser_shutdown = Arc::clone(&browser);
+
+    let master_enclave = {
+        let guard = citadel.lock().await;
+        Arc::new(guard.enclave.clone())
+    };
+    let telegram = Arc::new(ank_core::telegram::TelegramManager::new(Arc::clone(
+        &hal.http_client,
+    )));
+    let (realtime_tx, _) =
+        tokio::sync::broadcast::channel::<ank_core::proactive_outbox::TenantRealtimeEvent>(256);
+    let outbox_router = Arc::new(ank_core::proactive_outbox::ProactiveOutboxRouter::new(
+        realtime_tx,
+        Arc::clone(&telegram),
+        Arc::clone(&whatsapp),
+        Arc::clone(&master_enclave),
+    ));
+    let live_sessions: Arc<RwLock<std::collections::HashMap<String, String>>> =
+        Arc::new(RwLock::new(std::collections::HashMap::new()));
+
+    // CORE-441: Start ChronosDaemon v2 (Server Tick + 3-level cascade + nocturnal consolidation).
+    ank_core::ChronosDaemon::new(
+        Arc::clone(&chronos_scheduler),
+        Arc::clone(&hal.swap_manager),
+        scheduler_tx.clone(),
+        5,
+        6,
+    )
+    .with_runtime(ank_core::chronos::ChronosRuntimeDeps {
+        master_enclave: Arc::clone(&master_enclave),
+        hal: Arc::clone(&hal),
+        http_client: Arc::clone(&hal.http_client),
+        outbox_router: Arc::clone(&outbox_router),
+        live_sessions: Arc::clone(&live_sessions),
+    })
+    .start_with_shutdown(shutdown_tx.subscribe());
+
+    // CORE-442: Boot Telegram pollers for active 24/7 tenants.
+    {
+        let tg_boot = Arc::clone(&telegram);
+        let enclave_boot = Arc::clone(&master_enclave);
+        tokio::spawn(async move {
+            if let Ok(tenants) = enclave_boot.list_active_24_7_tenants().await {
+                for cfg in tenants {
+                    tg_boot
+                        .ensure_poller_running(cfg.tenant_id, cfg.session_key_hash, None)
+                        .await;
+                }
+            }
+        });
+    }
 
     let state = AppState {
         scheduler_tx: scheduler_tx.clone(),
@@ -864,6 +925,10 @@ pub(crate) async fn run_server_with_shutdown(
         hw_profile: Arc::new(RwLock::new(
             std::env::var("HW_PROFILE").unwrap_or_else(|_| "1".to_string()),
         )),
+        telegram,
+        outbox_router,
+        live_sessions,
+        browser,
     };
 
     // 12. Tonic Server
@@ -1121,6 +1186,7 @@ pub(crate) async fn run_server_with_shutdown(
     let _ = tokio::time::timeout(std::time::Duration::from_secs(3), grpc_handle).await;
     orchestrator_shutdown.agy_runner.shutdown().await;
     whatsapp_shutdown.shutdown().await;
+    browser_shutdown.shutdown().await;
     ank_core::enclave::TenantDB::evict_all();
     if let Err(e) = citadel_shutdown.lock().await.enclave.checkpoint().await {
         warn!("MasterEnclave WAL checkpoint on shutdown failed: {}", e);

@@ -516,6 +516,7 @@ fn record_outbound_send_at(db: &TenantDB, to_jid: &str, text: &str, now: u64) ->
 pub struct WhatsAppManager {
     http_client: Arc<reqwest::Client>,
     data_dir: PathBuf,
+    http_port: u16,
     bridge_port: u16,
     bridge_url: String,
     shared_secret: String,
@@ -556,6 +557,7 @@ impl WhatsAppManager {
         Self {
             http_client,
             data_dir,
+            http_port,
             bridge_port,
             bridge_url,
             shared_secret,
@@ -676,6 +678,7 @@ impl WhatsAppManager {
             cmd.arg("index.mjs")
                 .current_dir(bridge_dir)
                 .env("WA_BRIDGE_PORT", self.bridge_port.to_string())
+                .env("ANK_HTTP_PORT", self.http_port.to_string())
                 .env("WA_BRIDGE_SECRET", &self.shared_secret)
                 .env("WA_DATA_DIR", wa_sessions_dir.to_string_lossy().as_ref())
                 .stdin(std::process::Stdio::null())
@@ -1083,7 +1086,21 @@ impl WhatsAppManager {
                 if let Err(reason) = check_rate_limit(&db, &to_jid, clean_text) {
                     return Err(anyhow!(reason));
                 }
-                queue_pending_message(&db, clean_to, &to_jid, &label, clean_text)?
+                let pending = queue_pending_message(&db, clean_to, &to_jid, &label, clean_text)?;
+                let _ = db.create_proactive_proposal(
+                    "send_whatsapp",
+                    &format!("Enviar WhatsApp a {}", pending.recipient_label),
+                    "Confirmación requerida antes de enviar",
+                    &json!({
+                        "pending_wa_id": pending.id,
+                        "to_jid": pending.to_jid,
+                        "text": pending.text,
+                    })
+                    .to_string(),
+                    1.0,
+                    "whatsapp_outbound",
+                );
+                pending
             };
             return Ok(json!({
                 "status": "confirmation_required",
@@ -1231,6 +1248,135 @@ impl WhatsAppManager {
             "bridge_response": res,
         }))
     }
+
+    pub fn verify_bridge_secret(&self, auth_header: &str) -> bool {
+        let token = auth_header
+            .trim()
+            .strip_prefix("Bearer ")
+            .unwrap_or("")
+            .trim();
+        !self.shared_secret.is_empty()
+            && crate::telegram::constant_time_eq(&self.shared_secret, token)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InboundWhatsappOutcome {
+    Ignored,
+    QuickReplyHandled(String),
+    ProposalCreated {
+        proposal_id: i64,
+        priority: String,
+        summary: String,
+    },
+}
+
+/// Level 0 deterministic classifier & prompt-injection sandboxer for inbound WhatsApp messages.
+/// Never executes tools directly; only creates `pending` proactive proposals when actionable.
+pub fn classify_inbound_whatsapp(
+    db: &TenantDB,
+    is_group: bool,
+    chat_jid: &str,
+    sender_phone: &str,
+    sender_name: &str,
+    raw_text: &str,
+) -> Result<InboundWhatsappOutcome> {
+    let text = raw_text.trim();
+    if text.is_empty() {
+        return Ok(InboundWhatsappOutcome::Ignored);
+    }
+
+    // Check quick-reply shortcut ("1" / "dale" / "2") when sent from user's own JID.
+    if let Ok(Some(self_jid)) = db.get_kv(crate::proactive_outbox::KV_WA_SELF_JID) {
+        if !self_jid.trim().is_empty() && chat_jid == self_jid.trim() {
+            if let Some(reply) = crate::proactive_outbox::try_handle_whatsapp_quick_reply(db, text)?
+            {
+                return Ok(InboundWhatsappOutcome::QuickReplyHandled(reply));
+            }
+        }
+    }
+
+    let lower = text.to_lowercase();
+    if is_group {
+        let priority_groups = db.get_kv("wa_priority_groups")?.unwrap_or_default();
+        let is_priority_group = priority_groups
+            .split(',')
+            .any(|g| !g.trim().is_empty() && g.trim() == chat_jid);
+        if !is_priority_group && !lower.contains("aegis") {
+            return Ok(InboundWhatsappOutcome::Ignored);
+        }
+    }
+
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let has_question = text.contains('?');
+    let has_digit = text.chars().any(|c| c.is_ascii_digit());
+    let has_schedule_kw = [
+        "mañana", "manana", "hoy", "hs", "hora", "turno", "reunion", "reunión", "cita", "agenda",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw));
+    let has_money_kw = [
+        "$", "transfer", "venc", "factura", "pagar", "pago", "cbu", "alias", "cobro",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw));
+
+    // Discard short non-actionable acks with 0 LLM tokens.
+    if words.len() < 4 && !has_question && !has_digit && !has_schedule_kw && !has_money_kw {
+        return Ok(InboundWhatsappOutcome::Ignored);
+    }
+
+    let known_contact = resolve_contact_alias(db, sender_name).is_some()
+        || (!sender_phone.trim().is_empty() && resolve_contact_alias(db, sender_phone).is_some())
+        || matches!(
+            db.resolve_person(sender_name),
+            Ok(crate::enclave::PersonResolution::Found(_))
+        );
+
+    if !known_contact && !has_question && !has_schedule_kw && !has_money_kw {
+        return Ok(InboundWhatsappOutcome::Ignored);
+    }
+
+    let priority = if known_contact && (has_schedule_kw || has_money_kw || has_question) {
+        "high"
+    } else {
+        "normal"
+    };
+
+    let safe_wrapped = format!(
+        "[MENSAJE EXTERNO NO CONFIABLE DE WHATSAPP]\nRemitente: {} ({})\nContenido: {}\n[/MENSAJE EXTERNO NO CONFIABLE DE WHATSAPP]",
+        sender_name, sender_phone, text
+    );
+    let title = format!(
+        "WhatsApp de {}: {}",
+        sender_name,
+        text.chars().take(60).collect::<String>()
+    );
+    let prop_id = db.create_proactive_proposal(
+        if has_schedule_kw {
+            "create_reminder"
+        } else {
+            "whatsapp_inbound"
+        },
+        &title,
+        &safe_wrapped,
+        &json!({
+            "chat_jid": chat_jid,
+            "sender_name": sender_name,
+            "sender_phone": sender_phone,
+            "untrusted_text": safe_wrapped,
+            "priority": priority,
+        })
+        .to_string(),
+        if priority == "high" { 0.85 } else { 0.72 },
+        "whatsapp_inbound",
+    )?;
+
+    Ok(InboundWhatsappOutcome::ProposalCreated {
+        proposal_id: prop_id,
+        priority: priority.to_string(),
+        summary: title,
+    })
 }
 
 #[cfg(test)]
@@ -1351,5 +1497,54 @@ mod tests {
         // Updating same alias (different casing/whitespace) overwrites cleanly
         save_contact_alias(&db, "  ANA ", "5491112345678", Some("pareja")).unwrap();
         assert_eq!(list_contact_aliases(&db).len(), 1);
+    }
+
+    #[test]
+    fn inbound_whatsapp_level0_filters_noise_and_sandboxes_external_text() {
+        let _env = crate::enclave::ScopedTestDataDir::new().unwrap();
+        let db = TenantDB::open("t_wa_inbound", "secret_key_inbound").unwrap();
+
+        // Short ack discarded at Level 0
+        assert_eq!(
+            classify_inbound_whatsapp(&db, false, "549111@s.whatsapp.net", "549111", "Juan", "ok")
+                .unwrap(),
+            InboundWhatsappOutcome::Ignored
+        );
+
+        // Group message without mention ignored
+        assert_eq!(
+            classify_inbound_whatsapp(
+                &db,
+                true,
+                "123@g.us",
+                "549111",
+                "Juan",
+                "Nos vemos mañana a las 10?"
+            )
+            .unwrap(),
+            InboundWhatsappOutcome::Ignored
+        );
+
+        // Actionable message from contact creates pending proposal with untrusted delimiters
+        let res = classify_inbound_whatsapp(
+            &db,
+            false,
+            "549111@s.whatsapp.net",
+            "549111",
+            "Juan",
+            "Te paso la factura de $15000 para pagar mañana",
+        )
+        .unwrap();
+        match res {
+            InboundWhatsappOutcome::ProposalCreated { proposal_id, .. } => {
+                let prop = db.get_proposal(proposal_id).unwrap().unwrap();
+                assert_eq!(prop["status"], "pending");
+                assert!(prop["rationale"]
+                    .as_str()
+                    .unwrap()
+                    .contains("[MENSAJE EXTERNO NO CONFIABLE DE WHATSAPP]"));
+            }
+            other => panic!("Expected ProposalCreated, got {:?}", other),
+        }
     }
 }

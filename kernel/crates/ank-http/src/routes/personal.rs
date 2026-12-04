@@ -6,7 +6,7 @@ use ank_core::pcb::PCB;
 use axum::{
     extract::{Path, Query, State},
     response::IntoResponse,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use serde::Deserialize;
@@ -29,6 +29,10 @@ pub fn router() -> Router<AppState> {
         .route("/proactive/:id/approve", post(approve_proactive_card))
         .route("/proactive/:id/snooze", post(snooze_proactive_card))
         .route("/proactive/:id/dismiss", post(dismiss_proactive_card))
+        .route("/mobile-notifications", post(ingest_mobile_notification))
+        .route("/panels", get(list_panels).post(create_panel))
+        .route("/panels/:id", put(update_panel).delete(delete_panel))
+        .route("/panels/:id/checklist", post(toggle_panel_checklist))
 }
 
 /// CORE-420: router del Directorio de Personas Unificado (`/api/people`).
@@ -96,11 +100,6 @@ fn sanitize_channels(channels: Vec<String>) -> Result<Vec<String>, AegisHttpErro
         if !normalized.contains(&ch) {
             normalized.push(ch);
         }
-    }
-    if normalized.is_empty() {
-        return Err(AegisHttpError::BadRequest(
-            "Seleccioná al menos un canal proactivo".to_string(),
-        ));
     }
     Ok(normalized)
 }
@@ -287,6 +286,32 @@ async fn approve_proactive_card(
     .await
     .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("Failed to claim proposal: {}", e)))??;
 
+    match execute_claimed_proposal(&state, &auth, id, proposal).await {
+        Ok(execution_result) => Ok(Json(json!({
+            "success": true,
+            "execution_result": execution_result,
+        }))),
+        Err(err) => {
+            let _ = TenantDB::with_async(
+                auth.tenant_id.clone(),
+                auth.session_key_hash.clone(),
+                move |db| {
+                    let _ = db.release_processing_proposal(id)?;
+                    Ok(())
+                },
+            )
+            .await;
+            Err(err)
+        }
+    }
+}
+
+pub(crate) async fn execute_claimed_proposal(
+    state: &AppState,
+    auth: &CitadelAuthenticated,
+    id: i64,
+    proposal: Value,
+) -> Result<Value, AegisHttpError> {
     let kind = proposal
         .get("kind")
         .and_then(|v| v.as_str())
@@ -318,13 +343,15 @@ async fn approve_proactive_card(
                 })?;
             let description = payload_str(&payload, &["description", "title", "detail"])
                 .unwrap_or_else(|| title.clone());
-            let category = payload_str(&payload, &["category"]);
+            let raw_category = payload_str(&payload, &["category"]).unwrap_or_default();
+            let category =
+                ank_core::enclave::normalize_expense_category(&raw_category, &description);
 
             TenantDB::with_async(
                 auth.tenant_id.clone(),
                 auth.session_key_hash.clone(),
                 move |db| {
-                    db.add_expense(amount, &description, category.as_deref())?;
+                    db.add_expense(amount, &description, Some(&category))?;
                     db.resolve_proposal(id, "approved", None)?;
                     db.mark_outbox_delivered_for_proposal(id, "ui_approve")?;
                     Ok(json!({
@@ -494,8 +521,11 @@ async fn approve_proactive_card(
                 "start": { "dateTime": start },
                 "end": { "dateTime": end },
             });
-            let response = reqwest::Client::new()
+            let response = state
+                .hal
+                .http_client
                 .post("https://www.googleapis.com/calendar/v3/calendars/primary/events")
+                .timeout(std::time::Duration::from_secs(15))
                 .bearer_auth(&token)
                 .json(&event_body)
                 .send()
@@ -526,10 +556,7 @@ async fn approve_proactive_card(
         }
     };
 
-    Ok(Json(json!({
-        "success": true,
-        "execution_result": execution_result,
-    })))
+    Ok(execution_result)
 }
 
 #[derive(Debug, Deserialize)]
@@ -1149,5 +1176,298 @@ async fn delete_person_common(
         ))
     } else {
         Err(AegisHttpError::NotFound("Person not found".to_string()))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MobileNotificationRequest {
+    pub package_name: String,
+    #[serde(default)]
+    pub app_label: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub posted_at_ms: i64,
+    pub dedup_key: String,
+}
+
+fn extract_amount_from_text(text: &str) -> Option<f64> {
+    for token in text.split_whitespace() {
+        let cleaned = token
+            .trim_start_matches('$')
+            .trim_start_matches("ARS")
+            .trim_start_matches("USD")
+            .trim_matches(|c: char| !c.is_ascii_digit() && c != '.' && c != ',');
+        if cleaned.is_empty() || !cleaned.chars().any(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        // Normalize Argentine/comma decimal or thousands separator heuristically
+        let normalized = if cleaned.contains('.') && cleaned.contains(',') {
+            cleaned.replace('.', "").replace(',', ".")
+        } else if cleaned.contains(',') && !cleaned.contains('.') {
+            cleaned.replace(',', ".")
+        } else {
+            cleaned.to_string()
+        };
+        if let Ok(val) = normalized.parse::<f64>() {
+            if val > 0.0 {
+                return Some(val);
+            }
+        }
+    }
+    None
+}
+
+fn process_mobile_notification_db(
+    db: &TenantDB,
+    req: &MobileNotificationRequest,
+    now_secs: i64,
+) -> anyhow::Result<Option<(i64, String)>> {
+    let dedup_hash = ank_core::chronos::lookahead::sha256_hex(req.dedup_key.trim());
+    let kv_key = format!("mobile_notif_dedup_{}", dedup_hash);
+    if let Some(prev_str) = db.get_kv(&kv_key)? {
+        if let Ok(prev_secs) = prev_str.trim().parse::<i64>() {
+            if now_secs.saturating_sub(prev_secs) < 86_400 {
+                return Ok(None);
+            }
+        }
+    }
+    db.set_kv(&kv_key, &now_secs.to_string())?;
+
+    let combined = format!("{} {}", req.title, req.body);
+    let lower = combined.to_lowercase();
+    let is_payment = [
+        "$",
+        "pagaste",
+        "transferiste",
+        "compra aprobada",
+        "pago",
+        "débito",
+        "debito",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw));
+    if !is_payment {
+        return Ok(None);
+    }
+
+    let Some(amount) = extract_amount_from_text(&combined) else {
+        return Ok(None);
+    };
+    let app = if req.app_label.trim().is_empty() {
+        req.package_name.trim()
+    } else {
+        req.app_label.trim()
+    };
+    let description = format!("{} ({})", req.title.trim(), app);
+    let category = ank_core::enclave::normalize_expense_category("", &combined);
+    let title = format!("Registrar gasto ${:.2} ({})", amount, app);
+    let prop_id = db.create_proactive_proposal(
+        "log_expense",
+        &title,
+        &format!("Detectado en notificación de {}", app),
+        &json!({
+            "amount": amount,
+            "description": description,
+            "category": category,
+            "package_name": req.package_name,
+        })
+        .to_string(),
+        0.88,
+        "android_notification",
+    )?;
+    Ok(Some((prop_id, title)))
+}
+
+async fn ingest_mobile_notification(
+    State(state): State<AppState>,
+    auth: CitadelAuthenticated,
+    Json(body): Json<MobileNotificationRequest>,
+) -> Result<Json<Value>, AegisHttpError> {
+    if body.dedup_key.trim().is_empty() || body.package_name.trim().is_empty() {
+        return Err(AegisHttpError::BadRequest(
+            "package_name y dedup_key son obligatorios".to_string(),
+        ));
+    }
+
+    let now_secs = chrono::Utc::now().timestamp();
+    let req_clone = MobileNotificationRequest {
+        package_name: body.package_name.clone(),
+        app_label: body.app_label.clone(),
+        title: body.title.clone(),
+        body: body.body.clone(),
+        posted_at_ms: body.posted_at_ms,
+        dedup_key: body.dedup_key.clone(),
+    };
+
+    let created = TenantDB::with_async(
+        auth.tenant_id.clone(),
+        auth.session_key_hash.clone(),
+        move |db| process_mobile_notification_db(db, &req_clone, now_secs),
+    )
+    .await
+    .map_err(AegisHttpError::Internal)?;
+
+    if let Some((prop_id, title)) = created {
+        let _ = state
+            .outbox_router
+            .dispatch(
+                &auth.tenant_id,
+                &auth.session_key_hash,
+                Some(prop_id),
+                &title,
+                "normal",
+                Some(json!({
+                    "id": prop_id,
+                    "kind": "log_expense",
+                    "title": title,
+                })),
+            )
+            .await;
+        return Ok(Json(
+            json!({ "status": "proposal_created", "proposal_id": prop_id }),
+        ));
+    }
+
+    Ok(Json(json!({ "status": "ignored_or_deduplicated" })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PanelUpsertRequest {
+    pub title: Option<String>,
+    pub icon: Option<String>,
+    pub spec: Option<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChecklistToggleRequest {
+    pub item_id: String,
+    pub done: bool,
+}
+
+async fn list_panels(
+    State(_state): State<AppState>,
+    auth: CitadelAuthenticated,
+) -> Result<Json<Value>, AegisHttpError> {
+    let panels = TenantDB::with_async(auth.tenant_id, auth.session_key_hash, |db| {
+        db.list_hydrated_dashboard_panels()
+    })
+    .await
+    .map_err(AegisHttpError::Internal)?;
+    Ok(Json(json!({ "panels": panels })))
+}
+
+async fn create_panel(
+    State(_state): State<AppState>,
+    auth: CitadelAuthenticated,
+    Json(body): Json<PanelUpsertRequest>,
+) -> Result<Json<Value>, AegisHttpError> {
+    let title = body.title.unwrap_or_default();
+    let icon = body.icon.unwrap_or_else(|| "Sparkles".to_string());
+    let spec = body
+        .spec
+        .ok_or_else(|| AegisHttpError::BadRequest("Falta 'spec' en el panel".to_string()))?;
+    let id = TenantDB::with_async(auth.tenant_id, auth.session_key_hash, move |db| {
+        db.create_dashboard_panel(&title, &icon, &spec)
+    })
+    .await
+    .map_err(|e| AegisHttpError::BadRequest(e.to_string()))?;
+    Ok(Json(json!({ "success": true, "id": id })))
+}
+
+async fn update_panel(
+    State(_state): State<AppState>,
+    auth: CitadelAuthenticated,
+    Path(id): Path<i64>,
+    Json(body): Json<PanelUpsertRequest>,
+) -> Result<Json<Value>, AegisHttpError> {
+    let updated = TenantDB::with_async(auth.tenant_id, auth.session_key_hash, move |db| {
+        db.update_dashboard_panel(
+            id,
+            body.title.as_deref(),
+            body.icon.as_deref(),
+            body.spec.as_ref(),
+        )
+    })
+    .await
+    .map_err(|e| AegisHttpError::BadRequest(e.to_string()))?;
+    Ok(Json(json!({ "success": true, "updated": updated })))
+}
+
+async fn delete_panel(
+    State(_state): State<AppState>,
+    auth: CitadelAuthenticated,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, AegisHttpError> {
+    let deleted = TenantDB::with_async(auth.tenant_id, auth.session_key_hash, move |db| {
+        db.delete_dashboard_panel(id)
+    })
+    .await
+    .map_err(AegisHttpError::Internal)?;
+    Ok(Json(json!({ "success": true, "deleted": deleted })))
+}
+
+async fn toggle_panel_checklist(
+    State(_state): State<AppState>,
+    auth: CitadelAuthenticated,
+    Path(id): Path<i64>,
+    Json(body): Json<ChecklistToggleRequest>,
+) -> Result<Json<Value>, AegisHttpError> {
+    let updated = TenantDB::with_async(auth.tenant_id, auth.session_key_hash, move |db| {
+        db.toggle_dashboard_panel_checklist(id, &body.item_id, body.done)
+    })
+    .await
+    .map_err(AegisHttpError::Internal)?;
+    Ok(Json(json!({ "success": true, "updated": updated })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sanitize_channels_allows_empty_for_queue_only_mode() {
+        let channels = sanitize_channels(vec![]).expect("empty channel list should be allowed");
+        assert!(channels.is_empty());
+
+        let whitespace_only =
+            sanitize_channels(vec!["  ".to_string()]).expect("whitespace-only normalizes to empty");
+        assert!(whitespace_only.is_empty());
+
+        let deduped = sanitize_channels(vec![
+            "Web".to_string(),
+            "telegram".to_string(),
+            "web".to_string(),
+        ])
+        .expect("valid channels should normalize and deduplicate");
+        assert_eq!(deduped, vec!["web", "telegram"]);
+    }
+
+    #[test]
+    fn test_mobile_notification_dedup_and_expense_proposal() {
+        let dir = std::env::temp_dir().join(format!("aegis_mob_notif_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        std::env::set_var("AEGIS_DATA_DIR", &dir);
+        let db = TenantDB::open("test_mob_notif", "test_key_mob").unwrap();
+
+        let req = MobileNotificationRequest {
+            package_name: "com.mercadopago.wallet".to_string(),
+            app_label: "Mercado Pago".to_string(),
+            title: "Pagaste $4500 en Supermercado".to_string(),
+            body: "Compra aprobada".to_string(),
+            posted_at_ms: 1733300000000,
+            dedup_key: "com.mercadopago.wallet:101:1733300000000".to_string(),
+        };
+
+        let first = process_mobile_notification_db(&db, &req, 1_733_300_000).unwrap();
+        assert!(first.is_some());
+
+        // Duplicate within 24h returns None
+        let dup = process_mobile_notification_db(&db, &req, 1_733_300_100).unwrap();
+        assert!(dup.is_none());
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -13,23 +13,27 @@
 2. **Prohibido agregar crates nuevas a `Cargo.toml` sin permiso:** usar `tokio-tungstenite` (CDP), `reqwest` (Telegram/Gmail), `aes-gcm` + `rusqlite` (SQLCipher/Vault) y `sha2` (hashes), que ya existen en `ank-core`.
 3. **Prohibido mutar `messages[0]` (`System`) en `context_builder.rs`:** cualquier contexto dinámico por turno va en `dynamic_ctx` (`L705-723`) para preservar el KV-cache (`CORE-408`).
 4. **Prohibido usar el nombre `"Handoff"`:** el navegador interno se llama **Navegador Integrado de Aegis** (`ank-core::browser` / `IntegratedBrowserPanel`).
-5. **Antes de dar por cerrado cualquier ticket**, correr los comandos de verificación indicados en su archivo `governance/Tickets/CORE-44X.md` y actualizar `python tools/sync_tickets_master.py --write`.
+5. **Antes de dar por cerrado cualquier ticket**, correr los comandos de verificación indicados en su archivo `governance/Tickets/CORE-44X.md`, cambiar su encabezado `- **Estado:** ✅ Done` y ejecutar `python tools/sync_tickets_master.py --write && python tools/sync_tickets_master.py --report`.
+6. **Completar una sesión NO completa `EPIC 67`:** la épica consta de **6 sesiones (`CORE-440` a `CORE-449`)**. Al terminar una sesión, informar con claridad qué tickets quedaron cerrados y cuáles siguen pendientes.
 
 ---
 
 ## Plan de Sesiones Recomendado (6 Cortes Aislados)
 
-### Sesión 1 — Base de Datos 24/7 y Ejecutor REST Determinístico (`CORE-440`)
-- **Rol:** Kernel Engineer (Rust puro: `master.rs`, `enclave/mod.rs`, `routes/personal.rs`)
-- **Archivo guía:** `governance/Tickets/CORE-440.md`
-- **Por qué va sola primero:** Crea las tablas SQLite/SQLCipher y structs compartidos por las Sesiones 2, 3, 4 y 5. Cero cambios de UI.
-- **Verificación de salida:** `cargo test -p ank-core -p ank-http` + `cargo clippy --workspace -- -D warnings`.
+### ✅ Sesión 1 — Base de Datos 24/7 y Ejecutor REST Determinístico (`CORE-440`) — COMPLETADA (`PR #399`, `e0da802`)
+- **Estado:** Fusionada en `main`.
+- **Nota de auditoría (2026-12-04):** Quedaron 4 ajustes puntuales de endurecimiento documentados en `CORE-440.md` que **deben aplicarse en el Paso 0 de la Sesión 2** antes de arrancar `CORE-441`.
 
-### Sesión 2 — Corazón 24/7 (`ChronosDaemon` v2) + Telegram Nativo + Cola *"Lo que estaba por decir"* (`CORE-441` + `CORE-442`)
-- **Rol:** Kernel Engineer (Rust puro: `chronos/`, `telegram/`, `proactive_outbox.rs`, `context_builder.rs`, `ws/chat.rs`, `ank-server/src/main.rs`)
-- **Archivos guía:** `governance/Tickets/CORE-441.md` y `governance/Tickets/CORE-442.md`
-- **Entregable clave:** `ChronosDaemon` encendido en `ank-server`, recordatorios desacoplados del WebSocket, cascada de 3 niveles (`0-token` → `Free/Local` → `Potente`), bot de Telegram con `InlineKeyboardMarkup` y entrega orgánica en `dynamic_ctx` cuando no hay canal externo.
-- **Verificación de salida:** `cargo test --workspace` + `cargo clippy --workspace -- -D warnings`.
+### ⏭️ Sesión 2 (PRÓXIMA A EJECUTAR) — Hardening `CORE-440` + Corazón 24/7 (`ChronosDaemon` v2) + Telegram Nativo + Cola *"Lo que estaba por decir"* (`CORE-441` + `CORE-442`)
+- **Rol:** Kernel Engineer (Rust puro: `enclave/mod.rs`, `routes/personal.rs`, `chronos/`, `telegram/`, `proactive_outbox.rs`, `context_builder.rs`, `ws/chat.rs`, `ank-server/src/main.rs`)
+- **Archivos guía:** `governance/Tickets/CORE-440.md` (sección *Auditoría Post-Merge*), `governance/Tickets/CORE-441.md` y `governance/Tickets/CORE-442.md`
+- **Paso 0 Obligatorio (corregir los 4 hallazgos de auditoría de `CORE-440`):**
+  1. En `ank-http/src/routes/personal.rs` (`approve_proactive_card`, `L279-526`): si la ejecución tras `claim_pending_proposal` devuelve `Err(...)`, revertir `status` de `'processing'` a `'pending'` en `TenantDB` para que la tarjeta no quede bloqueada como zombi y pueda reintentarse.
+  2. En `ank-core/src/enclave/mod.rs` (`get_site_credential_secret`, `L1390-1399`): validar `if nonce_bytes.len() != 12 { anyhow::bail!("Invalid site credential nonce length"); }` antes de `Nonce::from_slice(&nonce_bytes)` (Zero-Panic).
+  3. En `ank-core/src/enclave/mod.rs` (`set_browser_domain_policy`, `L1276-1279`): aceptar `"ask_always" | "standard" | "trusted_non_financial"` (mapeando `"restricted" -> "ask_always"` y `"trusted" -> "trusted_non_financial"` y actualizando el assert del test si corresponde) para coincidir con el contrato de `CORE-446`/`CORE-448`.
+  4. En `ank-http/src/routes/personal.rs`: permitir `preferred_channels = []` en `sanitize_channels` (`L100`, modo *"guardar todo en cola para cuando hablemos"*), aplicar `normalize_expense_category` en `approve_proactive_card` (`L327`) y usar `state.hal.http_client` con `.timeout(Duration::from_secs(15))` en `create_calendar_event` (`L497`).
+- **Entregable clave (`CORE-441` + `CORE-442`):** `ChronosDaemon` encendido en `ank-server`, recordatorios desacoplados del WebSocket, cascada de 3 niveles (`0-token` → `Free/Local` → `Potente`), bot de Telegram con `InlineKeyboardMarkup` y entrega orgánica en `dynamic_ctx` cuando no hay canal externo.
+- **Verificación de salida:** `cargo test --workspace` + `cargo clippy --workspace -- -D warnings` + marcar `CORE-441.md` y `CORE-442.md` como `✅ Done` + `python tools/sync_tickets_master.py --write`.
 
 ### Sesión 3 — UI de *Action Cards* 1-Clic y Ajustes 24/7 / Telegram (`CORE-443`)
 - **Rol:** Shell Engineer (TypeScript/React: `shell/ui/` + `app/` paridad ligera)

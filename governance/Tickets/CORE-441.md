@@ -1,7 +1,7 @@
 # CORE-441: `ChronosDaemon` v2 real en `ank-server`, *Server Tick* autónomo de recordatorios y cascada cognitiva de 3 niveles
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Crítica
 - **Épica:** EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos
 - **Asignado a:** Kernel Engineer + AI Architect
@@ -28,6 +28,13 @@ Este ticket enciende `ChronosDaemon` v2 como el corazón 24/7 de `ank-server`, d
 4. `kernel/crates/ank-core/src/router/mod.rs` (helper de enrutamiento para triaje ligero vs preparación profunda)
 
 ## Especificación Técnica Paso a Paso
+
+### 0. Parche Pre-Vuelo de Auditoría sobre `CORE-440` (`enclave/mod.rs` + `personal.rs`)
+Antes de conectar `ChronosDaemon`, resolver los 4 puntos detectados al auditar el PR `#399`:
+1. En `ank-http/src/routes/personal.rs::approve_proactive_card`: si cualquier rama posterior a `claim_pending_proposal(id)` falla con `Err`, revertir `status` de `'processing'` a `'pending'` en `TenantDB` para permitir reintento del usuario.
+2. En `ank-core/src/enclave/mod.rs::get_site_credential_secret`: validar `nonce_bytes.len() == 12` antes de `Nonce::from_slice(&nonce_bytes)` (evitar `panic!`).
+3. En `ank-core/src/enclave/mod.rs::set_browser_domain_policy`: normalizar y persistir `"ask_always" | "standard" | "trusted_non_financial"` (aceptando `"restricted" -> "ask_always"` y `"trusted" -> "trusted_non_financial"`).
+4. En `ank-http/src/routes/personal.rs`: permitir `preferred_channels = []` en `sanitize_channels` (modo solo cola diferida), aplicar `normalize_expense_category` al aprobar `log_expense` y reutilizar `state.hal.http_client` con timeout de `15s` en `create_calendar_event`.
 
 ### 1. Resolución de Tenants Activos 24/7 + Sesiones Vivas
 `ChronosDaemon` recibe referencias a `MasterEnclave`, `CognitiveHAL`, `SharedScheduler`, canal `agent_event_tx` / `proactive_event_tx` y un contador diario en memoria/KV (`chronos_llm_calls_YYYY_MM_DD`) por tenant:
@@ -67,6 +74,7 @@ Para cada señal candidata (tick periódico de anticipación cada 4 horas, cambi
 
 ## Acceptance Criteria
 
+- [ ] Los 4 ajustes de endurecimiento de `CORE-440` (rollback `'processing'` → `'pending'` con test de fallo, validación de longitud de nonce `== 12`, políticas `ask_always`/`trusted_non_financial` y soporte de `preferred_channels = []`) están aplicados y cubiertos por tests.
 - [ ] `ChronosDaemon` arranca automáticamente con `ank-server` y se detiene limpiamente al recibir señal de `shutdown_tx`.
 - [ ] Un recordatorio vencido se dispara puntualmente aunque haya `0` clientes WebSocket conectados y no se duplica si hay `2` pestañas WebSocket abiertas del mismo tenant.
 - [ ] Un `web_watcher` o `chat_history.log` sin cambios respecto a su último hash consume exactamente `0` llamadas al `CognitiveRouter`.

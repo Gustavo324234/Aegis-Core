@@ -129,6 +129,11 @@ impl ToolRegistry {
                 Self::manage_whatsapp(),
                 Self::manage_users(),
                 Self::inspect_github_repo(),
+                Self::browser_open_and_inspect(),
+                Self::browser_interact(),
+                Self::browser_fill_saved_login(),
+                Self::manage_web_watcher(),
+                Self::manage_dashboard_panel(),
             ],
             AgentRole::ProjectSupervisor { .. } | AgentRole::Supervisor { .. } => {
                 vec![
@@ -146,6 +151,16 @@ impl ToolRegistry {
                     Self::inspect_github_repo(),
                 ]
             }
+            AgentRole::Specialist { scope } if scope.to_lowercase().contains("browser") => vec![
+                Self::report(),
+                Self::ask_user(),
+                Self::web_search(),
+                Self::browser_open_and_inspect(),
+                Self::browser_interact(),
+                Self::browser_fill_saved_login(),
+                Self::manage_web_watcher(),
+                Self::manage_dashboard_panel(),
+            ],
             AgentRole::Specialist { .. } => vec![
                 Self::report(),
                 Self::read_file(),
@@ -1132,6 +1147,92 @@ impl ToolRegistry {
             }),
         }
     }
+
+    fn browser_open_and_inspect() -> ToolDefinition {
+        ToolDefinition {
+            name: "browser_open_and_inspect",
+            description: "Opens or navigates the tenant's persistent integrated browser to a URL and returns a compact accessibility snapshot with [ref=N] interactive elements.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "url": { "type": "string", "description": "Target HTTP(S) URL to open." },
+                    "wait_ms": { "type": "integer", "description": "Optional wait after navigation in milliseconds (default 1200)." }
+                },
+                "required": ["url"]
+            }),
+        }
+    }
+
+    fn browser_interact() -> ToolDefinition {
+        ToolDefinition {
+            name: "browser_interact",
+            description: "Interacts with the active integrated browser tab (click, type, press, scroll, back) using [ref=N] from the latest snapshot. Blocked automatically on financial/irreversible actions or when the user took manual control.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["click", "type", "press", "scroll", "back"] },
+                    "ref_id": { "type": "integer", "description": "Target [ref=N] identifier for click or type." },
+                    "text": { "type": "string", "description": "Text to type when action is 'type'." },
+                    "key": { "type": "string", "description": "Key name when action is 'press' (e.g. 'Enter')." }
+                },
+                "required": ["action"]
+            }),
+        }
+    }
+
+    fn browser_fill_saved_login() -> ToolDefinition {
+        ToolDefinition {
+            name: "browser_fill_saved_login",
+            description: "Blindly fills saved credentials from the encrypted Citadel vault into the current HTTPS tab when origin matches the domain. Never exposes the password.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "domain": { "type": "string", "description": "Domain name registered in the vault (e.g. 'example.com')." }
+                },
+                "required": ["domain"]
+            }),
+        }
+    }
+
+    fn manage_web_watcher() -> ToolDefinition {
+        ToolDefinition {
+            name: "manage_web_watcher",
+            description: "Creates, lists, pauses, resumes or deletes 24/7 web page watchers that alert the user when relevant changes occur (minimum interval 15 minutes).",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["create", "list", "pause", "resume", "delete"] },
+                    "id": { "type": "integer" },
+                    "name": { "type": "string" },
+                    "url": { "type": "string" },
+                    "instruction": { "type": "string" },
+                    "interval_minutes": { "type": "integer", "description": "Check interval in minutes (minimum 15)." }
+                },
+                "required": ["action"]
+            }),
+        }
+    }
+
+    fn manage_dashboard_panel() -> ToolDefinition {
+        ToolDefinition {
+            name: "manage_dashboard_panel",
+            description: "Creates, updates, lists, or deletes live declarative custom panels on the user's Dashboard (kpi_stat, budget_progress, watcher_status_list, upcoming_agenda, checklist).",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["create", "update", "list", "delete"] },
+                    "id": { "type": "integer" },
+                    "title": { "type": "string" },
+                    "icon": { "type": "string" },
+                    "spec": {
+                        "type": "object",
+                        "description": "Declarative panel JSON with { blocks: [...] }."
+                    }
+                },
+                "required": ["action"]
+            }),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1191,13 +1292,18 @@ mod tests {
         // personales (CORE-375) y manage_people (CORE-420).
         let role = AgentRole::ChatAgent;
         let tools = ToolRegistry::tools_for(&role, &ProviderKind::Groq);
-        assert_eq!(tools.len(), 16);
+        assert_eq!(tools.len(), 21);
         let names: Vec<&str> = tools
             .iter()
             .map(|t| t["function"]["name"].as_str().unwrap())
             .collect();
         assert!(names.contains(&"spawn_agent"));
         assert!(names.contains(&"inspect_github_repo"));
+        assert!(names.contains(&"browser_open_and_inspect"));
+        assert!(names.contains(&"browser_interact"));
+        assert!(names.contains(&"browser_fill_saved_login"));
+        assert!(names.contains(&"manage_web_watcher"));
+        assert!(names.contains(&"manage_dashboard_panel"));
         assert!(names.contains(&"answer_supervisor"));
         assert!(names.contains(&"send_to_antigravity"));
         assert!(names.contains(&"manage_ai_provider"));
