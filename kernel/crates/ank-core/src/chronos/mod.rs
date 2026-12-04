@@ -246,12 +246,29 @@ impl ChronosDaemon {
             }
             let today = chrono::Local::now().date_naive();
             for (tenant_id, session_key, _) in &tenants {
-                let _ = TenantDB::with_async(tenant_id.clone(), session_key.clone(), move |db| {
-                    let _ = lookahead::scan_upcoming_birthdays(db, today)?;
-                    let _ = lookahead::scan_reminder_overlaps(db, today)?;
-                    Ok(())
-                })
-                .await;
+                let items_res =
+                    TenantDB::with_async(tenant_id.clone(), session_key.clone(), move |db| {
+                        let mut items = lookahead::scan_upcoming_birthdays(db, today)?;
+                        let overlaps = lookahead::scan_reminder_overlaps(db, today)?;
+                        items.extend(overlaps);
+                        Ok(items)
+                    })
+                    .await;
+                if let Ok(items) = items_res {
+                    for (prop_id, summary) in items {
+                        let _ = rt
+                            .outbox_router
+                            .dispatch(
+                                tenant_id,
+                                session_key,
+                                Some(prop_id),
+                                &summary,
+                                "normal",
+                                None,
+                            )
+                            .await;
+                    }
+                }
             }
         }
 

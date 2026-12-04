@@ -88,10 +88,12 @@ flowchart LR
         C447 --> C448
     end
 
-    subgraph Ola4["Ola 4 — Paneles Vivos y Cierre E2E"]
+    subgraph Ola4["Ola 4 — Paneles Vivos, Hardening y Cierre E2E"]
         C449["CORE-449: Paneles Dinámicos Chat + Suite Regresión"]
+        C450["CORE-450: Hardening SSRF/file://, Action Cards, Telegram Boot & Multi-Tab CDP"]
         C443 --> C449
         C448 --> C449
+        C449 --> C450
     end
 ```
 

@@ -885,21 +885,6 @@ pub(crate) async fn run_server_with_shutdown(
     })
     .start_with_shutdown(shutdown_tx.subscribe());
 
-    // CORE-442: Boot Telegram pollers for active 24/7 tenants.
-    {
-        let tg_boot = Arc::clone(&telegram);
-        let enclave_boot = Arc::clone(&master_enclave);
-        tokio::spawn(async move {
-            if let Ok(tenants) = enclave_boot.list_active_24_7_tenants().await {
-                for cfg in tenants {
-                    tg_boot
-                        .ensure_poller_running(cfg.tenant_id, cfg.session_key_hash, None)
-                        .await;
-                }
-            }
-        });
-    }
-
     let state = AppState {
         scheduler_tx: scheduler_tx.clone(),
         event_broker: Arc::clone(&event_broker),
@@ -930,6 +915,24 @@ pub(crate) async fn run_server_with_shutdown(
         live_sessions,
         browser,
     };
+
+    // CORE-442 / CORE-450: Boot Telegram pollers for active 24/7 tenants with live inbound handler.
+    {
+        let state_boot = state.clone();
+        let enclave_boot = Arc::clone(&master_enclave);
+        tokio::spawn(async move {
+            if let Ok(tenants) = enclave_boot.list_active_24_7_tenants().await {
+                for cfg in tenants {
+                    let handler =
+                        ank_http::routes::telegram_api::new_inbound_handler(state_boot.clone());
+                    state_boot
+                        .telegram
+                        .ensure_poller_running(cfg.tenant_id, cfg.session_key_hash, Some(handler))
+                        .await;
+                }
+            }
+        });
+    }
 
     // 12. Tonic Server
     let ank_rpc = AnkRpcServer::from_state(&state);

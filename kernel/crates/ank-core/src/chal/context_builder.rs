@@ -692,7 +692,11 @@ impl CognitiveHAL {
                             ui_lang_hint = "[USER INTERFACE LANGUAGE: English — reply in English unless the user explicitly writes in another language]\n".to_string();
                         }
                     }
-                    if pcb.process_name != "ChronosConsolidator" {
+                    let is_chronos_bg = matches!(
+                        pcb.process_name.as_str(),
+                        "ChronosConsolidator" | "ChronosTriage" | "ChronosDeepPrep"
+                    );
+                    if !is_chronos_bg {
                         if let Ok(queued) = db.list_queued_outbox(3) {
                             if !queued.is_empty() {
                                 let mut lines = Vec::new();

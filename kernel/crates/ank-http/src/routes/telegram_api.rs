@@ -30,6 +30,10 @@ struct HttpTelegramHandler {
     state: AppState,
 }
 
+pub fn new_inbound_handler(state: AppState) -> Arc<dyn TelegramInboundHandler> {
+    Arc::new(HttpTelegramHandler { state })
+}
+
 #[async_trait::async_trait]
 impl TelegramInboundHandler for HttpTelegramHandler {
     async fn handle_text(
@@ -131,9 +135,7 @@ async fn pair_start(
     .await
     .map_err(|e| AegisHttpError::BadRequest(e.to_string()))?;
 
-    let handler: Arc<dyn TelegramInboundHandler> = Arc::new(HttpTelegramHandler {
-        state: state.clone(),
-    });
+    let handler = new_inbound_handler(state.clone());
     state
         .telegram
         .ensure_poller_running(auth.tenant_id, auth.session_key_hash, Some(handler))

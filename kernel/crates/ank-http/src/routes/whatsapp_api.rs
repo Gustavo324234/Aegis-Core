@@ -234,9 +234,17 @@ async fn handle_internal_inbound(
                 json!({ "status": "proposal_created", "proposal_id": proposal_id }),
             ))
         }
-        InboundWhatsappOutcome::QuickReplyHandled(msg) => Ok(Json(
-            json!({ "status": "quick_reply_handled", "summary": msg }),
-        )),
+        InboundWhatsappOutcome::QuickReplyHandled(msg) => {
+            if !body.chat_jid.trim().is_empty() {
+                let _ = state
+                    .whatsapp
+                    .send_or_queue_message(&body.tenant, &session_key, &body.chat_jid, &msg)
+                    .await;
+            }
+            Ok(Json(
+                json!({ "status": "quick_reply_handled", "summary": msg }),
+            ))
+        }
         InboundWhatsappOutcome::Ignored => Ok(Json(json!({ "status": "ignored" }))),
     }
 }

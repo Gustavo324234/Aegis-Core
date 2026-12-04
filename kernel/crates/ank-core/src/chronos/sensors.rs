@@ -285,11 +285,17 @@ pub fn detect_calendar_conflicts_and_prep(
             let kv_key = format!("chronos_cal_conflict_{}_{}", id_a, id_b);
             if db.get_kv(&kv_key)?.is_none() {
                 let title = format!("Choque en Calendar: {} vs {}", sum_a, sum_b);
+                let conflict_payload = json!({
+                    "event_a": id_a,
+                    "event_b": id_b,
+                    "summary_a": sum_a,
+                    "summary_b": sum_b,
+                });
                 let prop_id = db.create_proactive_proposal(
-                    "reschedule_reminder",
+                    "calendar_conflict",
                     &title,
                     "Dos eventos de Google Calendar se superponen en las próximas 48h",
-                    &json!({ "event_a": id_a, "event_b": id_b }).to_string(),
+                    &conflict_payload.to_string(),
                     0.9,
                     "google_calendar",
                 )?;

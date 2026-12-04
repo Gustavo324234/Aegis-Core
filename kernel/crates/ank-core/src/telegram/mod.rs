@@ -393,6 +393,11 @@ fn execute_local_proposal_approve(db: &TenantDB, proposal_id: i64) -> Result<Opt
             db.mark_outbox_delivered_for_proposal(proposal_id, "telegram_approve")?;
             Ok(Some("✅ Recordatorio reprogramado".to_string()))
         }
+        "web_watcher_change" | "gmail_anticipation" | "pre_meeting_prep" | "calendar_conflict" => {
+            db.resolve_proposal(proposal_id, "approved", None)?;
+            db.mark_outbox_delivered_for_proposal(proposal_id, "telegram_approve")?;
+            Ok(Some("✅ Aviso confirmado".to_string()))
+        }
         _ => {
             // Release back to pending so the external handler can claim and execute it.
             let _ = db.release_processing_proposal(proposal_id);
@@ -409,6 +414,7 @@ fn execute_local_proposal_approve(db: &TenantDB, proposal_id: i64) -> Result<Opt
 pub struct TelegramManager {
     http_client: Arc<reqwest::Client>,
     pollers: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
+    handlers: Mutex<HashMap<String, Arc<dyn TelegramInboundHandler>>>,
 }
 
 impl TelegramManager {
@@ -416,6 +422,7 @@ impl TelegramManager {
         Self {
             http_client,
             pollers: Mutex::new(HashMap::new()),
+            handlers: Mutex::new(HashMap::new()),
         }
     }
 
@@ -520,6 +527,9 @@ impl TelegramManager {
         session_key: String,
         handler: Option<Arc<dyn TelegramInboundHandler>>,
     ) {
+        if let Some(h) = handler {
+            self.handlers.lock().await.insert(tenant_id.clone(), h);
+        }
         let mut guard = self.pollers.lock().await;
         if let Some(existing) = guard.get(&tenant_id) {
             if !existing.is_finished() {
@@ -529,17 +539,12 @@ impl TelegramManager {
         let mgr = Arc::clone(self);
         let tid = tenant_id.clone();
         let handle = tokio::spawn(async move {
-            mgr.run_poller_loop(tid, session_key, handler).await;
+            mgr.run_poller_loop(tid, session_key).await;
         });
         guard.insert(tenant_id, handle);
     }
 
-    async fn run_poller_loop(
-        self: Arc<Self>,
-        tenant_id: String,
-        session_key: String,
-        handler: Option<Arc<dyn TelegramInboundHandler>>,
-    ) {
+    async fn run_poller_loop(self: Arc<Self>, tenant_id: String, session_key: String) {
         let mut backoff_secs = 2u64;
         loop {
             let cfg_res =
@@ -631,7 +636,8 @@ impl TelegramManager {
                         message_id,
                         proposal_id,
                     }) => {
-                        let reply = if let Some(ref h) = handler {
+                        let active_handler = self.handlers.lock().await.get(&tenant_id).cloned();
+                        let reply = if let Some(ref h) = active_handler {
                             match h
                                 .handle_external_proposal(&tenant_id, &session_key, proposal_id)
                                 .await
@@ -650,7 +656,8 @@ impl TelegramManager {
                             .await;
                     }
                     Ok(TelegramUpdateOutcome::InboundText { chat_id, text }) => {
-                        if let Some(ref h) = handler {
+                        let active_handler = self.handlers.lock().await.get(&tenant_id).cloned();
+                        if let Some(ref h) = active_handler {
                             match h.handle_text(&tenant_id, &session_key, &text).await {
                                 Ok(reply) if !reply.trim().is_empty() => {
                                     let _ = self

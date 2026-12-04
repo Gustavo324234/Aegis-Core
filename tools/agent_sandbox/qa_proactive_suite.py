@@ -133,6 +133,13 @@ def run_suite() -> None:
     assert st == 200
     st, creds_res, _ = http_json("GET", f"{base_url}/api/browser/credentials", None, headers)
     assert st == 200 and "qa_super_secret" not in json.dumps(creds_res), creds_res
+    st, _, _ = http_json(
+        "PUT",
+        f"{base_url}/api/browser/domain-policies",
+        {"domain": "qa-example.com", "trust_level": "trusted_non_financial"},
+        headers,
+    )
+    assert st == 200, f"Set domain policy failed: {st}"
     http_json("DELETE", f"{base_url}/api/browser/credentials/qa-example.com", None, headers)
 
     # 4. Declarative Dynamic Panels: reject invalid spec, create valid budget panel, hydrate & delete

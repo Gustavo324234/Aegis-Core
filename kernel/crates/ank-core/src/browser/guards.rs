@@ -14,6 +14,16 @@ pub enum ChallengeDetection {
     LoginRequired,
 }
 
+fn is_cloud_metadata_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4 == Ipv4Addr::new(169, 254, 169, 254),
+        IpAddr::V6(v6) => {
+            let segs = v6.segments();
+            segs[0] == 0xfd00 && segs[1] == 0x0ec2
+        }
+    }
+}
+
 fn is_forbidden_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_forbidden_ipv4(v4),
@@ -139,6 +149,86 @@ pub fn validate_agent_navigation_url(
 
     let _ = scheme;
     Ok(raw_url.trim().to_string())
+}
+
+/// Validates a URL for `ControlMode::User` navigation (`navigate` / `new_tab`).
+/// Always blocks non-HTTP(S) schemes (`file://`, `chrome://`, `javascript:`, `data:`)
+/// and cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`).
+/// Private/loopback ranges are also blocked unless `allow_local_urls` is explicitly true.
+pub fn validate_user_navigation_url_with_policy(
+    raw_url: &str,
+    allow_local_urls: bool,
+) -> Result<String, String> {
+    if !allow_local_urls {
+        return validate_agent_navigation_url(raw_url, &[]);
+    }
+
+    let (_scheme, host, port) = parse_http_url(raw_url)?;
+    if host == "metadata.google.internal" || host == "169.254.169.254" {
+        return Err(format!(
+            "Endpoint de metadata bloqueado por seguridad: {}",
+            host
+        ));
+    }
+
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if is_cloud_metadata_ip(ip) {
+            return Err(format!(
+                "IP de metadata cloud bloqueada por seguridad: {}",
+                ip
+            ));
+        }
+        return Ok(raw_url.trim().to_string());
+    }
+
+    if let Ok(addrs) = format!("{}:{}", host, port).to_socket_addrs() {
+        for addr in addrs {
+            if is_cloud_metadata_ip(addr.ip()) {
+                return Err(format!(
+                    "El host '{}' resuelve a IP de metadata cloud bloqueada ({})",
+                    host,
+                    addr.ip()
+                ));
+            }
+        }
+    }
+
+    Ok(raw_url.trim().to_string())
+}
+
+pub fn validate_user_navigation_url(raw_url: &str) -> Result<String, String> {
+    let allow_local = std::env::var("AEGIS_BROWSER_ALLOW_LOCAL_URLS")
+        .ok()
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    validate_user_navigation_url_with_policy(raw_url, allow_local)
+}
+
+/// Resolves an HTTP `Location` redirect target against `base_url` and validates it against SSRF.
+pub fn resolve_ssrf_safe_redirect(base_url: &str, location: &str) -> Result<String, String> {
+    let loc = location.trim();
+    if loc.is_empty() {
+        return Err("Cabecera Location vacía".to_string());
+    }
+    let lower = loc.to_lowercase();
+    let candidate = if lower.starts_with("https://") || lower.starts_with("http://") {
+        loc.to_string()
+    } else if loc.starts_with('/') && !loc.starts_with("//") {
+        let (scheme, host, port) = parse_http_url(base_url)?;
+        let default_port = (scheme == "https" && port == 443) || (scheme == "http" && port == 80);
+        if default_port {
+            format!("{}://{}{}", scheme, host, loc)
+        } else {
+            format!("{}://{}:{}{}", scheme, host, port, loc)
+        }
+    } else {
+        return Err(format!(
+            "Redirección bloqueada por esquema o formato no soportado: {}",
+            loc
+        ));
+    };
+
+    validate_agent_navigation_url(&candidate, &[])
 }
 
 /// Kernel-level Hard Gate before executing `click` or `press("Enter")` in `Agent` mode.
@@ -320,5 +410,23 @@ mod tests {
         assert!(verify_credential_origin("http://example.com/login", "example.com").is_err());
         assert!(verify_credential_origin("https://evil.com/login", "example.com").is_err());
         assert!(verify_credential_origin("https://app.example.com/login", "example.com").is_ok());
+    }
+
+    #[test]
+    fn user_navigation_and_redirects_block_file_scheme_and_metadata() {
+        let meta = "http://169.254.169.254/latest/meta-data";
+        let local = "http://127.0.0.1:8080";
+        assert!(validate_user_navigation_url_with_policy("file:///etc/passwd", false).is_err());
+        assert!(validate_user_navigation_url_with_policy("file:///etc/passwd", true).is_err());
+        assert!(validate_user_navigation_url_with_policy("chrome://settings", true).is_err());
+        assert!(validate_user_navigation_url_with_policy(meta, true).is_err());
+        assert!(validate_user_navigation_url_with_policy(local, false).is_err());
+        assert!(validate_user_navigation_url_with_policy(local, true).is_ok());
+        assert!(validate_user_navigation_url_with_policy("https://example.com", false).is_ok());
+
+        let base = "https://example.com/a";
+        assert!(resolve_ssrf_safe_redirect(base, "/b").is_ok());
+        assert!(resolve_ssrf_safe_redirect(base, "http://127.0.0.1:3000/admin").is_err());
+        assert!(resolve_ssrf_safe_redirect(base, "file:///etc/passwd").is_err());
     }
 }
