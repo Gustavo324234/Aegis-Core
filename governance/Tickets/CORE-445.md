@@ -1,7 +1,7 @@
 # CORE-445: App Android: `NotificationListenerService` nativo con *allowlist* anti-OTP y acciones rápidas hacia `ank-server`
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Media
 - **Épica:** EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos
 - **Asignado a:** Shell Engineer

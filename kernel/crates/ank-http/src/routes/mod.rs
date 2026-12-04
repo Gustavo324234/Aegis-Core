@@ -2,6 +2,7 @@ pub mod admin;
 pub mod agents;
 pub mod antigravity_bridge;
 pub mod auth;
+pub mod browser_api;
 pub mod chat_history;
 pub mod engine;
 pub mod fs;
@@ -19,6 +20,7 @@ pub mod siren_api;
 pub mod status;
 pub mod stt_download;
 pub mod system_config_api;
+pub mod telegram_api;
 pub mod train;
 pub mod video_api;
 pub mod whatsapp_api;
@@ -230,6 +232,8 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/api/engine", engine::router())
         .nest("/api/oauth", oauth_api::router())
         .nest("/api/whatsapp", whatsapp_api::router())
+        .nest("/api/telegram", telegram_api::router())
+        .nest("/api/browser", browser_api::router())
         .nest("/api/router", router_api::router())
         .nest("/api/chat", chat_history::router())
         .nest("/api/workspace", workspace::router())

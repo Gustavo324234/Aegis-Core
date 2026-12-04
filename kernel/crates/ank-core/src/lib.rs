@@ -5,6 +5,7 @@
 // This anchor lets a new Conventional commit re-associate the PR's
 // changes with the ank-core package path.
 pub mod agents;
+pub mod browser;
 pub mod chal;
 pub mod chronos;
 pub mod citadel;
@@ -16,12 +17,14 @@ pub mod oauth;
 pub mod pcb;
 pub mod plugins;
 pub mod pr_manager;
+pub mod proactive_outbox;
 pub mod router;
 pub mod scheduler;
 pub mod scribe;
 pub mod speaker_id;
 pub mod swarm; // Added pub mod swarm;
 pub mod syscalls;
+pub mod telegram;
 pub mod telemetry;
 pub mod trainer;
 pub mod tunnel;

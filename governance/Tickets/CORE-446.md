@@ -1,7 +1,7 @@
 # CORE-446: Motor del Navegador Integrado (`ank-core::browser`) vía Chromium CDP, perfil persistente por tenant, Hard Gate e inyección ciega
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Crítica
 - **Épica:** EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos
 - **Asignado a:** Kernel Engineer

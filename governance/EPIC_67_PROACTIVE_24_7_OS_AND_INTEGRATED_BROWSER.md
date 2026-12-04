@@ -1,8 +1,8 @@
 # EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos
 
-- **Fecha:** 2026-12-03
+- **Fecha:** 2026-12-03 (actualizada tras auditoría 2026-12-04)
 - **Autor:** Arquitecto IA
-- **Estado:** 📥 Planificada (`CORE-440` a `CORE-449`)
+- **Estado:** 🚧 En Curso (`1/10` Done — `CORE-440` fusionado en `main` vía PR `#399` `e0da802`; pendientes `CORE-441` a `CORE-449`)
 - **Prerrequisito:** `EPIC 66` fusionada en `main` (`b206b77`, `#397`)
 
 ---
@@ -43,7 +43,7 @@ Transformar a Aegis OS de un asistente reactivo que espera prompts a **una perso
 
 | Ola | ID | Tipo | Título | Depende de | Estado |
 |---|---|---|---|---|---|
-| 1 | [CORE-440](./Tickets/CORE-440.md) | feat | Modo 24/7 en `MasterEnclave`, esquema proactivo/bóveda en `TenantDB` y ejecutor REST determinístico de `Action Cards` | — | 📥 Todo |
+| 1 | [CORE-440](./Tickets/CORE-440.md) | feat | Modo 24/7 en `MasterEnclave`, esquema proactivo/bóveda en `TenantDB` y ejecutor REST determinístico de `Action Cards` | — | ✅ Done (PR `#399`) |
 | 1 | [CORE-441](./Tickets/CORE-441.md) | feat | `ChronosDaemon` v2 real en `ank-server`, *Server Tick* autónomo de recordatorios y cascada cognitiva de 3 niveles | CORE-440 | 📥 Todo |
 | 1 | [CORE-442](./Tickets/CORE-442.md) | feat | Enrutador multicanal (`Web/App`, `WhatsApp`, `Telegram` nativo) y entrega orgánica de la cola *"lo que estaba por decir"* | CORE-440 | 📥 Todo |
 | 1 | [CORE-443](./Tickets/CORE-443.md) | feat | UI de `Proactive Action Cards` de 1 clic, ajustes 24/7 + Telegram y migración de confirmaciones de WhatsApp | CORE-440, CORE-442 | 📥 Todo |

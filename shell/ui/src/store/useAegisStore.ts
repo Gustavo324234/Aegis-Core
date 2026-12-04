@@ -8,6 +8,7 @@ import { createAdminSlice } from './slices/adminSlice';
 import { createChatSlice } from './slices/chatSlice';
 import { createSirenSlice } from './slices/sirenSlice';
 import { createAgentsSlice } from './slices/agentsSlice';
+import { createBrowserSlice } from './slices/browserSlice';
 
 export * from './types';
 
@@ -79,6 +80,7 @@ export const useAegisStore = create<AegisState>()(
             ...createChatSlice(set, get),
             ...createSirenSlice(set, get),
             ...createAgentsSlice(set, get),
+            ...createBrowserSlice(set, get),
         }),
         {
             name: 'aegis-storage',

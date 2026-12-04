@@ -116,6 +116,43 @@ export interface PendingRetryPrompt {
     images?: ChatImageAttachment[];
 }
 
+export interface ProactiveProposal {
+    id: number;
+    kind: string;
+    title: string;
+    rationale: string;
+    payload: Record<string, unknown>;
+    confidence?: number;
+    source_sensor?: string;
+    status?: string;
+    priority?: string;
+    created_at?: string;
+}
+
+export interface QueuedOutboxItem {
+    id: number;
+    proposal_id?: number | null;
+    message_text: string;
+    priority?: string;
+    status?: string;
+    created_at?: string;
+}
+
+export type BrowserControlMode = 'agent' | 'user' | 'waiting_user_takeover';
+
+export interface BrowserTabSummary {
+    tab_id: string;
+    url: string;
+    title: string;
+}
+
+export interface BrowserNetworkLogEntry {
+    method: string;
+    url: string;
+    status?: number | null;
+    duration_ms?: number | null;
+}
+
 export interface AegisState {
     messages: Message[];
     historyTotalCount: number;
@@ -234,6 +271,38 @@ export interface AegisState {
     setEngineConfigured: (configured: boolean) => void;
     setTaskType: (taskType: TaskTypeValue) => void;
     setLastRoutingInfo: (info: RoutingInfo) => void;
+    // CORE-443 — proactive action cards & queued outbox
+    proactiveProposals: ProactiveProposal[];
+    queuedOutbox: QueuedOutboxItem[];
+    fetchProactiveCards: () => Promise<void>;
+    pushProactiveCard: (card: ProactiveProposal) => void;
+    removeProactiveCard: (id: number) => void;
+
+    // CORE-448 — Integrated Aegis Browser state
+    browserSocket: WebSocket | null;
+    browserPanelOpen: boolean;
+    browserActive: boolean;
+    browserTabs: BrowserTabSummary[];
+    browserActiveTabId: string | null;
+    browserUrl: string;
+    browserTitle: string;
+    browserControlMode: BrowserControlMode;
+    browserAgentStep: string;
+    browserScreencastFrame: string | null;
+    browserNetworkLog: BrowserNetworkLogEntry[];
+    setBrowserPanelOpen: (open: boolean) => void;
+    connectBrowserStream: () => void;
+    disconnectBrowserStream: () => void;
+    browserTakeControl: () => void;
+    browserReleaseControl: () => void;
+    browserNavigate: (url: string) => void;
+    browserNewTab: (url?: string) => void;
+    browserCloseTab: (tabId: string) => void;
+    browserSwitchTab: (tabId: string) => void;
+    browserSendMouse: (type: 'mousePressed' | 'mouseReleased' | 'mouseMoved', x: number, y: number, button?: string) => void;
+    browserSendKey: (type: 'keyDown' | 'keyUp', key: string) => void;
+    browserSendScroll: (x: number, y: number, deltaX: number, deltaY: number) => void;
+
     loadChatHistory: (tenantId: string, sessionKey: string) => Promise<void>;
     loadOlderHistory: (limit?: number) => Promise<number>;
     clearChatView: () => Promise<void>;

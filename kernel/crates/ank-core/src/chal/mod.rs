@@ -268,6 +268,8 @@ pub struct CognitiveHAL {
     pub router_ref: RwLock<Option<Arc<RwLock<CognitiveRouter>>>>,
     /// Gestor de WhatsApp Web (Baileys sidecar + rate limiter + confirmación).
     pub whatsapp: RwLock<Option<Arc<crate::whatsapp::WhatsAppManager>>>,
+    /// CORE-446: Motor del Navegador Integrado de Aegis.
+    pub browser: RwLock<Option<Arc<crate::browser::BrowserManager>>>,
     /// Reference to MasterEnclave for owner-gated sub-user management tool calls.
     pub master_enclave: RwLock<Option<crate::enclave::MasterEnclave>>,
 }
@@ -338,6 +340,7 @@ impl CognitiveHAL {
             agent_orchestrator: RwLock::new(None),
             router_ref: RwLock::new(None),
             whatsapp: RwLock::new(None),
+            browser: RwLock::new(None),
             master_enclave: RwLock::new(None),
         })
     }
@@ -361,6 +364,11 @@ impl CognitiveHAL {
     pub async fn set_whatsapp(&self, manager: Arc<crate::whatsapp::WhatsAppManager>) {
         let mut w = self.whatsapp.write().await;
         *w = Some(manager);
+    }
+
+    pub async fn set_browser(&self, manager: Arc<crate::browser::BrowserManager>) {
+        let mut b = self.browser.write().await;
+        *b = Some(manager);
     }
 
     /// CORE-422: log the effective tool capability of a failover hop so QA-2

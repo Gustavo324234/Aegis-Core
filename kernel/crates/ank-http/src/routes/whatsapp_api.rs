@@ -3,11 +3,12 @@ use crate::error::AegisHttpError;
 use crate::state::AppState;
 use ank_core::enclave::TenantDB;
 use ank_core::whatsapp::{
-    cancel_pending_messages, get_rate_usage, get_require_confirmation, set_rate_config,
-    set_require_confirmation, WhatsAppRateConfig,
+    cancel_pending_messages, classify_inbound_whatsapp, get_rate_usage, get_require_confirmation,
+    set_rate_config, set_require_confirmation, InboundWhatsappOutcome, WhatsAppRateConfig,
 };
 use axum::{
     extract::{Path, Query, State},
+    http::HeaderMap,
     routing::{delete, get, post},
     Json, Router,
 };
@@ -140,6 +141,109 @@ async fn cancel_pending(
     Ok(Json(json!({ "success": true, "removed": removed })))
 }
 
+#[derive(Deserialize)]
+pub struct InboundWebhookBody {
+    pub tenant: String,
+    #[serde(rename = "chatJid")]
+    pub chat_jid: String,
+    #[serde(rename = "isGroup", default)]
+    pub is_group: bool,
+    #[serde(rename = "senderName", default)]
+    pub sender_name: String,
+    #[serde(rename = "senderPhone", default)]
+    pub sender_phone: String,
+    pub text: String,
+    #[serde(default)]
+    pub timestamp: u64,
+}
+
+async fn handle_internal_inbound(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<InboundWebhookBody>,
+) -> Result<Json<Value>, AegisHttpError> {
+    let auth_header = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if !state.whatsapp.verify_bridge_secret(auth_header) {
+        return Err(AegisHttpError::Forbidden("Invalid bridge secret".to_string()));
+    }
+
+    let session_key = {
+        let live = state.live_sessions.read().await;
+        live.get(&body.tenant).cloned()
+    };
+    let session_key = match session_key {
+        Some(sk) if !sk.is_empty() => sk,
+        _ => {
+            let enclave = {
+                let citadel = state.citadel.lock().await;
+                citadel.enclave.clone()
+            };
+            enclave
+                .get_tenant_24_7_config(&body.tenant)
+                .await
+                .ok()
+                .flatten()
+                .map(|c| c.session_key_hash)
+                .unwrap_or_default()
+        }
+    };
+    if session_key.is_empty() {
+        return Ok(Json(json!({ "status": "ignored_no_session" })));
+    }
+
+    let chat_jid = body.chat_jid.clone();
+    let is_group = body.is_group;
+    let sender_phone = body.sender_phone.clone();
+    let sender_name = body.sender_name.clone();
+    let text = body.text.clone();
+
+    let outcome = TenantDB::with_async(body.tenant.clone(), session_key.clone(), move |db| {
+        classify_inbound_whatsapp(
+            db,
+            is_group,
+            &chat_jid,
+            &sender_phone,
+            &sender_name,
+            &text,
+        )
+    })
+    .await
+    .map_err(AegisHttpError::Internal)?;
+
+    match outcome {
+        InboundWhatsappOutcome::ProposalCreated {
+            proposal_id,
+            priority,
+            summary,
+        } => {
+            let _ = state
+                .outbox_router
+                .dispatch(
+                    &body.tenant,
+                    &session_key,
+                    Some(proposal_id),
+                    &summary,
+                    &priority,
+                    Some(json!({
+                        "id": proposal_id,
+                        "kind": "whatsapp_inbound",
+                        "title": summary,
+                        "priority": priority,
+                    })),
+                )
+                .await;
+            Ok(Json(json!({ "status": "proposal_created", "proposal_id": proposal_id })))
+        }
+        InboundWhatsappOutcome::QuickReplyHandled(msg) => {
+            Ok(Json(json!({ "status": "quick_reply_handled", "summary": msg })))
+        }
+        InboundWhatsappOutcome::Ignored => Ok(Json(json!({ "status": "ignored" }))),
+    }
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/status", get(get_status))
@@ -149,6 +253,7 @@ pub fn router() -> Router<AppState> {
         .route("/chats", get(list_chats))
         .route("/pending/:id/confirm", post(confirm_pending))
         .route("/pending/:id", delete(cancel_pending))
+        .route("/internal/inbound", post(handle_internal_inbound))
 }
 
 #[cfg(test)]

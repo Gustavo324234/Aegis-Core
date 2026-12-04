@@ -1,7 +1,7 @@
 # CORE-447: `BrowserSpecialist`, snapshots compactos de accesibilidad (`[ref=N]`) y vigilancias web 24/7 (`manage_web_watcher`)
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos
 - **Asignado a:** Kernel Engineer + AI Architect

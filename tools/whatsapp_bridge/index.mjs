@@ -6,6 +6,13 @@ import path from 'node:path';
 const PORT = Number(process.env.WA_BRIDGE_PORT || 8100);
 const HOST = '127.0.0.1';
 const SECRET = process.env.WA_BRIDGE_SECRET || '';
+const ANK_WEBHOOK_URL =
+  process.env.ANK_WEBHOOK_URL ||
+  `http://127.0.0.1:${process.env.ANK_HTTP_PORT || 3000}/api/whatsapp/internal/inbound`;
+const INBOUND_DEBOUNCE_MS = 2000;
+const INBOUND_MAX_AGE_SECS = 120;
+const inboundDebounceTimers = new Map();
+const inboundPendingBuffers = new Map();
 const BASE_DATA_DIR = path.resolve(
   process.env.WA_DATA_DIR || path.join(process.cwd(), '.sessions')
 );
@@ -392,6 +399,54 @@ class TenantWhatsAppSession {
     }
 
     this.scheduleSave();
+
+    // CORE-444: Forward recent inbound messages (debounced 2000ms) to ank-server.
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!fromMe && timestamp > 0 && nowSec - timestamp < INBOUND_MAX_AGE_SECS && SECRET) {
+      const debounceKey = `${this.tenantId}::${chatJid}`;
+      const buf = inboundPendingBuffers.get(debounceKey) || {
+        tenant: this.tenantId,
+        chatJid,
+        isGroup: existingChat.isGroup,
+        senderName,
+        senderPhone: existingChat.phone || normalizePhone(senderJid),
+        texts: [],
+        timestamp,
+      };
+      buf.texts.push(text);
+      buf.timestamp = timestamp;
+      inboundPendingBuffers.set(debounceKey, buf);
+
+      const existingTimer = inboundDebounceTimers.get(debounceKey);
+      if (existingTimer) clearTimeout(existingTimer);
+      const timer = setTimeout(async () => {
+        inboundDebounceTimers.delete(debounceKey);
+        const payload = inboundPendingBuffers.get(debounceKey);
+        inboundPendingBuffers.delete(debounceKey);
+        if (!payload) return;
+        try {
+          await fetch(ANK_WEBHOOK_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${SECRET}`,
+            },
+            body: JSON.stringify({
+              tenant: payload.tenant,
+              chatJid: payload.chatJid,
+              isGroup: payload.isGroup,
+              senderName: payload.senderName,
+              senderPhone: payload.senderPhone,
+              text: payload.texts.join('\n'),
+              timestamp: payload.timestamp,
+            }),
+          });
+        } catch {
+          // Best-effort local webhook
+        }
+      }, INBOUND_DEBOUNCE_MS);
+      inboundDebounceTimers.set(debounceKey, timer);
+    }
   }
 
   getStatusSnapshot() {

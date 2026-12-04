@@ -2,8 +2,10 @@ import React, { useRef, useEffect, useLayoutEffect, useState, useCallback, Suspe
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Send, Settings, AlertCircle, Mic, MicOff, Radio, Paperclip, Image as ImageIcon, Loader2, LogOut, LayoutDashboard, Volume2, VolumeX, ChevronDown, Check, X, Eraser, ArrowUp, History, RefreshCw } from 'lucide-react';
+import { Send, Settings, AlertCircle, Mic, MicOff, Radio, Paperclip, Image as ImageIcon, Loader2, LogOut, LayoutDashboard, Volume2, VolumeX, ChevronDown, Check, X, Eraser, ArrowUp, History, RefreshCw, Globe } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
+import { ProactiveTray } from './proactive/ProactiveTray';
+import { BrowserLivePill } from './browser/BrowserLivePill';
 import { useAegisStore, Message } from '../store/useAegisStore';
 import type { ChatImageAttachment } from '../store/types';
 import type { PassiveVoiceEventDetail } from '../store/slices/sirenSlice';
@@ -24,6 +26,9 @@ const AgentActivityPanel = lazy(() =>
 const ModulesAppHub = lazy(() => import('./ModulesAppHub'));
 const ChatVideoResultCard = lazy(() =>
     import('./video_studio/ChatVideoResultCard').then((m) => ({ default: m.ChatVideoResultCard })),
+);
+const IntegratedBrowserPanel = lazy(() =>
+    import('./browser/IntegratedBrowserPanel').then((m) => ({ default: m.IntegratedBrowserPanel })),
 );
 
 function renderTextWithLineBreaks(node: React.ReactNode): React.ReactNode {
@@ -366,6 +371,7 @@ const ChatTerminal: React.FC = () => {
         nextHistoryBeforeIndex, hasMoreHistory, isLoadingHistory, cleanOnOpen, historyPrependedSeq,
         loadOlderHistory, clearChatView, setCleanOnOpen,
         pendingRetryPrompt, retryPendingMessage, dismissPendingRetry, liveToolProgress,
+        browserPanelOpen, setBrowserPanelOpen,
     } = useAegisStore(
         useShallow((s) => ({
             messages: s.messages,
@@ -400,6 +406,8 @@ const ChatTerminal: React.FC = () => {
             retryPendingMessage: s.retryPendingMessage,
             dismissPendingRetry: s.dismissPendingRetry,
             liveToolProgress: s.liveToolProgress,
+            browserPanelOpen: s.browserPanelOpen,
+            setBrowserPanelOpen: s.setBrowserPanelOpen,
         })),
     );
     const [avatarPrefs, setAvatarPrefs] = useState(() => loadVoicePrefs());
@@ -803,9 +811,9 @@ const ChatTerminal: React.FC = () => {
 
     return (
         // CORE-126: aegis-screen uses 100% height of body (100svh) to prevent zoom overflow
-        <div className="aegis-screen bg-black text-white font-sans" onDrop={handleDrop} onDragOver={(e) => e.preventDefault()}>
+        <div className="aegis-screen bg-black text-white font-sans flex flex-col lg:flex-row" onDrop={handleDrop} onDragOver={(e) => e.preventDefault()}>
             {/* Chat container */}
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, overflow: 'hidden' }} className={browserPanelOpen ? 'hidden lg:flex lg:w-1/2' : 'w-full'}>
 
                 {/* Minimalist single header */}
                 <header className="shrink-0 border-b border-white/5 flex items-center justify-between px-4 sm:px-6 bg-black/50 backdrop-blur-2xl z-50" style={{ height: '52px' }}>
@@ -839,6 +847,18 @@ const ChatTerminal: React.FC = () => {
                                 <span className="hidden md:inline">{t('clear_view')}</span>
                             </button>
                         )}
+                        <button
+                            onClick={() => setBrowserPanelOpen(!browserPanelOpen)}
+                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-all ${
+                                browserPanelOpen
+                                    ? 'bg-aegis-cyan/20 border-aegis-cyan/45 text-aegis-cyan'
+                                    : 'bg-white/[0.04] hover:bg-aegis-cyan/15 border-white/10 hover:border-aegis-cyan/35 text-white/75 hover:text-aegis-cyan'
+                            }`}
+                            title={t('browser_title')}
+                        >
+                            <Globe className="w-3.5 h-3.5" />
+                            <span className="hidden md:inline">{t('browser_title')}</span>
+                        </button>
                         <button
                             onClick={() => useAegisStore.getState().setCurrentView('dashboard')}
                             className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-aegis-cyan/15 border border-white/10 hover:border-aegis-cyan/35 text-xs font-medium text-white/85 hover:text-aegis-cyan transition-all"
@@ -875,6 +895,7 @@ const ChatTerminal: React.FC = () => {
                     style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}
                     className="px-6 py-8 space-y-8 scrollbar-hide relative"
                 >
+                    <ProactiveTray compact />
                     {messages.length > 0 && hasMoreHistory && (
                         <div className="flex justify-center pb-2">
                             <HistoryLoadButton
@@ -1101,6 +1122,7 @@ const ChatTerminal: React.FC = () => {
                             </div>
                         </motion.div>
                     )}
+                    <BrowserLivePill />
                     <div className={cn("mx-auto relative transition-all duration-200", isLongInput ? "max-w-5xl" : "max-w-4xl")}>
                         {pendingImages.length > 0 && (
                             <div className="mb-2 flex flex-wrap gap-2 px-1">
@@ -1277,6 +1299,14 @@ const ChatTerminal: React.FC = () => {
                     </div>
                 </div>
             </div>
+
+            {browserPanelOpen && (
+                <div className="w-full h-full lg:w-1/2 lg:h-full shrink-0 min-h-0">
+                    <Suspense fallback={<div className="p-6 text-xs text-white/50">{t('browser_loading')}</div>}>
+                        <IntegratedBrowserPanel />
+                    </Suspense>
+                </div>
+            )}
 
             {/* Settings Panel */}
             <AnimatePresence>

@@ -9,11 +9,19 @@ interface ChatBubbleProps {
     content: string;
     isStreaming: boolean;
     timestamp: number;
+    proactiveProposalId?: number;
   };
   language: 'en' | 'es';
+  onApproveProposal?: (id: number) => void;
+  onDismissProposal?: (id: number) => void;
 }
 
-export default function ChatBubble({ message, language }: ChatBubbleProps) {
+export default function ChatBubble({
+  message,
+  language,
+  onApproveProposal,
+  onDismissProposal,
+}: ChatBubbleProps) {
   const isUser = message.role === 'user';
 
   return (
@@ -32,6 +40,22 @@ export default function ChatBubble({ message, language }: ChatBubbleProps) {
         {message.content}
         {message.isStreaming && <Text style={styles.cursor}> ▍</Text>}
       </Text>
+      {typeof message.proactiveProposalId === 'number' && !message.isStreaming && (
+        <View style={styles.actionRow}>
+          <TouchableOpacity
+            onPress={() => onApproveProposal?.(message.proactiveProposalId!)}
+            style={styles.approveBtn}
+          >
+            <Text style={styles.approveText}>{language === 'es' ? 'Aprobar' : 'Approve'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => onDismissProposal?.(message.proactiveProposalId!)}
+            style={styles.dismissBtn}
+          >
+            <Text style={styles.dismissText}>{language === 'es' ? 'Descartar' : 'Dismiss'}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
       <Text style={styles.timestamp}>
         {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
       </Text>
@@ -51,5 +75,10 @@ const styles = StyleSheet.create({
   userText: { color: '#FFF' },
   assistantText: { color: '#EEE' },
   cursor: { color: '#00E5CC', fontWeight: 'bold' },
+  actionRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  approveBtn: { backgroundColor: 'rgba(16,185,129,0.2)', borderWidth: 1, borderColor: 'rgba(16,185,129,0.45)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
+  approveText: { color: '#6EE7B7', fontSize: 12, fontWeight: '600' },
+  dismissBtn: { backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
+  dismissText: { color: '#AAA', fontSize: 12 },
   timestamp: { fontSize: 9, color: '#444', marginTop: 6, textAlign: 'right' },
 });

@@ -105,6 +105,8 @@ pub struct GoogleStartBody {
     redirect_uri: Option<String>,
     #[serde(default)]
     include_extra_scopes: bool,
+    #[serde(default)]
+    include_gmail: bool,
 }
 
 #[derive(Deserialize)]
@@ -388,6 +390,8 @@ pub async fn start_google_oauth(
             "https://www.googleapis.com/auth/drive.readonly",
             "https://www.googleapis.com/auth/gmail.readonly",
         ]);
+    } else if body.include_gmail {
+        scopes.push("https://www.googleapis.com/auth/gmail.readonly");
     }
     let scope_str = scopes.join(" ");
 

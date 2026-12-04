@@ -241,6 +241,49 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         push_unique("inspect_github_repo");
     }
 
+    // 5.2 CORE-447: Integrated Browser & 24/7 Web Watchers
+    let browser_kws = [
+        "http://",
+        "https://",
+        ".com",
+        ".ar",
+        "abrí la página",
+        "abri la pagina",
+        "entrá a",
+        "entra a",
+        "fijate en la web",
+        "buscame turnos",
+        "compará precios",
+        "compara precios",
+        "vigilá",
+        "vigila",
+        "monitoreá",
+        "monitorea",
+        "navegador",
+        "página web",
+        "pagina web",
+    ];
+    if has_any(&recent_window, &browser_kws) {
+        push_unique("browser_open_and_inspect");
+        push_unique("browser_interact");
+        push_unique("browser_fill_saved_login");
+        push_unique("manage_web_watcher");
+    }
+
+    // 5.3 CORE-449: Declarative Custom Dashboard Panels
+    let panel_kws = [
+        "panel",
+        "widget",
+        "dashboard",
+        "tablero",
+        "mi inicio",
+        "seguimiento de",
+        "presupuesto",
+    ];
+    if has_any(&recent_window, &panel_kws) {
+        push_unique("manage_dashboard_panel");
+    }
+
     // 5.5 CORE-420: Directorio de Personas Unificado (ficha por vínculo/nombre).
     // El bloque determinístico del directorio se inyecta en el prompt desde el
     // enclave; acá solo garantizamos que la herramienta esté disponible.
@@ -638,14 +681,39 @@ impl CognitiveHAL {
             )
         };
 
-        // CORE-375 / CORE-408: Contextual personal memory (compact_chat) vs full block (legacy callers).
+        // CORE-375 / CORE-408 / CORE-442: Contextual personal memory + queued proactive outbox.
         let mut ui_lang_hint = String::new();
+        let mut pending_outbox_section = String::new();
         let personal_memory_section = if pcb.agent_id.is_none() {
             if let (Some(tid), Some(skey)) = (&pcb.tenant_id, &pcb.session_key) {
                 if let Ok(db) = crate::enclave::TenantDB::open(tid, skey) {
                     if let Ok(Some(lang)) = db.get_kv("ui_lang") {
                         if lang.eq_ignore_ascii_case("en") {
                             ui_lang_hint = "[USER INTERFACE LANGUAGE: English — reply in English unless the user explicitly writes in another language]\n".to_string();
+                        }
+                    }
+                    if pcb.process_name != "ChronosConsolidator" {
+                        if let Ok(queued) = db.list_queued_outbox(3) {
+                            if !queued.is_empty() {
+                                let mut lines = Vec::new();
+                                for item in &queued {
+                                    let id = item.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                                    let msg = item
+                                        .get("message_text")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("")
+                                        .trim();
+                                    if id > 0 && !msg.is_empty() {
+                                        lines.push(format!("- (#{}) {}", id, msg));
+                                    }
+                                }
+                                if !lines.is_empty() {
+                                    pending_outbox_section = format!(
+                                        "\n[PENDIENTE POR COMENTAR AL USUARIO]\nMientras el usuario no estaba, dejaste anotado esto para comentarle apenas hablen:\n{}\nInstrucción: Respondé primero a lo que el usuario acaba de pedirte y, en el mismo mensaje con total naturalidad y brevedad, comentale este aviso pendiente.\n",
+                                        lines.join("\n")
+                                    );
+                                }
+                            }
                         }
                     }
                     if !casual_turn {
@@ -713,6 +781,9 @@ impl CognitiveHAL {
             if !personal_memory_section.is_empty() {
                 dynamic_ctx.push_str(&personal_memory_section);
             }
+            if !pending_outbox_section.is_empty() {
+                dynamic_ctx.push_str(&pending_outbox_section);
+            }
             if !dynamic_ctx.is_empty() {
                 messages.push(ChatMessage {
                     role: ChatRole::System,
@@ -740,6 +811,9 @@ impl CognitiveHAL {
             }
             if !personal_memory_section.is_empty() {
                 full_system_content.push_str(&personal_memory_section);
+            }
+            if !pending_outbox_section.is_empty() {
+                full_system_content.push_str(&pending_outbox_section);
             }
 
             let mut messages = vec![ChatMessage {

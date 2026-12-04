@@ -13,6 +13,11 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as voiceService from '@/services/voiceService';
 import * as appUpdater from '@/services/appUpdater';
 import {
+  getAllowedNotificationPackages,
+  openAndroidNotificationListenerSettings,
+  setAllowedNotificationPackages,
+} from '@/services/notificationService';
+import {
   getAppVersionInfo,
   hasNativeAssistantModule,
   isAlwaysOnListening,
@@ -54,6 +59,8 @@ export default function SettingsScreen() {
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateResult, setUpdateResult] = useState<appUpdater.AppUpdateCheckResult | null>(null);
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
+  const [allowedNotifPkgs, setAllowedNotifPkgs] = useState<string[]>([]);
+  const [newNotifPkg, setNewNotifPkg] = useState('');
   const nativeReady = hasNativeAssistantModule();
 
   const loadMobileVoiceState = useCallback(async () => {
@@ -75,7 +82,23 @@ export default function SettingsScreen() {
 
   useEffect(() => {
     loadMobileVoiceState();
+    getAllowedNotificationPackages().then(setAllowedNotifPkgs).catch(() => {});
   }, [loadMobileVoiceState]);
+
+  const handleAddNotifPkg = async (pkgInput?: string) => {
+    const pkg = (pkgInput ?? newNotifPkg).trim();
+    if (!pkg || allowedNotifPkgs.includes(pkg)) return;
+    const next = [...allowedNotifPkgs, pkg];
+    await setAllowedNotificationPackages(next);
+    setAllowedNotifPkgs(next);
+    if (!pkgInput) setNewNotifPkg('');
+  };
+
+  const handleRemoveNotifPkg = async (pkg: string) => {
+    const next = allowedNotifPkgs.filter((p) => p !== pkg);
+    await setAllowedNotificationPackages(next);
+    setAllowedNotifPkgs(next);
+  };
 
   const handleToggleAlwaysOn = async () => {
     if (!nativeReady) {
@@ -524,6 +547,49 @@ export default function SettingsScreen() {
             <Text style={styles.oauthBtnText}>Spotify</Text>
           </TouchableOpacity>
         </View>
+
+        {Platform.OS === 'android' && (
+          <>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>NOTIFICACIONES ANDROID (ALLOWLIST)</Text>
+            </View>
+            <View style={styles.card}>
+              <Text style={styles.personaPreview}>
+                Apagado por defecto. Solo las apps agregadas aquí se analizan; códigos OTP/2FA se descartan en el teléfono.
+              </Text>
+              <View style={[styles.inputGroup, { marginTop: 12 }]}>
+                <TextInput
+                  style={styles.input}
+                  value={newNotifPkg}
+                  onChangeText={setNewNotifPkg}
+                  placeholder="com.mercadopago.wallet"
+                  placeholderTextColor="#555"
+                  autoCapitalize="none"
+                />
+                <TouchableOpacity style={styles.actionBtnPrimary} onPress={() => handleAddNotifPkg()}>
+                  <Text style={styles.actionBtnText}>AGREGAR</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+                {allowedNotifPkgs.map((pkg) => (
+                  <TouchableOpacity
+                    key={pkg}
+                    onPress={() => handleRemoveNotifPkg(pkg)}
+                    style={[styles.oauthBtn, { flex: 0, paddingVertical: 6, paddingHorizontal: 10, borderColor: '#333' }]}
+                  >
+                    <Text style={{ color: '#EEE', fontSize: 11 }}>{pkg} ✕</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <TouchableOpacity
+                style={[styles.relinkBtn, { marginTop: 12 }]}
+                onPress={() => void openAndroidNotificationListenerSettings()}
+              >
+                <Text style={styles.relinkBtnText}>ABRIR PERMISOS DE NOTIFICACIONES ANDROID</Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        )}
 
       </ScrollView>
     </SafeAreaView>

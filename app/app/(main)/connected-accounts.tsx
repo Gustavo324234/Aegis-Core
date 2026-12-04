@@ -44,6 +44,41 @@ export default function ConnectedAccountsScreen() {
   const [status, setStatus] = useState<Record<string, ConnectedAccountStatus>>({});
   const [loading, setLoading] = useState(true);
   const [busyProvider, setBusyProvider] = useState<'google' | 'spotify' | null>(null);
+  const [proactive247, setProactive247] = useState(false);
+
+  const fetchProactiveSettings = async () => {
+    if (!serverUrl || !tenantId || !sessionKey) return;
+    try {
+      const res = await fetch(`${serverUrl}/api/personal/proactive/settings`, {
+        headers: { 'x-citadel-tenant': tenantId, 'x-citadel-key': sessionKey },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setProactive247(Boolean(data.enabled));
+      }
+    } catch {
+      // Silent
+    }
+  };
+
+  const toggleProactive247 = async () => {
+    if (!serverUrl || !tenantId || !sessionKey) return;
+    const next = !proactive247;
+    setProactive247(next);
+    try {
+      await fetch(`${serverUrl}/api/personal/proactive/settings`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-citadel-tenant': tenantId,
+          'x-citadel-key': sessionKey,
+        },
+        body: JSON.stringify({ enabled: next }),
+      });
+    } catch {
+      setProactive247(!next);
+    }
+  };
 
   const fetchStatus = async () => {
     if (!serverUrl || !tenantId || !sessionKey) return;
@@ -59,6 +94,7 @@ export default function ConnectedAccountsScreen() {
 
   useEffect(() => {
     fetchStatus();
+    fetchProactiveSettings();
   }, []);
 
   const handleOpenWebDashboard = async () => {
@@ -187,6 +223,27 @@ export default function ConnectedAccountsScreen() {
         );
       })}
       
+      <Text style={styles.sectionLabel}>ASISTENTE 24/7</Text>
+      <View style={styles.card}>
+        <View style={styles.cardInfo}>
+          <Text style={styles.providerName}>Modo 24/7 Proactivo</Text>
+          <Text style={styles.providerDesc}>
+            Mantiene recordatorios, vigilancias y avisos activos en segundo plano. Al apagarlo se borra la llave de fondo.
+          </Text>
+        </View>
+        <TouchableOpacity
+          onPress={toggleProactive247}
+          style={[
+            styles.configureBtn,
+            proactive247 && { borderColor: '#10B981', backgroundColor: 'rgba(16,185,129,0.12)' },
+          ]}
+        >
+          <Text style={[styles.configureBtnText, proactive247 && { color: '#10B981' }]}>
+            {proactive247 ? 'ACTIVO' : 'ACTIVAR'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
       <Text style={styles.footerInfo}>
         Una vez que vincules tu cuenta de Google o Spotify en la página web, el estado se sincronizará de forma automática en este terminal móvil.
       </Text>

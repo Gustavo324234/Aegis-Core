@@ -52,6 +52,16 @@ impl AgentRole {
         matches!(self, AgentRole::Specialist { .. })
     }
 
+    pub fn browser_specialist() -> Self {
+        AgentRole::Specialist {
+            scope: "browser".to_string(),
+        }
+    }
+
+    pub fn is_browser_specialist(&self) -> bool {
+        matches!(self, AgentRole::Specialist { scope } if scope.to_lowercase().contains("browser"))
+    }
+
     pub fn is_supervisor(&self) -> bool {
         matches!(
             self,
