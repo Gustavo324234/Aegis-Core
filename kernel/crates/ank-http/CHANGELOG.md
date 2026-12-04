@@ -38,6 +38,13 @@
 
 
 
+## [0.1.104](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.103...ank-http-v0.1.104) (2026-12-04)
+
+
+### Features
+
+* **epic-67:** 24/7 proactive engine, multichannel router, integrated CDP browser, and dynamic panels ([#401](https://github.com/Gustavo324234/Aegis-Core/issues/401)) ([218fc00](https://github.com/Gustavo324234/Aegis-Core/commit/218fc008c7a5a590d66b17216b0261c5087d8914))
+
 ## [0.1.103](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.102...ank-http-v0.1.103) (2026-12-04)
 
 
