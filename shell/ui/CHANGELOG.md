@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.38.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.37.0...shell-ui-v1.38.0) (2026-12-04)
+
+
+### Features
+
+* **epic-67:** 24/7 proactive engine, multichannel router, integrated CDP browser, and dynamic panels ([#401](https://github.com/Gustavo324234/Aegis-Core/issues/401)) ([218fc00](https://github.com/Gustavo324234/Aegis-Core/commit/218fc008c7a5a590d66b17216b0261c5087d8914))
+
 ## [1.37.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.36.0...shell-ui-v1.37.0) (2026-12-03)
 
 

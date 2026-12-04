@@ -1,13 +1,13 @@
 {
   "kernel/crates/ank-proto": "0.1.10",
-  "kernel/crates/ank-core": "0.1.93",
-  "kernel/crates/ank-http": "0.1.103",
-  "kernel/crates/ank-server": "0.1.110",
+  "kernel/crates/ank-core": "0.1.94",
+  "kernel/crates/ank-http": "0.1.104",
+  "kernel/crates/ank-server": "0.1.111",
   "kernel/crates/ank-cli": "0.1.13",
   "kernel/crates/ank-mcp": "0.1.10",
   "kernel/crates/aegis-supervisor": "0.1.9",
   "kernel/crates/aegis-sdk": "0.1.8",
   "kernel/crates/aegis-connect-relay": "0.1.5",
   "kernel/plugins_src": "0.1.9",
-  "shell/ui": "1.37.0"
+  "shell/ui": "1.38.0"
 }

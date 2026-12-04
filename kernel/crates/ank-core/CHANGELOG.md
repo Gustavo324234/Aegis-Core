@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.94](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.93...ank-core-v0.1.94) (2026-12-04)
+
+
+### Features
+
+* **epic-67:** 24/7 proactive engine, multichannel router, integrated CDP browser, and dynamic panels ([#401](https://github.com/Gustavo324234/Aegis-Core/issues/401)) ([218fc00](https://github.com/Gustavo324234/Aegis-Core/commit/218fc008c7a5a590d66b17216b0261c5087d8914))
+
 ## [0.1.93](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.92...ank-core-v0.1.93) (2026-12-04)
 
 
