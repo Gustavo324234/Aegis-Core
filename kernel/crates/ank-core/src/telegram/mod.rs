@@ -543,8 +543,7 @@ impl TelegramManager {
         let mut backoff_secs = 2u64;
         loop {
             let cfg_res =
-                TenantDB::with_async(tenant_id.clone(), session_key.clone(), |db| load_config(db))
-                    .await;
+                TenantDB::with_async(tenant_id.clone(), session_key.clone(), load_config).await;
 
             let cfg = match cfg_res {
                 Ok(Some(c)) if c.enabled && !c.bot_token.trim().is_empty() => c,
