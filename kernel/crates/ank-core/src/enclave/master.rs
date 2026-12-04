@@ -18,6 +18,21 @@ pub struct MasterEnclave {
     connection: Arc<Mutex<Connection>>,
 }
 
+/// CORE-440: Configuración opt-in del Modo Asistente 24/7 de un tenant.
+///
+/// La `session_key_hash` se custodia cifrada dentro de `admin.db` (SQLCipher bajo
+/// `AEGIS_ROOT_KEY`) para que `ChronosDaemon` pueda reabrir `TenantDB` tras un
+/// reinicio del proceso. Si el usuario desactiva el modo, la fila se purga.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct BackgroundTenantConfig {
+    pub tenant_id: String,
+    pub session_key_hash: String,
+    pub quiet_hours_start: String,
+    pub quiet_hours_end: String,
+    pub daily_llm_budget: u32,
+    pub preferred_channels: Vec<String>,
+}
+
 impl MasterEnclave {
     pub async fn open(db_path: &str, master_key: &str) -> Result<Self> {
         let path = Path::new(db_path);
@@ -122,6 +137,22 @@ impl MasterEnclave {
             [],
         )
         .context("Failed to init system_config table")?;
+
+        // CORE-440: custodia opt-in del Modo Asistente 24/7. La llave de sesión
+        // queda cifrada por SQLCipher bajo AEGIS_ROOT_KEY dentro de admin.db.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS background_24_7_tenants (
+                tenant_id TEXT PRIMARY KEY,
+                session_key_hash TEXT NOT NULL,
+                quiet_hours_start TEXT NOT NULL DEFAULT '23:00',
+                quiet_hours_end TEXT NOT NULL DEFAULT '08:00',
+                daily_llm_budget INTEGER NOT NULL DEFAULT 30,
+                preferred_channels_json TEXT NOT NULL DEFAULT '[\"web\",\"whatsapp\",\"telegram\"]',
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )",
+            [],
+        )
+        .context("Failed to init background_24_7_tenants table")?;
 
         // Vaciar el WAL al inicio para que lecturas posteriores vean estado limpio
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
@@ -480,6 +511,16 @@ impl MasterEnclave {
         if rows == 0 {
             anyhow::bail!("Tenant {} not found.", tenant_id);
         }
+
+        // CORE-440: la llave custodiada quedó obsoleta al rotar la contraseña.
+        // Purgarla evita que ChronosDaemon intente abrir `memory.db` con una
+        // session_key inválida y falle en bucle.
+        conn.execute(
+            "DELETE FROM background_24_7_tenants WHERE tenant_id = ?1",
+            [tenant_id],
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to purge stale 24/7 config: {}", e))?;
+
         info!("Password reset completed for tenant {}", tenant_id);
         Ok(())
     }
@@ -549,6 +590,11 @@ impl MasterEnclave {
             if rows == 0 {
                 anyhow::bail!("Tenant {} not found.", tenant_id);
             }
+            // CORE-440: no dejar llaves 24/7 huérfanas de tenants eliminados.
+            let _ = conn.execute(
+                "DELETE FROM background_24_7_tenants WHERE tenant_id = ?1",
+                rusqlite::params![tenant_id],
+            );
         }
 
         // SECURITY (Tenant Isolation): Evict any pooled SQLCipher handles first so
@@ -695,6 +741,124 @@ impl MasterEnclave {
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(anyhow::anyhow!(e)),
         }
+    }
+
+    // ── CORE-440: Modo Asistente 24/7 ─────────────────────────────────────────
+
+    /// Activa o desactiva la custodia 24/7 de la llave de sesión del tenant.
+    ///
+    /// - `enabled == true`: exige una `session_key_hash` no vacía y distinta de
+    ///   `"default"`; hace upsert de la configuración con valores por defecto.
+    /// - `enabled == false`: purga inmediatamente la fila del tenant.
+    pub async fn set_tenant_24_7_mode(
+        &self,
+        tenant_id: &str,
+        enabled: bool,
+        session_key_hash: Option<&str>,
+    ) -> Result<()> {
+        let conn = self.connection.lock().await;
+        if !enabled {
+            conn.execute(
+                "DELETE FROM background_24_7_tenants WHERE tenant_id = ?1",
+                [tenant_id],
+            )
+            .map_err(|e| anyhow::anyhow!("Failed to purge 24/7 config: {}", e))?;
+            info!(tenant_id = %tenant_id, "CORE-440: 24/7 mode disabled and purged");
+            return Ok(());
+        }
+
+        let key_hash = session_key_hash.map(str::trim).unwrap_or_default();
+        if key_hash.is_empty() || key_hash == "default" {
+            anyhow::bail!(
+                "CORE-440: refusing to enable 24/7 mode without a valid session_key_hash"
+            );
+        }
+
+        conn.execute(
+            "INSERT INTO background_24_7_tenants
+                (tenant_id, session_key_hash, updated_at)
+             VALUES (?1, ?2, CURRENT_TIMESTAMP)
+             ON CONFLICT(tenant_id) DO UPDATE SET
+                session_key_hash = excluded.session_key_hash,
+                updated_at = CURRENT_TIMESTAMP",
+            rusqlite::params![tenant_id, key_hash],
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to enable 24/7 mode: {}", e))?;
+        info!(tenant_id = %tenant_id, "CORE-440: 24/7 mode enabled");
+        Ok(())
+    }
+
+    /// Actualiza preferencias del Modo 24/7. Devuelve `false` si el tenant no
+    /// tenía el modo activo (no crea filas implícitamente).
+    pub async fn update_tenant_24_7_prefs(
+        &self,
+        tenant_id: &str,
+        quiet_start: &str,
+        quiet_end: &str,
+        daily_budget: u32,
+        channels_json: &str,
+    ) -> Result<bool> {
+        // Validar JSON de canales antes de persistir para no dejar filas corruptas.
+        let channels: Vec<String> = serde_json::from_str(channels_json)
+            .map_err(|e| anyhow::anyhow!("Invalid preferred channels JSON: {}", e))?;
+        let normalized = serde_json::to_string(&channels)
+            .map_err(|e| anyhow::anyhow!("Failed to normalize preferred channels: {}", e))?;
+
+        let conn = self.connection.lock().await;
+        let rows = conn
+            .execute(
+                "UPDATE background_24_7_tenants
+                 SET quiet_hours_start = ?2,
+                     quiet_hours_end = ?3,
+                     daily_llm_budget = ?4,
+                     preferred_channels_json = ?5,
+                     updated_at = CURRENT_TIMESTAMP
+                 WHERE tenant_id = ?1",
+                rusqlite::params![tenant_id, quiet_start, quiet_end, daily_budget, normalized],
+            )
+            .map_err(|e| anyhow::anyhow!("Failed to update 24/7 prefs: {}", e))?;
+        Ok(rows > 0)
+    }
+
+    /// Lista todos los tenants con Modo 24/7 activo. Consumido por `ChronosDaemon`.
+    pub async fn list_active_24_7_tenants(&self) -> Result<Vec<BackgroundTenantConfig>> {
+        let conn = self.connection.lock().await;
+        let mut stmt = conn.prepare(
+            "SELECT tenant_id, session_key_hash, quiet_hours_start, quiet_hours_end,
+                    daily_llm_budget, preferred_channels_json
+             FROM background_24_7_tenants
+             ORDER BY tenant_id ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let raw_channels: String = row.get(5)?;
+            let preferred_channels = serde_json::from_str::<Vec<String>>(&raw_channels)
+                .unwrap_or_else(|_| vec!["web".to_string()]);
+            let budget: i64 = row.get(4)?;
+            Ok(BackgroundTenantConfig {
+                tenant_id: row.get(0)?,
+                session_key_hash: row.get(1)?,
+                quiet_hours_start: row.get(2)?,
+                quiet_hours_end: row.get(3)?,
+                daily_llm_budget: budget.clamp(0, i64::from(u32::MAX)) as u32,
+                preferred_channels,
+            })
+        })?;
+        let mut configs = Vec::new();
+        for row in rows {
+            configs.push(row?);
+        }
+        Ok(configs)
+    }
+
+    pub async fn get_tenant_24_7_config(
+        &self,
+        tenant_id: &str,
+    ) -> Result<Option<BackgroundTenantConfig>> {
+        Ok(self
+            .list_active_24_7_tenants()
+            .await?
+            .into_iter()
+            .find(|cfg| cfg.tenant_id == tenant_id))
     }
 }
 
@@ -875,6 +1039,87 @@ mod tests {
                 _ => assert!(!res),
             }
         }
+        Ok(())
+    }
+
+    // ── CORE-440: Modo Asistente 24/7 ───────────────────────────────────────
+
+    #[tokio::test]
+    async fn test_24_7_mode_lifecycle_and_prefs() -> anyhow::Result<()> {
+        let enclave = MasterEnclave::new_in_memory().await?;
+        let session_hash = format!("{:x}", Sha256::digest(b"tenant_session"));
+
+        assert!(enclave.get_tenant_24_7_config("alice").await?.is_none());
+
+        enclave
+            .set_tenant_24_7_mode("alice", true, Some(&session_hash))
+            .await?;
+        let cfg = enclave
+            .get_tenant_24_7_config("alice")
+            .await?
+            .expect("24/7 config should exist");
+        assert_eq!(cfg.session_key_hash, session_hash);
+        assert_eq!(cfg.quiet_hours_start, "23:00");
+        assert_eq!(cfg.quiet_hours_end, "08:00");
+        assert_eq!(cfg.daily_llm_budget, 30);
+        assert_eq!(cfg.preferred_channels, vec!["web", "whatsapp", "telegram"]);
+
+        let updated = enclave
+            .update_tenant_24_7_prefs("alice", "22:30", "07:15", 5, r#"["telegram"]"#)
+            .await?;
+        assert!(updated);
+        let cfg = enclave
+            .get_tenant_24_7_config("alice")
+            .await?
+            .expect("24/7 config should still exist");
+        assert_eq!(cfg.quiet_hours_start, "22:30");
+        assert_eq!(cfg.quiet_hours_end, "07:15");
+        assert_eq!(cfg.daily_llm_budget, 5);
+        assert_eq!(cfg.preferred_channels, vec!["telegram"]);
+
+        assert_eq!(enclave.list_active_24_7_tenants().await?.len(), 1);
+
+        enclave.set_tenant_24_7_mode("alice", false, None).await?;
+        assert!(enclave.get_tenant_24_7_config("alice").await?.is_none());
+        assert!(enclave.list_active_24_7_tenants().await?.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_24_7_mode_rejects_invalid_session_key() -> anyhow::Result<()> {
+        let enclave = MasterEnclave::new_in_memory().await?;
+        assert!(enclave
+            .set_tenant_24_7_mode("alice", true, None)
+            .await
+            .is_err());
+        assert!(enclave
+            .set_tenant_24_7_mode("alice", true, Some("   "))
+            .await
+            .is_err());
+        assert!(enclave
+            .set_tenant_24_7_mode("alice", true, Some("default"))
+            .await
+            .is_err());
+        assert!(enclave.list_active_24_7_tenants().await?.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_password_reset_purges_24_7_config() -> anyhow::Result<()> {
+        let enclave = MasterEnclave::new_in_memory().await?;
+        let (_port, _temp) = enclave.create_tenant("alice").await?;
+        let session_hash = format!("{:x}", Sha256::digest(b"alice_session"));
+        enclave
+            .set_tenant_24_7_mode("alice", true, Some(&session_hash))
+            .await?;
+        assert!(enclave.get_tenant_24_7_config("alice").await?.is_some());
+
+        let new_pass = format!("{:x}", Sha256::digest(b"brand_new_pass"));
+        enclave.reset_tenant_password("alice", &new_pass).await?;
+        assert!(
+            enclave.get_tenant_24_7_config("alice").await?.is_none(),
+            "rotating the tenant password must purge the stale 24/7 session key"
+        );
         Ok(())
     }
 }

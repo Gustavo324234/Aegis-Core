@@ -29,6 +29,8 @@
 | EPIC 63 | Hands-Free Voice Biometrics, Dynamic Wake-Word & Native Assistant | ✅ Completa | 100% (6/6) |
 | EPIC 64 | Directorio de Personas y Memoria Relacional | 🚧 En Curso | 50% (0/1 Done) |
 | EPIC 65 | Cierre de QA del Sandbox y App Móvil | 🚧 En Curso | 33% (3/9 Done) |
+| EPIC 66 | Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores | 🚧 En Curso | 0% (0/6 Done — PR #397 en main, pendiente cierre administrativo) |
+| EPIC 67 | Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos | 📥 Planificada | 0% (0/10 Done) |
 
 ## EPIC 49 — Cognitive Loop
 
@@ -382,6 +384,21 @@
 | CORE-437 | feat | OAuth unificado Web + App Móvil (PKCE) para Spotify y Google sin deadlocks (QA-18) | 🚧 In Progress | Alta | Kernel Engineer + Shell Engineer |
 | CORE-438 | feat | Catálogo 2026 con `supports_vision`, autodetección de tier Paid/Free y priorización de modelos conversacionales potentes (QA-21A) | 🚧 In Progress | Alta | Kernel Engineer + AI Architect + Shell Engineer |
 | CORE-439 | feat | Pipeline multimodal end-to-end para imágenes en Chat Web, App Móvil, WebSocket y CHAL (QA-21B) | 🚧 In Progress | Alta | Kernel Engineer + Shell Engineer + AI Architect |
+
+## EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos
+
+| ID | Tipo | Título | Estado | Prioridad | Asignado a |
+|---|---|---|---|---|---|
+| CORE-440 | feat | Modo 24/7 en `MasterEnclave`, esquema proactivo/bóveda en `TenantDB` y ejecutor REST determinístico de `Action Cards` | 📥 Todo | Crítica | Kernel Engineer |
+| CORE-441 | feat | `ChronosDaemon` v2 real en `ank-server`, *Server Tick* autónomo de recordatorios y cascada cognitiva de 3 niveles | 📥 Todo | Crítica | Kernel Engineer + AI Architect |
+| CORE-442 | feat | Enrutador multicanal (`Web/App`, `WhatsApp`, `Telegram` nativo) y entrega orgánica de la cola *"lo que estaba por decir"* | 📥 Todo | Crítica | Kernel Engineer |
+| CORE-443 | feat | UI de `Proactive Action Cards` de 1 clic, ajustes 24/7 + Telegram y migración de confirmaciones de WhatsApp | 📥 Todo | Alta | Shell Engineer |
+| CORE-444 | feat | Sensores en tiempo real: webhook inbound de WhatsApp Bridge, sync de Google Calendar + Gmail OAuth y *Morning Pulse* | 📥 Todo | Alta | Kernel Engineer |
+| CORE-445 | feat | App Android: `NotificationListenerService` nativo con *allowlist* anti-OTP y acciones rápidas hacia `ank-server` | 📥 Todo | Media | Shell Engineer |
+| CORE-446 | feat | Motor del Navegador Integrado (`ank-core::browser`) vía Chromium CDP, perfil persistente por tenant, Hard Gate e inyección ciega | 📥 Todo | Crítica | Kernel Engineer |
+| CORE-447 | feat | `BrowserSpecialist`, snapshots compactos de accesibilidad (`[ref=N]`) y vigilancias web 24/7 (`manage_web_watcher`) | 📥 Todo | Alta | Kernel Engineer + AI Architect |
+| CORE-448 | feat | UI del Navegador Integrado en *Split-Screen* junto al chat, miniatura en vivo, inspector y botón *Tomar control* | 📥 Todo | Alta | Shell Engineer |
+| CORE-449 | feat | Paneles Dinámicos declarativos creados por chat en Dashboard (unificado con `CORE-379-p5`) y suite QA E2E de EPIC 67 | 📥 Todo | Media | Shell Engineer + Kernel Engineer |
 
 ## Governance & Tooling
 

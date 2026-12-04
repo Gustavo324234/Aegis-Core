@@ -1646,7 +1646,9 @@ mod tests {
     #[test]
     fn chat_history_window_defaults_and_bounds() {
         assert_eq!(DEFAULT_CHAT_HISTORY_LIMIT, 60);
-        assert!(DEFAULT_CHAT_HISTORY_LIMIT < MAX_CHAT_HISTORY_LIMIT);
+        const {
+            assert!(DEFAULT_CHAT_HISTORY_LIMIT < MAX_CHAT_HISTORY_LIMIT);
+        }
         assert!(*CHAT_HISTORY_LIMIT >= 1 && *CHAT_HISTORY_LIMIT <= MAX_CHAT_HISTORY_LIMIT);
     }
 
