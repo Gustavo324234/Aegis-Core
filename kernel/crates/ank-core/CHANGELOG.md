@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.93](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.92...ank-core-v0.1.93) (2026-12-04)
+
+
+### Features
+
+* **enclave,personal:** implement CORE-440 24/7 mode, proactive tables, and deterministic action cards ([#399](https://github.com/Gustavo324234/Aegis-Core/issues/399)) ([e0da802](https://github.com/Gustavo324234/Aegis-Core/commit/e0da80218b811a435f6fbc24d50e520ab5aea38d))
+
 ## [0.1.92](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.91...ank-core-v0.1.92) (2026-12-03)
 
 
