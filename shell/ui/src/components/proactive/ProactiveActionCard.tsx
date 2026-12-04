@@ -36,6 +36,7 @@ function getKindMeta(kind: string, t: (key: string) => string) {
                 accent: 'border-sky-500/25 bg-sky-500/5',
             };
         case 'create_calendar_event':
+        case 'calendar_conflict':
             return {
                 icon: <Calendar className="w-4 h-4 text-indigo-400 shrink-0" />,
                 primaryLabel: t('proactive_schedule'),

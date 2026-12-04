@@ -27,7 +27,7 @@ pub fn normalize_web_text(raw: &str) -> String {
 }
 
 /// Level 0 (0 LLM tokens): scans `people` for birthdays within the next `3` days.
-pub fn scan_upcoming_birthdays(db: &TenantDB, today: NaiveDate) -> Result<Vec<i64>> {
+pub fn scan_upcoming_birthdays(db: &TenantDB, today: NaiveDate) -> Result<Vec<(i64, String)>> {
     let people = db.list_people()?;
     let year = today.year();
     let mut created = Vec::new();
@@ -65,9 +65,10 @@ pub fn scan_upcoming_birthdays(db: &TenantDB, today: NaiveDate) -> Result<Vec<i6
             1 => "mañana".to_string(),
             n => format!("en {} días", n),
         };
+        let title = format!("Cumpleaños de {} ({})", person.canonical_name, when_label);
         let prop_id = db.create_proactive_proposal(
             "create_reminder",
-            &format!("Cumpleaños de {} ({})", person.canonical_name, when_label),
+            &title,
             "Detectado automáticamente en tu directorio de personas",
             &json!({
                 "description": format!("Saludar a {} por su cumpleaños", person.canonical_name),
@@ -79,7 +80,7 @@ pub fn scan_upcoming_birthdays(db: &TenantDB, today: NaiveDate) -> Result<Vec<i6
             "chronos_lookahead",
         )?;
         db.set_kv(&kv_key, "1")?;
-        created.push(prop_id);
+        created.push((prop_id, title));
     }
 
     Ok(created)
@@ -95,7 +96,7 @@ fn parse_month_day(raw: &str) -> Option<(u32, u32)> {
 }
 
 /// Level 0 (0 LLM tokens): detects exact hour collisions among tomorrow's pending reminders.
-pub fn scan_reminder_overlaps(db: &TenantDB, today: NaiveDate) -> Result<Vec<i64>> {
+pub fn scan_reminder_overlaps(db: &TenantDB, today: NaiveDate) -> Result<Vec<(i64, String)>> {
     let tomorrow = today + chrono::Duration::days(1);
     let tomorrow_prefix = tomorrow.format("%Y-%m-%d").to_string();
     let reminders = db.get_reminders(50)?;
@@ -132,9 +133,18 @@ pub fn scan_reminder_overlaps(db: &TenantDB, today: NaiveDate) -> Result<Vec<i64
             continue;
         }
         let names: Vec<String> = items.iter().map(|(_, d)| d.clone()).collect();
+        let base_str = format!("{}:00:00", bucket);
+        let shifted_remind_at = NaiveDateTime::parse_from_str(&base_str, "%Y-%m-%d %H:%M:%S")
+            .map(|dt| {
+                (dt + chrono::Duration::hours(1))
+                    .format("%Y-%m-%d %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_else(|_| format!("{}:30", bucket));
+        let title = format!("Choque de agenda mañana ({}:00)", &bucket[11..13]);
         let prop_id = db.create_proactive_proposal(
             "reschedule_reminder",
-            &format!("Choque de agenda mañana ({}:00)", &bucket[11..13]),
+            &title,
             &format!(
                 "Tenés {} recordatorios a la misma hora: {}",
                 items.len(),
@@ -142,7 +152,7 @@ pub fn scan_reminder_overlaps(db: &TenantDB, today: NaiveDate) -> Result<Vec<i64
             ),
             &json!({
                 "reminder_id": items[1].0,
-                "remind_at": format!("{}:00", bucket),
+                "remind_at": shifted_remind_at,
                 "description": items[1].1,
             })
             .to_string(),
@@ -150,10 +160,37 @@ pub fn scan_reminder_overlaps(db: &TenantDB, today: NaiveDate) -> Result<Vec<i64
             "chronos_lookahead",
         )?;
         db.set_kv(&kv_key, "1")?;
-        created.push(prop_id);
+        created.push((prop_id, title));
     }
 
     Ok(created)
+}
+
+async fn fetch_watcher_body_ssrf_safe(
+    client: &reqwest::Client,
+    initial_url: &str,
+) -> Option<String> {
+    let mut current_url =
+        crate::browser::guards::validate_agent_navigation_url(initial_url, &[]).ok()?;
+
+    for _ in 0..=3 {
+        let resp = client.get(&current_url).send().await.ok()?;
+        if resp.status().is_redirection() {
+            let loc = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())?;
+            current_url =
+                crate::browser::guards::resolve_ssrf_safe_redirect(&current_url, loc).ok()?;
+            continue;
+        }
+        if resp.status().is_success() {
+            return resp.text().await.ok();
+        }
+        return None;
+    }
+
+    None
 }
 
 /// Checks due `web_watchers` using SHA-256 content hashing. Returns candidate signals
@@ -161,12 +198,16 @@ pub fn scan_reminder_overlaps(db: &TenantDB, today: NaiveDate) -> Result<Vec<i64
 pub async fn check_due_web_watchers(
     tenant_id: &str,
     session_key: &str,
-    http_client: &reqwest::Client,
+    _http_client: &reqwest::Client,
 ) -> Result<Vec<CandidateSignal>> {
     let tid = tenant_id.to_string();
     let sk = session_key.to_string();
     let watchers =
         TenantDB::with_async(tid.clone(), sk.clone(), |db| db.list_web_watchers(20)).await?;
+    let watcher_client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(15))
+        .build()?;
     let now = chrono::Utc::now().naive_utc();
     let mut signals = Vec::new();
 
@@ -215,16 +256,7 @@ pub async fn check_due_web_watchers(
             continue;
         }
 
-        let resp = match http_client
-            .get(&url)
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await
-        {
-            Ok(r) if r.status().is_success() => r,
-            _ => continue,
-        };
-        let Ok(body) = resp.text().await else {
+        let Some(body) = fetch_watcher_body_ssrf_safe(&watcher_client, &url).await else {
             continue;
         };
         let normalized = normalize_web_text(&body);
@@ -261,4 +293,26 @@ pub async fn check_due_web_watchers(
     }
 
     Ok(signals)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reminder_overlap_proposes_plus_one_hour_shift() -> Result<()> {
+        let _env = crate::enclave::ScopedTestDataDir::new()?;
+        let db = TenantDB::open("t_lookahead_overlap", "key_lookahead_123")?;
+        let today = NaiveDate::from_ymd_opt(2026, 12, 4).ok_or_else(|| anyhow::anyhow!("date"))?;
+        db.add_reminder_with_recurrence("2026-12-05 10:00", "Dentista", None)?;
+        db.add_reminder_with_recurrence("2026-12-05 10:15", "Reunión cliente", None)?;
+
+        let created = scan_reminder_overlaps(&db, today)?;
+        assert_eq!(created.len(), 1);
+        let prop = db
+            .get_proposal(created[0].0)?
+            .ok_or_else(|| anyhow::anyhow!("missing proposal"))?;
+        assert_eq!(prop["payload"]["remind_at"], "2026-12-05 11:00");
+        Ok(())
+    }
 }

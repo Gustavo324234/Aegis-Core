@@ -114,7 +114,11 @@ pub fn format_compact_snapshot(snap: &PageSnapshot) -> String {
     }
 
     if out.len() > MAX_SNAPSHOT_BYTES {
-        out.truncate(MAX_SNAPSHOT_BYTES);
+        let mut cut = MAX_SNAPSHOT_BYTES;
+        while cut > 0 && !out.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        out.truncate(cut);
     }
     out
 }
@@ -142,6 +146,20 @@ mod tests {
         };
         let formatted = format_compact_snapshot(&snap);
         assert!(formatted.contains("[ref=1] button \"Buscar\""));
+        assert!(formatted.len() <= MAX_SNAPSHOT_BYTES);
+    }
+
+    #[test]
+    fn snapshot_truncates_multibyte_utf8_without_panicking() {
+        let multibyte_text = "áéíóúñ€🚀".repeat(2_000);
+        let snap = PageSnapshot {
+            url: "https://example.es".to_string(),
+            title: "Página en español".to_string(),
+            status: "Ready".to_string(),
+            refs: Vec::new(),
+            visible_text: multibyte_text,
+        };
+        let formatted = format_compact_snapshot(&snap);
         assert!(formatted.len() <= MAX_SNAPSHOT_BYTES);
     }
 }

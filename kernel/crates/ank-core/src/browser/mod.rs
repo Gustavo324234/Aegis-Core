@@ -253,34 +253,57 @@ impl BrowserManager {
         let events_tx = self.events_tx.clone();
         let sessions_ref = Arc::clone(&self.sessions);
         let tid_bg = tenant_id.to_string();
-        let tab_id_bg = tab_id.clone();
         tokio::spawn(async move {
             while let Ok(ev) = cdp_events.recv().await {
                 match ev.method.as_str() {
                     "Page.screencastFrame" => {
-                        if let Some(data_b64) = ev.params.get("data").and_then(|v| v.as_str()) {
-                            let _ = events_tx.send(BrowserStreamEvent::ScreencastFrame {
-                                tenant_id: tid_bg.clone(),
-                                tab_id: tab_id_bg.clone(),
-                                data_base64: data_b64.to_string(),
-                            });
-                        }
-                        if let Some(ack_id) = ev.params.get("sessionId").and_then(|v| v.as_i64()) {
-                            let mut guard = sessions_ref.lock().await;
-                            if let Some(sess) = guard.get_mut(&tid_bg) {
-                                let sid = sess
-                                    .tabs
-                                    .first()
-                                    .map(|t| t.session_id.clone())
-                                    .unwrap_or_default();
-                                let cdp_ack = Arc::clone(&sess.cdp);
-                                drop(guard);
-                                let _ = cdp_ack
-                                    .call(
-                                        Some(&sid),
-                                        "Page.screencastFrameAck",
-                                        json!({ "sessionId": ack_id }),
+                        let ev_sid = ev.session_id.clone();
+                        let frame_data = ev
+                            .params
+                            .get("data")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string);
+                        let ack_id = ev.params.get("sessionId").and_then(|v| v.as_i64());
+
+                        let resolved = {
+                            let guard = sessions_ref.lock().await;
+                            guard.get(&tid_bg).and_then(|sess| {
+                                let matched = ev_sid
+                                    .as_deref()
+                                    .and_then(|s| sess.tabs.iter().find(|t| t.session_id == s))
+                                    .or_else(|| {
+                                        sess.active_tab_id.as_ref().and_then(|id| {
+                                            sess.tabs.iter().find(|t| &t.tab_id == id)
+                                        })
+                                    })
+                                    .or_else(|| sess.tabs.first());
+                                matched.map(|tab| {
+                                    let is_active =
+                                        sess.active_tab_id.as_deref() == Some(tab.tab_id.as_str());
+                                    (
+                                        tab.tab_id.clone(),
+                                        tab.session_id.clone(),
+                                        is_active,
+                                        Arc::clone(&sess.cdp),
                                     )
+                                })
+                            })
+                        };
+
+                        if let Some((tab_id_ev, cdp_sid, is_active, cdp_ack)) = resolved {
+                            if is_active {
+                                if let Some(data_b64) = frame_data {
+                                    let _ = events_tx.send(BrowserStreamEvent::ScreencastFrame {
+                                        tenant_id: tid_bg.clone(),
+                                        tab_id: tab_id_ev,
+                                        data_base64: data_b64,
+                                    });
+                                }
+                            }
+                            if let Some(ack) = ack_id {
+                                let ack_params = json!({ "sessionId": ack });
+                                let _ = cdp_ack
+                                    .call(Some(&cdp_sid), "Page.screencastFrameAck", ack_params)
                                     .await;
                             }
                         }
@@ -409,7 +432,7 @@ impl BrowserManager {
         as_user: bool,
     ) -> Result<String> {
         let target_url = if as_user {
-            url.trim().to_string()
+            guards::validate_user_navigation_url(url).map_err(|e| anyhow!(e))?
         } else {
             guards::validate_agent_navigation_url(url, &[]).map_err(|e| anyhow!(e))?
         };
@@ -579,12 +602,19 @@ impl BrowserManager {
             {
                 if !session_key.is_empty() {
                     if let Ok(db) = TenantDB::open(tenant_id, session_key) {
+                        let sel = target_ref.as_ref().map(|r| r.selector.clone());
+                        let payload = json!({
+                            "url": current_url,
+                            "action": action,
+                            "ref_id": ref_id,
+                            "selector": sel,
+                            "key": key,
+                        });
                         let _ = db.create_proactive_proposal(
                             "web_action",
                             &format!("Confirmar acción web: {}", desc.trim()),
                             &reason,
-                            &json!({ "url": current_url, "action": action, "ref_id": ref_id })
-                                .to_string(),
+                            &payload.to_string(),
                             1.0,
                             "browser_hard_gate",
                         );
@@ -647,6 +677,77 @@ impl BrowserManager {
                 .await?;
             }
             other => return Err(anyhow!("Acción de navegador no soportada: {}", other)),
+        }
+
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        self.capture_compact_snapshot(tenant_id).await
+    }
+
+    /// Executes a web action (`click` or `press`) that the user explicitly approved via a
+    /// Hard Gate `web_action` Action Card, bypassing the duplicate Hard Gate prompt.
+    pub async fn execute_confirmed_action(
+        &self,
+        tenant_id: &str,
+        action: &str,
+        ref_id: Option<usize>,
+        selector: Option<&str>,
+        key: Option<&str>,
+    ) -> Result<String> {
+        let (cdp, sid, resolved_selector) = {
+            let mut guard = self.sessions.lock().await;
+            let sess = guard
+                .get_mut(tenant_id)
+                .ok_or_else(|| anyhow!("No hay sesión de navegador abierta"))?;
+            sess.last_activity = Instant::now();
+            let sid = sess
+                .active_tab_id
+                .as_ref()
+                .and_then(|id| sess.tabs.iter().find(|t| &t.tab_id == id))
+                .map(|t| t.session_id.clone())
+                .ok_or_else(|| anyhow!("No hay pestaña activa"))?;
+            let sel = selector
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    ref_id.and_then(|rid| {
+                        sess.last_refs
+                            .iter()
+                            .find(|r| r.ref_id == rid)
+                            .map(|r| r.selector.clone())
+                    })
+                });
+            (Arc::clone(&sess.cdp), sid, sel)
+        };
+
+        match action {
+            "click" => {
+                let sel = resolved_selector
+                    .ok_or_else(|| anyhow!("No se encontró el selector de la acción web"))?;
+                let escaped = sel.replace('\'', "\\'");
+                let js = format!(
+                    "(() => {{ const el = document.querySelector('{}'); if (!el) return false; el.click(); return true; }})()",
+                    escaped
+                );
+                cdp.call(Some(&sid), "Runtime.evaluate", json!({ "expression": js }))
+                    .await?;
+            }
+            "press" => {
+                let k = key.unwrap_or("Enter");
+                cdp.call(
+                    Some(&sid),
+                    "Input.dispatchKeyEvent",
+                    json!({ "type": "keyDown", "key": k }),
+                )
+                .await?;
+                cdp.call(
+                    Some(&sid),
+                    "Input.dispatchKeyEvent",
+                    json!({ "type": "keyUp", "key": k }),
+                )
+                .await?;
+            }
+            other => return Err(anyhow!("Acción web confirmada no soportada: {}", other)),
         }
 
         tokio::time::sleep(Duration::from_millis(600)).await;
@@ -761,7 +862,12 @@ impl BrowserManager {
 
     pub async fn new_tab(&self, tenant_id: &str, url: Option<&str>) -> Result<()> {
         self.ensure_session(tenant_id).await?;
-        let target_url = url.unwrap_or("about:blank");
+        let raw_target = url.map(str::trim).unwrap_or("");
+        let target_url = if raw_target.is_empty() || raw_target == "about:blank" {
+            "about:blank".to_string()
+        } else {
+            guards::validate_user_navigation_url(raw_target).map_err(|e| anyhow!(e))?
+        };
         let cdp = {
             let guard = self.sessions.lock().await;
             let sess = guard
@@ -769,7 +875,7 @@ impl BrowserManager {
                 .ok_or_else(|| anyhow!("Sesión no encontrada"))?;
             Arc::clone(&sess.cdp)
         };
-        let (target_id, session_id) = cdp.create_and_attach_tab(target_url).await?;
+        let (target_id, session_id) = cdp.create_and_attach_tab(&target_url).await?;
         let mut guard = self.sessions.lock().await;
         if let Some(sess) = guard.get_mut(tenant_id) {
             let tab_id = format!("tab-{}", sess.tabs.len() + 1);
@@ -777,13 +883,15 @@ impl BrowserManager {
                 tab_id: tab_id.clone(),
                 target_id,
                 session_id,
-                url: target_url.to_string(),
+                url: target_url,
                 title: "Nueva pestaña".to_string(),
             });
             sess.active_tab_id = Some(tab_id);
+            sess.screencast_started = false;
         }
         drop(guard);
         self.broadcast_state(tenant_id).await;
+        self.start_screencast_if_needed(tenant_id).await;
         Ok(())
     }
 
@@ -801,7 +909,7 @@ impl BrowserManager {
     }
 
     pub async fn close_tab(&self, tenant_id: &str, tab_id: &str) {
-        let (cdp, target_id) = {
+        let (cdp, target_id, restart_screencast) = {
             let mut guard = self.sessions.lock().await;
             let Some(sess) = guard.get_mut(tenant_id) else {
                 return;
@@ -810,15 +918,23 @@ impl BrowserManager {
                 return;
             };
             let removed = sess.tabs.remove(idx);
+            let mut restart = false;
             if sess.active_tab_id.as_deref() == Some(tab_id) {
                 sess.active_tab_id = sess.tabs.first().map(|t| t.tab_id.clone());
+                if sess.active_tab_id.is_some() {
+                    sess.screencast_started = false;
+                    restart = true;
+                }
             }
-            (Arc::clone(&sess.cdp), removed.target_id)
+            (Arc::clone(&sess.cdp), removed.target_id, restart)
         };
         let _ = cdp
             .call(None, "Target.closeTarget", json!({ "targetId": target_id }))
             .await;
         self.broadcast_state(tenant_id).await;
+        if restart_screencast {
+            self.start_screencast_if_needed(tenant_id).await;
+        }
     }
 
     pub async fn dispatch_user_input(

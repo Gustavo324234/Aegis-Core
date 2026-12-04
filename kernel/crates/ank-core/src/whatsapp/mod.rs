@@ -1352,6 +1352,33 @@ pub fn classify_inbound_whatsapp(
         sender_name,
         text.chars().take(60).collect::<String>()
     );
+    let default_remind_at = if lower.contains("mañana") || lower.contains("manana") {
+        let tomorrow = chrono::Local::now().date_naive() + chrono::Duration::days(1);
+        format!("{} 09:00", tomorrow.format("%Y-%m-%d"))
+    } else {
+        (chrono::Local::now() + chrono::Duration::hours(2))
+            .format("%Y-%m-%d %H:%M")
+            .to_string()
+    };
+    let payload_val = if has_schedule_kw {
+        json!({
+            "chat_jid": chat_jid,
+            "sender_name": sender_name,
+            "sender_phone": sender_phone,
+            "untrusted_text": safe_wrapped,
+            "priority": priority,
+            "description": title,
+            "remind_at": default_remind_at,
+        })
+    } else {
+        json!({
+            "chat_jid": chat_jid,
+            "sender_name": sender_name,
+            "sender_phone": sender_phone,
+            "untrusted_text": safe_wrapped,
+            "priority": priority,
+        })
+    };
     let prop_id = db.create_proactive_proposal(
         if has_schedule_kw {
             "create_reminder"
@@ -1360,14 +1387,7 @@ pub fn classify_inbound_whatsapp(
         },
         &title,
         &safe_wrapped,
-        &json!({
-            "chat_jid": chat_jid,
-            "sender_name": sender_name,
-            "sender_phone": sender_phone,
-            "untrusted_text": safe_wrapped,
-            "priority": priority,
-        })
-        .to_string(),
+        &payload_val.to_string(),
         if priority == "high" { 0.85 } else { 0.72 },
         "whatsapp_inbound",
     )?;

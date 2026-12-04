@@ -52,7 +52,12 @@
 - **Entregable clave:** Chromium real por tenant vía CDP sobre `tokio-tungstenite`, bloqueo SSRF, *Hard Gate* antes de pagos, pausa en 2FA/CAPTCHA, inyección ciega de credenciales y snapshots `[ref=N]` de `<= 8 KB`.
 - **Verificación de salida:** `cargo test --workspace` + `cargo clippy --workspace -- -D warnings`.
 
-### Sesión 6 — UI *Split-Screen* del Navegador + Paneles Dinámicos por Chat + Suite QA E2E (`CORE-448` + `CORE-449`)
+### ✅ Sesión 6 — UI *Split-Screen* del Navegador + Paneles Dinámicos por Chat + Suite QA E2E (`CORE-448` + `CORE-449`) — COMPLETADA (`PR #401`, `218fc00`)
 - **Rol:** Shell Engineer + Kernel Engineer (`shell/ui/src/components/browser/`, `CustomPanelsGrid.tsx`, `Dashboard.tsx`, `manage_dashboard_panel`, `tools/agent_sandbox/qa_proactive_suite.py`)
 - **Archivos guía:** `governance/Tickets/CORE-448.md` y `governance/Tickets/CORE-449.md`
 - **Cierre de épica:** Correr `qa_proactive_suite.py`, suite completa Rust + Vitest y `python tools/sync_tickets_master.py --write && python tools/sync_tickets_master.py --report`.
+
+### ✅ Sesión 7 — Auditoría Integral Post-Merge y Hardening de Seguridad/Integración (`CORE-450`)
+- **Rol:** Kernel Engineer + Shell Engineer
+- **Archivo guía:** `governance/Tickets/CORE-450.md`
+- **Alcance cerrado:** Bloqueo de `file://` y SSRF en navegación manual/watchers con control manual de redirecciones HTTP, soporte completo de aprobación en 1 clic para todos los `kind` de *Action Cards* (incluido Hard Gate `web_action`, `send_telegram`, `whatsapp_inbound`, `calendar_conflict` y tarjetas informativas), inyección de `HttpTelegramHandler` en el arranque 24/7 de `ank-server`, desplazamiento real `+1h` y despacho a `OutboxRouter` en Lookahead, truncado seguro UTF-8 en snapshots CDP y enrutamiento multi-pestaña real del screencast.

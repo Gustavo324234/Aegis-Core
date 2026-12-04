@@ -399,6 +399,7 @@
 | CORE-447 | feat | `BrowserSpecialist`, snapshots compactos de accesibilidad (`[ref=N]`) y vigilancias web 24/7 (`manage_web_watcher`) | ✅ Done | Alta | Kernel Engineer + AI Architect |
 | CORE-448 | feat | UI del Navegador Integrado en *Split-Screen* junto al chat, miniatura en vivo, inspector y botón *Tomar control* | ✅ Done | Alta | Shell Engineer |
 | CORE-449 | feat | Paneles Dinámicos declarativos creados por chat en Dashboard (unificado con `CORE-379-p5`) y suite QA E2E de EPIC 67 | ✅ Done | Media | Shell Engineer + Kernel Engineer |
+| CORE-450 | fix | Endurecimiento de seguridad SSRF/file://, ejecución integral de Action Cards, poller 24/7 Telegram y multi-tab CDP | ✅ Done | Alta | Kernel Engineer + Shell Engineer |
 
 ## Governance & Tooling
 

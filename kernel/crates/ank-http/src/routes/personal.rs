@@ -206,6 +206,16 @@ async fn update_proactive_settings(
         ));
     }
 
+    let tg_handler = crate::routes::telegram_api::new_inbound_handler(state.clone());
+    state
+        .telegram
+        .ensure_poller_running(
+            auth.tenant_id.clone(),
+            auth.session_key_hash.clone(),
+            Some(tg_handler),
+        )
+        .await;
+
     Ok(Json(json!({
         "enabled": true,
         "quiet_hours_start": quiet_start,
@@ -546,6 +556,105 @@ pub(crate) async fn execute_claimed_proposal(
                 "kind": "create_calendar_event",
                 "event_id": body.get("id").cloned().unwrap_or(Value::Null),
                 "html_link": body.get("htmlLink").cloned().unwrap_or(Value::Null),
+            })
+        }
+        "send_telegram" => {
+            let text = payload_str(&payload, &["text", "message", "body"]).ok_or_else(|| {
+                AegisHttpError::BadRequest("Falta 'text' en la propuesta de Telegram".to_string())
+            })?;
+            let override_chat_id = payload.get("chat_id").and_then(|v| {
+                v.as_i64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
+            });
+            let cfg = TenantDB::with_async(
+                auth.tenant_id.clone(),
+                auth.session_key_hash.clone(),
+                ank_core::telegram::load_config,
+            )
+            .await
+            .map_err(|e| {
+                AegisHttpError::Internal(anyhow::anyhow!("Failed to read Telegram config: {}", e))
+            })?;
+            let Some(cfg) = cfg.filter(|c| c.enabled && !c.bot_token.trim().is_empty()) else {
+                return Err(AegisHttpError::BadRequest(
+                    "Telegram no está vinculado o habilitado".to_string(),
+                ));
+            };
+            let target_chat_id = override_chat_id.or(cfg.linked_chat_id).ok_or_else(|| {
+                AegisHttpError::BadRequest("Telegram aún no tiene un chat vinculado".to_string())
+            })?;
+
+            state
+                .telegram
+                .send_message(&cfg.bot_token, target_chat_id, &text, None)
+                .await
+                .map_err(|e| AegisHttpError::BadGateway(format!("Telegram: {}", e)))?;
+
+            resolve_and_deliver(auth.tenant_id.clone(), auth.session_key_hash.clone(), id).await?;
+
+            json!({
+                "kind": "send_telegram",
+                "chat_id": target_chat_id,
+            })
+        }
+        "web_action" => {
+            let action = payload_str(&payload, &["action"]).unwrap_or_else(|| "click".to_string());
+            let ref_id = payload
+                .get("ref_id")
+                .and_then(|v| v.as_u64())
+                .map(|n| n as usize);
+            let selector = payload_str(&payload, &["selector"]);
+            let key = payload_str(&payload, &["key"]);
+
+            let snapshot = state
+                .browser
+                .execute_confirmed_action(
+                    &auth.tenant_id,
+                    &action,
+                    ref_id,
+                    selector.as_deref(),
+                    key.as_deref(),
+                )
+                .await
+                .map_err(|e| AegisHttpError::BadRequest(format!("Navegador: {}", e)))?;
+
+            resolve_and_deliver(auth.tenant_id.clone(), auth.session_key_hash.clone(), id).await?;
+
+            json!({
+                "kind": "web_action",
+                "action": action,
+                "snapshot": snapshot,
+            })
+        }
+        "whatsapp_inbound" => {
+            let reply_text = payload_str(&payload, &["reply_text", "text"]);
+            let to_jid = payload_str(&payload, &["chat_jid", "to_jid", "to"]);
+            if let (Some(to), Some(reply)) = (to_jid, reply_text) {
+                let delivery = state
+                    .whatsapp
+                    .send_or_queue_message(&auth.tenant_id, &auth.session_key_hash, &to, &reply)
+                    .await
+                    .map_err(|e| AegisHttpError::BadGateway(format!("WhatsApp: {}", e)))?;
+                resolve_and_deliver(auth.tenant_id.clone(), auth.session_key_hash.clone(), id)
+                    .await?;
+                json!({
+                    "kind": "whatsapp_inbound",
+                    "delivery": delivery,
+                })
+            } else {
+                resolve_and_deliver(auth.tenant_id.clone(), auth.session_key_hash.clone(), id)
+                    .await?;
+                json!({
+                    "kind": "whatsapp_inbound",
+                    "acknowledged": true,
+                })
+            }
+        }
+        "web_watcher_change" | "gmail_anticipation" | "pre_meeting_prep" | "calendar_conflict" => {
+            resolve_and_deliver(auth.tenant_id.clone(), auth.session_key_hash.clone(), id).await?;
+            json!({
+                "kind": kind,
+                "acknowledged": true,
             })
         }
         other => {

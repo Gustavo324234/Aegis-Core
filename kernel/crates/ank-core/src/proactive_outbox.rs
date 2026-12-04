@@ -358,6 +358,26 @@ pub fn try_handle_whatsapp_quick_reply(db: &TenantDB, text: &str) -> Result<Opti
                     return Ok(Some(format!("✅ Recordatorio #{} creado.", prop_id)));
                 }
             }
+            "reschedule_reminder" => {
+                if let Some(rem_id) = payload.get("reminder_id").and_then(|v| v.as_i64()) {
+                    let remind_at = payload.get("remind_at").and_then(|v| v.as_str());
+                    let desc = payload.get("description").and_then(|v| v.as_str());
+                    let updated = db.update_reminder(&rem_id.to_string(), remind_at, desc, None)?;
+                    if updated > 0 {
+                        db.resolve_proposal(prop_id, "approved", None)?;
+                        db.mark_outbox_delivered_for_proposal(prop_id, "whatsapp_approve")?;
+                        let _ = db.set_kv(KV_WA_LAST_PROPOSAL_ID, "");
+                        return Ok(Some(format!("✅ Recordatorio #{} reprogramado.", prop_id)));
+                    }
+                }
+            }
+            "whatsapp_inbound" | "web_watcher_change" | "gmail_anticipation"
+            | "pre_meeting_prep" | "calendar_conflict" => {
+                db.resolve_proposal(prop_id, "approved", None)?;
+                db.mark_outbox_delivered_for_proposal(prop_id, "whatsapp_approve")?;
+                let _ = db.set_kv(KV_WA_LAST_PROPOSAL_ID, "");
+                return Ok(Some(format!("✅ Aviso #{} confirmado.", prop_id)));
+            }
             _ => {}
         }
         let _ = db.release_processing_proposal(prop_id);
