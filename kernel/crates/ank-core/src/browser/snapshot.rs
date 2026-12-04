@@ -54,8 +54,16 @@ pub const SNAPSHOT_EXTRACT_JS: &str = r#"(() => {
 
 pub fn parse_snapshot_json(raw_json: &str, status: &str) -> Option<PageSnapshot> {
     let val: Value = serde_json::from_str(raw_json).ok()?;
-    let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let title = val.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let url = val
+        .get("url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let title = val
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     let visible_text = val
         .get("visible_text")
         .and_then(|v| v.as_str())
@@ -86,7 +94,10 @@ pub fn format_compact_snapshot(snap: &PageSnapshot) -> String {
         } else {
             format!(" value=\"{}\"", r.value)
         };
-        let line = format!("[ref={}] {} \"{}\"{}\n", r.ref_id, r.role, r.label, val_part);
+        let line = format!(
+            "[ref={}] {} \"{}\"{}\n",
+            r.ref_id, r.role, r.label, val_part
+        );
         if out.len() + line.len() > 2600 {
             break;
         }

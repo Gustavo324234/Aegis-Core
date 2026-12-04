@@ -200,7 +200,8 @@ impl ChronosDaemon {
                     } else {
                         format!("⏰ Recordatorio: {}", desc)
                     };
-                    let _ = Self::append_chat_history_line(tenant_id, "ASSISTANT", &hist_line).await;
+                    let _ =
+                        Self::append_chat_history_line(tenant_id, "ASSISTANT", &hist_line).await;
 
                     let has_ws = rt.outbox_router.has_active_ws(tenant_id).await;
                     if has_ws {
@@ -209,14 +210,7 @@ impl ChronosDaemon {
                     } else {
                         let _ = rt
                             .outbox_router
-                            .dispatch(
-                                tenant_id,
-                                session_key,
-                                None,
-                                &hist_line,
-                                "high",
-                                Some(rem),
-                            )
+                            .dispatch(tenant_id, session_key, None, &hist_line, "high", Some(rem))
                             .await;
                     }
                 }
@@ -312,7 +306,11 @@ impl ChronosDaemon {
         Ok(())
     }
 
-    async fn append_chat_history_line(tenant_id: &str, role: &str, text: &str) -> anyhow::Result<()> {
+    async fn append_chat_history_line(
+        tenant_id: &str,
+        role: &str,
+        text: &str,
+    ) -> anyhow::Result<()> {
         let base_dir = std::env::var("AEGIS_DATA_DIR").unwrap_or_else(|_| ".".to_string());
         let path = std::path::Path::new(&base_dir)
             .join("users")
@@ -379,19 +377,16 @@ impl ChronosDaemon {
                     };
                     let chat_hash = lookahead::sha256_hex(&recent);
                     let hash_clone = chat_hash.clone();
-                    let should_run = TenantDB::with_async(
-                        tenant_id.clone(),
-                        session_key.clone(),
-                        move |db| {
+                    let should_run =
+                        TenantDB::with_async(tenant_id.clone(), session_key.clone(), move |db| {
                             let prev = db.get_kv(KV_CHRONOS_CONSOLIDATED_HASH)?;
                             if prev.as_deref() == Some(hash_clone.as_str()) {
                                 return Ok(false);
                             }
                             cascade::try_consume_daily_llm_budget(db, daily_budget)
-                        },
-                    )
-                    .await
-                    .unwrap_or(false);
+                        })
+                        .await
+                        .unwrap_or(false);
 
                     if !should_run {
                         continue;
@@ -400,7 +395,8 @@ impl ChronosDaemon {
                     let mut pcb = self.build_consolidation_pcb(&tenant_id, &recent);
                     pcb.session_key = Some(session_key.clone());
                     let shared_pcb = Arc::new(RwLock::new(pcb));
-                    if let Ok(mut stream) = rt.hal.clone().route_and_execute(shared_pcb, None).await {
+                    if let Ok(mut stream) = rt.hal.clone().route_and_execute(shared_pcb, None).await
+                    {
                         let mut full_resp = String::new();
                         while let Some(chunk_res) = stream.next().await {
                             if let Ok(chunk) = chunk_res {
@@ -604,8 +600,14 @@ mod tests {
         assert!(pulse2.is_none());
 
         // Gmail Level 0 keyword triage
-        assert!(sensors::classify_gmail_level0("Confirmación de reserva de vuelo", "Check-in abierto"));
-        assert!(!sensors::classify_gmail_level0("Newsletter semanal", "Ofertas de verano"));
+        assert!(sensors::classify_gmail_level0(
+            "Confirmación de reserva de vuelo",
+            "Check-in abierto"
+        ));
+        assert!(!sensors::classify_gmail_level0(
+            "Newsletter semanal",
+            "Ofertas de verano"
+        ));
 
         let _ = std::fs::remove_dir_all(dir);
         Ok(())

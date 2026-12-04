@@ -111,7 +111,10 @@ pub fn validate_agent_navigation_url(
         || host.ends_with(".internal")
         || host == "metadata.google.internal"
     {
-        return Err(format!("Destino local/interno bloqueado por SSRF: {}", host));
+        return Err(format!(
+            "Destino local/interno bloqueado por SSRF: {}",
+            host
+        ));
     }
 
     if let Ok(ip) = host.parse::<IpAddr>() {
@@ -174,7 +177,8 @@ pub fn check_hard_gate(
 
     if is_submit && matches!(domain_trust_level, Some("ask_always") | Some("restricted")) {
         return HardGateDecision::RequireConfirmation {
-            reason: "El dominio tiene política 'ask_always' para envíos de formularios.".to_string(),
+            reason: "El dominio tiene política 'ask_always' para envíos de formularios."
+                .to_string(),
         };
     }
 
@@ -231,7 +235,10 @@ pub fn detect_user_challenge(page_url: &str, visible_text: &str) -> ChallengeDet
 }
 
 /// Validates strict HTTPS origin matching before blind credential injection.
-pub fn verify_credential_origin(current_tab_url: &str, credential_domain: &str) -> Result<(), String> {
+pub fn verify_credential_origin(
+    current_tab_url: &str,
+    credential_domain: &str,
+) -> Result<(), String> {
     let (scheme, host, _) = parse_http_url(current_tab_url)?;
     if scheme != "https" {
         return Err("La inyección de credenciales requiere una pestaña HTTPS.".to_string());
@@ -259,7 +266,9 @@ mod tests {
         assert!(validate_agent_navigation_url("file:///etc/passwd", &[]).is_err());
         assert!(validate_agent_navigation_url("javascript:alert(1)", &[]).is_err());
         assert!(validate_agent_navigation_url("http://127.0.0.1:3000", &[]).is_err());
-        assert!(validate_agent_navigation_url("http://169.254.169.254/latest/meta-data", &[]).is_err());
+        assert!(
+            validate_agent_navigation_url("http://169.254.169.254/latest/meta-data", &[]).is_err()
+        );
         assert!(validate_agent_navigation_url("http://192.168.1.10/admin", &[]).is_err());
         assert!(validate_agent_navigation_url("https://example.com/pricing", &[]).is_ok());
     }
@@ -287,11 +296,17 @@ mod tests {
     #[test]
     fn detects_captcha_and_2fa_challenges() {
         assert!(matches!(
-            detect_user_challenge("https://site.com", "Please verify you are human via cf-turnstile"),
+            detect_user_challenge(
+                "https://site.com",
+                "Please verify you are human via cf-turnstile"
+            ),
             ChallengeDetection::Captcha { .. }
         ));
         assert_eq!(
-            detect_user_challenge("https://bank.com/auth", "Ingresá el código de verificación 2FA"),
+            detect_user_challenge(
+                "https://bank.com/auth",
+                "Ingresá el código de verificación 2FA"
+            ),
             ChallengeDetection::TwoFactorAuth
         );
         assert_eq!(

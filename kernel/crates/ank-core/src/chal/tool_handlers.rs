@@ -3318,7 +3318,11 @@ pub(crate) fn execute_manage_web_watcher(
     db: &crate::enclave::TenantDB,
     args: &serde_json::Value,
 ) -> String {
-    let action = args["action"].as_str().unwrap_or("list").trim().to_lowercase();
+    let action = args["action"]
+        .as_str()
+        .unwrap_or("list")
+        .trim()
+        .to_lowercase();
     match action.as_str() {
         "create" => {
             let name = args["name"].as_str().unwrap_or("").trim();
@@ -3338,7 +3342,12 @@ pub(crate) fn execute_manage_web_watcher(
                 }
             };
 
-            match db.create_web_watcher(name, &safe_url, instruction, interval.clamp(15, 10_080) as u32) {
+            match db.create_web_watcher(
+                name,
+                &safe_url,
+                instruction,
+                interval.clamp(15, 10_080) as u32,
+            ) {
                 Ok(id) => serde_json::json!({
                     "status": "created",
                     "id": id,
@@ -3361,9 +3370,15 @@ pub(crate) fn execute_manage_web_watcher(
             let Some(id) = args["id"].as_i64() else {
                 return "{\"error\":\"missing_id\"}".to_string();
             };
-            let new_status = if action == "pause" { "paused" } else { "active" };
+            let new_status = if action == "pause" {
+                "paused"
+            } else {
+                "active"
+            };
             match db.set_web_watcher_status(id, new_status) {
-                Ok(updated) => serde_json::json!({ "updated": updated, "status": new_status }).to_string(),
+                Ok(updated) => {
+                    serde_json::json!({ "updated": updated, "status": new_status }).to_string()
+                }
                 Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
             }
         }
@@ -3384,7 +3399,11 @@ pub(crate) fn execute_manage_dashboard_panel(
     db: &crate::enclave::TenantDB,
     args: &serde_json::Value,
 ) -> String {
-    let action = args["action"].as_str().unwrap_or("list").trim().to_lowercase();
+    let action = args["action"]
+        .as_str()
+        .unwrap_or("list")
+        .trim()
+        .to_lowercase();
     match action.as_str() {
         "create" => {
             let title = args["title"].as_str().unwrap_or("").trim();

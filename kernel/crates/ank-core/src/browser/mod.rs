@@ -126,7 +126,10 @@ pub fn discover_browser_binary() -> Option<PathBuf> {
 }
 
 pub fn tenant_browser_profile_dir(data_dir: &Path, tenant_id: &str) -> PathBuf {
-    data_dir.join("users").join(tenant_id).join("browser_profile")
+    data_dir
+        .join("users")
+        .join(tenant_id)
+        .join("browser_profile")
 }
 
 pub struct BrowserManager {
@@ -408,8 +411,7 @@ impl BrowserManager {
         let target_url = if as_user {
             url.trim().to_string()
         } else {
-            guards::validate_agent_navigation_url(url, &[])
-                .map_err(|e| anyhow!(e))?
+            guards::validate_agent_navigation_url(url, &[]).map_err(|e| anyhow!(e))?
         };
         self.ensure_session(tenant_id).await?;
 
@@ -494,7 +496,10 @@ impl BrowserManager {
                     sess.control_mode = ControlMode::WaitingUserTakeover;
                     sess.agent_step = match &challenge {
                         guards::ChallengeDetection::Captcha { provider } => {
-                            format!("Pausado por {} — requiere intervención del usuario", provider)
+                            format!(
+                                "Pausado por {} — requiere intervención del usuario",
+                                provider
+                            )
                         }
                         guards::ChallengeDetection::TwoFactorAuth => {
                             "Pausado por 2FA/OTP — requiere intervención del usuario".to_string()
@@ -546,7 +551,8 @@ impl BrowserManager {
                 .and_then(|id| sess.tabs.iter().find(|t| &t.tab_id == id))
                 .map(|t| t.url.clone())
                 .unwrap_or_default();
-            let target_ref = ref_id.and_then(|rid| sess.last_refs.iter().find(|r| r.ref_id == rid).cloned());
+            let target_ref =
+                ref_id.and_then(|rid| sess.last_refs.iter().find(|r| r.ref_id == rid).cloned());
             (Arc::clone(&sess.cdp), sid, target_ref, current_url)
         };
 
@@ -565,8 +571,8 @@ impl BrowserManager {
                 .as_ref()
                 .map(|r| format!("{} {}", r.role, r.label))
                 .unwrap_or_else(|| key.unwrap_or("").to_string());
-            let is_submit = target_ref.as_ref().map(|r| r.is_submit).unwrap_or(false)
-                || key == Some("Enter");
+            let is_submit =
+                target_ref.as_ref().map(|r| r.is_submit).unwrap_or(false) || key == Some("Enter");
 
             if let guards::HardGateDecision::RequireConfirmation { reason } =
                 guards::check_hard_gate(&desc, trust_level.as_deref(), is_submit)
@@ -577,7 +583,8 @@ impl BrowserManager {
                             "web_action",
                             &format!("Confirmar acción web: {}", desc.trim()),
                             &reason,
-                            &json!({ "url": current_url, "action": action, "ref_id": ref_id }).to_string(),
+                            &json!({ "url": current_url, "action": action, "ref_id": ref_id })
+                                .to_string(),
                             1.0,
                             "browser_hard_gate",
                         );
@@ -814,14 +821,21 @@ impl BrowserManager {
         self.broadcast_state(tenant_id).await;
     }
 
-    pub async fn dispatch_user_input(&self, tenant_id: &str, method: &str, params: Value) -> Result<()> {
+    pub async fn dispatch_user_input(
+        &self,
+        tenant_id: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<()> {
         let (cdp, sid) = {
             let mut guard = self.sessions.lock().await;
             let sess = guard
                 .get_mut(tenant_id)
                 .ok_or_else(|| anyhow!("No hay sesión de navegador"))?;
             if sess.control_mode != ControlMode::User {
-                return Err(anyhow!("Tomá el control del navegador antes de interactuar"));
+                return Err(anyhow!(
+                    "Tomá el control del navegador antes de interactuar"
+                ));
             }
             sess.last_activity = Instant::now();
             let sid = sess

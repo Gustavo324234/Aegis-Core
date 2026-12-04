@@ -167,7 +167,9 @@ async fn handle_internal_inbound(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     if !state.whatsapp.verify_bridge_secret(auth_header) {
-        return Err(AegisHttpError::Forbidden("Invalid bridge secret".to_string()));
+        return Err(AegisHttpError::Forbidden(
+            "Invalid bridge secret".to_string(),
+        ));
     }
 
     let session_key = {
@@ -201,14 +203,7 @@ async fn handle_internal_inbound(
     let text = body.text.clone();
 
     let outcome = TenantDB::with_async(body.tenant.clone(), session_key.clone(), move |db| {
-        classify_inbound_whatsapp(
-            db,
-            is_group,
-            &chat_jid,
-            &sender_phone,
-            &sender_name,
-            &text,
-        )
+        classify_inbound_whatsapp(db, is_group, &chat_jid, &sender_phone, &sender_name, &text)
     })
     .await
     .map_err(AegisHttpError::Internal)?;
@@ -235,11 +230,13 @@ async fn handle_internal_inbound(
                     })),
                 )
                 .await;
-            Ok(Json(json!({ "status": "proposal_created", "proposal_id": proposal_id })))
+            Ok(Json(
+                json!({ "status": "proposal_created", "proposal_id": proposal_id }),
+            ))
         }
-        InboundWhatsappOutcome::QuickReplyHandled(msg) => {
-            Ok(Json(json!({ "status": "quick_reply_handled", "summary": msg })))
-        }
+        InboundWhatsappOutcome::QuickReplyHandled(msg) => Ok(Json(
+            json!({ "status": "quick_reply_handled", "summary": msg }),
+        )),
         InboundWhatsappOutcome::Ignored => Ok(Json(json!({ "status": "ignored" }))),
     }
 }

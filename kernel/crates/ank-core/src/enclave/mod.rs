@@ -1476,7 +1476,9 @@ impl TenantDB {
         let blocks = spec
             .get("blocks")
             .and_then(|v| v.as_array())
-            .ok_or_else(|| anyhow::anyhow!("spec_json debe incluir un arreglo 'blocks' no vacío"))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!("spec_json debe incluir un arreglo 'blocks' no vacío")
+            })?;
         if blocks.is_empty() || blocks.len() > 12 {
             anyhow::bail!("'blocks' debe tener entre 1 y 12 bloques declarativos");
         }
@@ -1498,10 +1500,7 @@ impl TenantDB {
 
             match kind {
                 "kpi_stat" => {
-                    let source = block
-                        .get("source")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
+                    let source = block.get("source").and_then(|v| v.as_str()).unwrap_or("");
                     if !ALLOWED_KPI_SOURCES.contains(&source) {
                         anyhow::bail!(
                             "Bloque #{} kpi_stat: 'source' inválido '{}'. Permitidos: {:?}",
@@ -1528,7 +1527,9 @@ impl TenantDB {
                     let items = block
                         .get("items")
                         .and_then(|v| v.as_array())
-                        .ok_or_else(|| anyhow::anyhow!("Bloque #{} checklist requiere 'items'", idx))?;
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("Bloque #{} checklist requiere 'items'", idx)
+                        })?;
                     for (j, item) in items.iter().enumerate() {
                         let label = item.get("label").and_then(|v| v.as_str()).unwrap_or("");
                         if label.trim().is_empty() {
@@ -1694,8 +1695,8 @@ impl TenantDB {
 
         let mut panels = Vec::with_capacity(raw_rows.len());
         for (id, title, icon, spec_raw, position, updated_at) in raw_rows {
-            let mut spec: serde_json::Value =
-                serde_json::from_str(&spec_raw).unwrap_or_else(|_| serde_json::json!({ "blocks": [] }));
+            let mut spec: serde_json::Value = serde_json::from_str(&spec_raw)
+                .unwrap_or_else(|_| serde_json::json!({ "blocks": [] }));
 
             if let Some(blocks) = spec.get_mut("blocks").and_then(|v| v.as_array_mut()) {
                 for block in blocks {
@@ -1706,27 +1707,22 @@ impl TenantDB {
                         .to_string();
                     match kind.as_str() {
                         "kpi_stat" => {
-                            let source = block
-                                .get("source")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("");
+                            let source = block.get("source").and_then(|v| v.as_str()).unwrap_or("");
                             let cat = block.get("category").and_then(|v| v.as_str());
                             let value: serde_json::Value = match source {
                                 "ledger_category_month_total" | "ledger_month_total" => {
                                     serde_json::json!(self.month_expense_total(cat).unwrap_or(0.0))
                                 }
-                                "pending_reminders_count" => serde_json::json!(
-                                    all_reminders
-                                        .iter()
-                                        .filter(|r| r.get("status").and_then(|v| v.as_str()) == Some("pending"))
-                                        .count()
-                                ),
-                                "active_watchers_count" => serde_json::json!(
-                                    all_watchers
-                                        .iter()
-                                        .filter(|w| w.get("status").and_then(|v| v.as_str()) == Some("active"))
-                                        .count()
-                                ),
+                                "pending_reminders_count" => serde_json::json!(all_reminders
+                                    .iter()
+                                    .filter(|r| r.get("status").and_then(|v| v.as_str())
+                                        == Some("pending"))
+                                    .count()),
+                                "active_watchers_count" => serde_json::json!(all_watchers
+                                    .iter()
+                                    .filter(|w| w.get("status").and_then(|v| v.as_str())
+                                        == Some("active"))
+                                    .count()),
                                 "pending_proposals_count" => {
                                     serde_json::json!(pending_proposals.len())
                                 }
@@ -1740,12 +1736,14 @@ impl TenantDB {
                             block["spent_amount"] = serde_json::json!(spent);
                         }
                         "watcher_status_list" => {
-                            let lim = block.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
+                            let lim =
+                                block.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
                             let items: Vec<_> = all_watchers.iter().take(lim).cloned().collect();
                             block["watchers"] = serde_json::Value::Array(items);
                         }
                         "upcoming_agenda" => {
-                            let lim = block.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
+                            let lim =
+                                block.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
                             let kw = block
                                 .get("keyword")
                                 .and_then(|v| v.as_str())
@@ -5763,7 +5761,8 @@ mod tests {
             .get_site_credential_secret("badnonce.example.com")
             .unwrap_err();
         assert!(
-            err.to_string().contains("Invalid site credential nonce length"),
+            err.to_string()
+                .contains("Invalid site credential nonce length"),
             "unexpected error: {}",
             err
         );
@@ -5784,13 +5783,15 @@ mod tests {
         )?;
         assert!(db.claim_pending_proposal(id)?.is_some());
         assert_eq!(
-            db.get_proposal(id)?.and_then(|p| p.get("status").and_then(|v| v.as_str()).map(str::to_string)),
+            db.get_proposal(id)?
+                .and_then(|p| p.get("status").and_then(|v| v.as_str()).map(str::to_string)),
             Some("processing".to_string())
         );
 
         assert!(db.release_processing_proposal(id)?);
         assert_eq!(
-            db.get_proposal(id)?.and_then(|p| p.get("status").and_then(|v| v.as_str()).map(str::to_string)),
+            db.get_proposal(id)?
+                .and_then(|p| p.get("status").and_then(|v| v.as_str()).map(str::to_string)),
             Some("pending".to_string())
         );
 

@@ -41,8 +41,13 @@ pub trait TelegramInboundHandler: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TelegramUpdateOutcome {
     Ignored,
-    Paired { chat_id: i64 },
-    InboundText { chat_id: i64, text: String },
+    Paired {
+        chat_id: i64,
+    },
+    InboundText {
+        chat_id: i64,
+        text: String,
+    },
     CallbackHandled {
         callback_id: String,
         chat_id: i64,
@@ -176,7 +181,11 @@ pub fn process_update_for_tenant(db: &TenantDB, update: &Value) -> Result<Telegr
             .and_then(|m| m.get("chat"))
             .and_then(|c| c.get("id"))
             .and_then(|v| v.as_i64())
-            .or_else(|| cb.get("from").and_then(|f| f.get("id")).and_then(|v| v.as_i64()));
+            .or_else(|| {
+                cb.get("from")
+                    .and_then(|f| f.get("id"))
+                    .and_then(|v| v.as_i64())
+            });
         let message_id = msg
             .and_then(|m| m.get("message_id"))
             .and_then(|v| v.as_i64())
@@ -306,19 +315,19 @@ fn execute_local_proposal_approve(db: &TenantDB, proposal_id: i64) -> Result<Opt
         .get("title")
         .and_then(|v| v.as_str())
         .unwrap_or_default();
-    let payload = proposal.get("payload").cloned().unwrap_or_else(|| json!({}));
+    let payload = proposal
+        .get("payload")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
 
     let res: Result<Option<String>> = match kind {
         "log_expense" => {
-            let amount = payload
-                .get("amount")
-                .and_then(|v| v.as_f64())
-                .or_else(|| {
-                    payload
-                        .get("amount")
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| s.parse().ok())
-                });
+            let amount = payload.get("amount").and_then(|v| v.as_f64()).or_else(|| {
+                payload
+                    .get("amount")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| s.parse().ok())
+            });
             let Some(amount) = amount else {
                 let _ = db.release_processing_proposal(proposal_id);
                 return Err(anyhow!("Falta 'amount' en la propuesta"));
@@ -336,7 +345,10 @@ fn execute_local_proposal_approve(db: &TenantDB, proposal_id: i64) -> Result<Opt
             db.add_expense(amount, description, Some(&cat))?;
             db.resolve_proposal(proposal_id, "approved", None)?;
             db.mark_outbox_delivered_for_proposal(proposal_id, "telegram_approve")?;
-            Ok(Some(format!("✅ Gasto registrado: {} ({})", description, amount)))
+            Ok(Some(format!(
+                "✅ Gasto registrado: {} ({})",
+                description, amount
+            )))
         }
         "create_reminder" => {
             let remind_at = payload
@@ -414,7 +426,10 @@ impl TelegramManager {
         text: &str,
         proposal_id: Option<i64>,
     ) -> Result<()> {
-        let url = format!("https://api.telegram.org/bot{}/sendMessage", bot_token.trim());
+        let url = format!(
+            "https://api.telegram.org/bot{}/sendMessage",
+            bot_token.trim()
+        );
         let mut body = json!({
             "chat_id": chat_id,
             "text": text,
@@ -439,7 +454,11 @@ impl TelegramManager {
         if !resp.status().is_success() {
             let status = resp.status();
             let err_body = resp.text().await.unwrap_or_default();
-            return Err(anyhow!("Telegram sendMessage HTTP {}: {}", status, err_body));
+            return Err(anyhow!(
+                "Telegram sendMessage HTTP {}: {}",
+                status,
+                err_body
+            ));
         }
         Ok(())
     }
@@ -523,10 +542,9 @@ impl TelegramManager {
     ) {
         let mut backoff_secs = 2u64;
         loop {
-            let cfg_res = TenantDB::with_async(tenant_id.clone(), session_key.clone(), |db| {
-                load_config(db)
-            })
-            .await;
+            let cfg_res =
+                TenantDB::with_async(tenant_id.clone(), session_key.clone(), |db| load_config(db))
+                    .await;
 
             let cfg = match cfg_res {
                 Ok(Some(c)) if c.enabled && !c.bot_token.trim().is_empty() => c,
@@ -577,10 +595,11 @@ impl TelegramManager {
 
             for update in updates {
                 let u_clone = update.clone();
-                let outcome = TenantDB::with_async(tenant_id.clone(), session_key.clone(), move |db| {
-                    process_update_for_tenant(db, &u_clone)
-                })
-                .await;
+                let outcome =
+                    TenantDB::with_async(tenant_id.clone(), session_key.clone(), move |db| {
+                        process_update_for_tenant(db, &u_clone)
+                    })
+                    .await;
 
                 match outcome {
                     Ok(TelegramUpdateOutcome::Paired { chat_id }) => {
@@ -668,7 +687,8 @@ mod tests {
     use super::*;
 
     fn test_db(tag: &str) -> Result<(TenantDB, std::path::PathBuf)> {
-        let dir = std::env::temp_dir().join(format!("aegis_tg_test_{}_{}", tag, std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("aegis_tg_test_{}_{}", tag, std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         std::env::set_var("AEGIS_DATA_DIR", &dir);
         let db = TenantDB::open(&format!("test_{}", tag), "test_key_tg")?;

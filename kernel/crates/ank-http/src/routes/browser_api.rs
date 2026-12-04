@@ -13,7 +13,10 @@ use serde_json::{json, Value};
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/policies", get(list_policies).post(upsert_policy))
-        .route("/credentials", get(list_credentials).post(upsert_credential))
+        .route(
+            "/credentials",
+            get(list_credentials).post(upsert_credential),
+        )
         .route("/credentials/:domain", delete(delete_credential))
         .route("/watchers", get(list_watchers))
         .route("/watchers/:id", delete(delete_watcher))
@@ -137,6 +140,9 @@ async fn navigate_as_user(
         .open_and_inspect(&auth.tenant_id, &body.url, None, true)
         .await
         .map_err(|e| AegisHttpError::BadRequest(e.to_string()))?;
-    state.browser.start_screencast_if_needed(&auth.tenant_id).await;
+    state
+        .browser
+        .start_screencast_if_needed(&auth.tenant_id)
+        .await;
     Ok(Json(json!({ "success": true, "snapshot": snapshot })))
 }

@@ -1238,9 +1238,17 @@ fn process_mobile_notification_db(
 
     let combined = format!("{} {}", req.title, req.body);
     let lower = combined.to_lowercase();
-    let is_payment = ["$", "pagaste", "transferiste", "compra aprobada", "pago", "débito", "debito"]
-        .iter()
-        .any(|kw| lower.contains(kw));
+    let is_payment = [
+        "$",
+        "pagaste",
+        "transferiste",
+        "compra aprobada",
+        "pago",
+        "débito",
+        "debito",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw));
     if !is_payment {
         return Ok(None);
     }
@@ -1318,7 +1326,9 @@ async fn ingest_mobile_notification(
                 })),
             )
             .await;
-        return Ok(Json(json!({ "status": "proposal_created", "proposal_id": prop_id })));
+        return Ok(Json(
+            json!({ "status": "proposal_created", "proposal_id": prop_id }),
+        ));
     }
 
     Ok(Json(json!({ "status": "ignored_or_deduplicated" })))
@@ -1356,9 +1366,9 @@ async fn create_panel(
 ) -> Result<Json<Value>, AegisHttpError> {
     let title = body.title.unwrap_or_default();
     let icon = body.icon.unwrap_or_else(|| "Sparkles".to_string());
-    let spec = body.spec.ok_or_else(|| {
-        AegisHttpError::BadRequest("Falta 'spec' en el panel".to_string())
-    })?;
+    let spec = body
+        .spec
+        .ok_or_else(|| AegisHttpError::BadRequest("Falta 'spec' en el panel".to_string()))?;
     let id = TenantDB::with_async(auth.tenant_id, auth.session_key_hash, move |db| {
         db.create_dashboard_panel(&title, &icon, &spec)
     })

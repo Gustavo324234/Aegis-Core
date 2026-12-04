@@ -43,7 +43,12 @@ impl TelegramInboundHandler for HttpTelegramHandler {
         pcb.session_key = Some(session_key.to_string());
         let shared_pcb = Arc::new(tokio::sync::RwLock::new(pcb));
         use tokio_stream::StreamExt;
-        let mut stream = self.state.hal.clone().route_and_execute(shared_pcb, None).await?;
+        let mut stream = self
+            .state
+            .hal
+            .clone()
+            .route_and_execute(shared_pcb, None)
+            .await?;
         let mut out = String::new();
         while let Some(chunk_res) = stream.next().await {
             if let Ok(chunk) = chunk_res {
@@ -73,8 +78,18 @@ impl TelegramInboundHandler for HttpTelegramHandler {
             session_key_hash: sk.clone(),
             is_master: false,
         };
-        match crate::routes::personal::execute_claimed_proposal(&self.state, &auth, proposal_id, proposal).await {
-            Ok(res) => Ok(format!("✅ Ejecutado: {}", res.get("kind").and_then(|v| v.as_str()).unwrap_or("ok"))),
+        match crate::routes::personal::execute_claimed_proposal(
+            &self.state,
+            &auth,
+            proposal_id,
+            proposal,
+        )
+        .await
+        {
+            Ok(res) => Ok(format!(
+                "✅ Ejecutado: {}",
+                res.get("kind").and_then(|v| v.as_str()).unwrap_or("ok")
+            )),
             Err(err) => {
                 let _ = TenantDB::with_async(tid, sk, move |db| {
                     let _ = db.release_processing_proposal(proposal_id)?;
@@ -95,7 +110,9 @@ async fn get_telegram_status(
         ank_core::telegram::status_json(db)
     })
     .await
-    .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("Failed to read Telegram status: {}", e)))?;
+    .map_err(|e| {
+        AegisHttpError::Internal(anyhow::anyhow!("Failed to read Telegram status: {}", e))
+    })?;
 
     Ok(Json(status))
 }

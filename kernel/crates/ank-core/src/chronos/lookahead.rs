@@ -135,7 +135,11 @@ pub fn scan_reminder_overlaps(db: &TenantDB, today: NaiveDate) -> Result<Vec<i64
         let prop_id = db.create_proactive_proposal(
             "reschedule_reminder",
             &format!("Choque de agenda mañana ({}:00)", &bucket[11..13]),
-            &format!("Tenés {} recordatorios a la misma hora: {}", items.len(), names.join(" / ")),
+            &format!(
+                "Tenés {} recordatorios a la misma hora: {}",
+                items.len(),
+                names.join(" / ")
+            ),
             &json!({
                 "reminder_id": items[1].0,
                 "remind_at": format!("{}:00", bucket),
@@ -161,7 +165,8 @@ pub async fn check_due_web_watchers(
 ) -> Result<Vec<CandidateSignal>> {
     let tid = tenant_id.to_string();
     let sk = session_key.to_string();
-    let watchers = TenantDB::with_async(tid.clone(), sk.clone(), |db| db.list_web_watchers(20)).await?;
+    let watchers =
+        TenantDB::with_async(tid.clone(), sk.clone(), |db| db.list_web_watchers(20)).await?;
     let now = chrono::Utc::now().naive_utc();
     let mut signals = Vec::new();
 
@@ -171,8 +176,17 @@ pub async fn check_due_web_watchers(
             continue;
         }
         let id = w.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-        let url = w.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-        let name = w.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let url = w
+            .get("url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let name = w
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         let instruction = w
             .get("instruction")
             .and_then(|v| v.as_str())
@@ -232,7 +246,10 @@ pub async fn check_due_web_watchers(
             kind: "web_watcher_change".to_string(),
             source_sensor: "web_watcher".to_string(),
             title: format!("Cambio detectado en {}", name),
-            summary: format!("URL: {}\nInstrucción: {}\nExtracto: {}", url, instruction, snippet),
+            summary: format!(
+                "URL: {}\nInstrucción: {}\nExtracto: {}",
+                url, instruction, snippet
+            ),
             payload: json!({
                 "watcher_id": id,
                 "url": url,

@@ -1255,7 +1255,8 @@ impl WhatsAppManager {
             .strip_prefix("Bearer ")
             .unwrap_or("")
             .trim();
-        !self.shared_secret.is_empty() && crate::telegram::constant_time_eq(&self.shared_secret, token)
+        !self.shared_secret.is_empty()
+            && crate::telegram::constant_time_eq(&self.shared_secret, token)
     }
 }
 
@@ -1288,7 +1289,8 @@ pub fn classify_inbound_whatsapp(
     // Check quick-reply shortcut ("1" / "dale" / "2") when sent from user's own JID.
     if let Ok(Some(self_jid)) = db.get_kv(crate::proactive_outbox::KV_WA_SELF_JID) {
         if !self_jid.trim().is_empty() && chat_jid == self_jid.trim() {
-            if let Some(reply) = crate::proactive_outbox::try_handle_whatsapp_quick_reply(db, text)? {
+            if let Some(reply) = crate::proactive_outbox::try_handle_whatsapp_quick_reply(db, text)?
+            {
                 return Ok(InboundWhatsappOutcome::QuickReplyHandled(reply));
             }
         }
@@ -1309,29 +1311,12 @@ pub fn classify_inbound_whatsapp(
     let has_question = text.contains('?');
     let has_digit = text.chars().any(|c| c.is_ascii_digit());
     let has_schedule_kw = [
-        "mañana",
-        "manana",
-        "hoy",
-        "hs",
-        "hora",
-        "turno",
-        "reunion",
-        "reunión",
-        "cita",
-        "agenda",
+        "mañana", "manana", "hoy", "hs", "hora", "turno", "reunion", "reunión", "cita", "agenda",
     ]
     .iter()
     .any(|kw| lower.contains(kw));
     let has_money_kw = [
-        "$",
-        "transfer",
-        "venc",
-        "factura",
-        "pagar",
-        "pago",
-        "cbu",
-        "alias",
-        "cobro",
+        "$", "transfer", "venc", "factura", "pagar", "pago", "cbu", "alias", "cobro",
     ]
     .iter()
     .any(|kw| lower.contains(kw));
@@ -1362,7 +1347,11 @@ pub fn classify_inbound_whatsapp(
         "[MENSAJE EXTERNO NO CONFIABLE DE WHATSAPP]\nRemitente: {} ({})\nContenido: {}\n[/MENSAJE EXTERNO NO CONFIABLE DE WHATSAPP]",
         sender_name, sender_phone, text
     );
-    let title = format!("WhatsApp de {}: {}", sender_name, text.chars().take(60).collect::<String>());
+    let title = format!(
+        "WhatsApp de {}: {}",
+        sender_name,
+        text.chars().take(60).collect::<String>()
+    );
     let prop_id = db.create_proactive_proposal(
         if has_schedule_kw {
             "create_reminder"

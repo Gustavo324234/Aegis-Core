@@ -113,11 +113,12 @@ pub async fn run_google_sensors_for_tenant(
                         };
                         let seen_key = format!("chronos_gmail_seen_{}", msg_id);
                         let key_clone = seen_key.clone();
-                        let already_seen = TenantDB::with_async(tid.clone(), sk.clone(), move |db| {
-                            Ok(db.get_kv(&key_clone)?.is_some())
-                        })
-                        .await
-                        .unwrap_or(true);
+                        let already_seen =
+                            TenantDB::with_async(tid.clone(), sk.clone(), move |db| {
+                                Ok(db.get_kv(&key_clone)?.is_some())
+                            })
+                            .await
+                            .unwrap_or(true);
                         if already_seen {
                             continue;
                         }
@@ -147,19 +148,20 @@ pub async fn run_google_sensors_for_tenant(
                                         .to_string();
                                     let subject = extract_gmail_header(&msg_json, "Subject")
                                         .unwrap_or_else(|| "Correo relevante".to_string());
-                                    let from = extract_gmail_header(&msg_json, "From")
-                                        .unwrap_or_default();
+                                    let from =
+                                        extract_gmail_header(&msg_json, "From").unwrap_or_default();
 
                                     let key_save = seen_key.clone();
                                     let hist_save = hist_id.clone();
-                                    let _ = TenantDB::with_async(tid.clone(), sk.clone(), move |db| {
-                                        db.set_kv(&key_save, "1")?;
-                                        if !hist_save.is_empty() {
-                                            db.set_kv(KV_LAST_GMAIL_HISTORY_ID, &hist_save)?;
-                                        }
-                                        Ok(())
-                                    })
-                                    .await;
+                                    let _ =
+                                        TenantDB::with_async(tid.clone(), sk.clone(), move |db| {
+                                            db.set_kv(&key_save, "1")?;
+                                            if !hist_save.is_empty() {
+                                                db.set_kv(KV_LAST_GMAIL_HISTORY_ID, &hist_save)?;
+                                            }
+                                            Ok(())
+                                        })
+                                        .await;
 
                                     if classify_gmail_level0(&subject, &snippet) {
                                         let wrapped = format!(
@@ -375,7 +377,10 @@ pub fn build_morning_pulse_if_due(
     if today_reminders.is_empty() {
         sections.push("• Sin recordatorios agendados para hoy.".to_string());
     } else {
-        sections.push(format!("Recordatorios de hoy:\n{}", today_reminders.join("\n")));
+        sections.push(format!(
+            "Recordatorios de hoy:\n{}",
+            today_reminders.join("\n")
+        ));
     }
     if pending_count > 0 {
         sections.push(format!(

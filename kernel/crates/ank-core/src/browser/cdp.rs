@@ -140,8 +140,12 @@ impl CdpClient {
             .to_string();
 
         let _ = self.call(Some(&session_id), "Page.enable", json!({})).await;
-        let _ = self.call(Some(&session_id), "Runtime.enable", json!({})).await;
-        let _ = self.call(Some(&session_id), "Network.enable", json!({})).await;
+        let _ = self
+            .call(Some(&session_id), "Runtime.enable", json!({}))
+            .await;
+        let _ = self
+            .call(Some(&session_id), "Network.enable", json!({}))
+            .await;
         Ok((target_id, session_id))
     }
 }

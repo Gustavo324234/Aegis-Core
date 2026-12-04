@@ -254,10 +254,11 @@ impl ProactiveOutboxRouter {
                         {
                             Ok(_) => {
                                 if let Some(pid) = proposal_id {
-                                    let _ = TenantDB::with_async(tid.clone(), sk.clone(), move |db| {
-                                        db.set_kv(KV_WA_LAST_PROPOSAL_ID, &pid.to_string())
-                                    })
-                                    .await;
+                                    let _ =
+                                        TenantDB::with_async(tid.clone(), sk.clone(), move |db| {
+                                            db.set_kv(KV_WA_LAST_PROPOSAL_ID, &pid.to_string())
+                                        })
+                                        .await;
                                 }
                                 delivered_via = Some("whatsapp".to_string());
                                 break;
@@ -320,7 +321,10 @@ pub fn try_handle_whatsapp_quick_reply(db: &TenantDB, text: &str) -> Result<Opti
 
     // Approve deterministic local proposals; leave external ones to UI/API if needed.
     if let Some(prop) = db.claim_pending_proposal(prop_id)? {
-        let kind = prop.get("kind").and_then(|v| v.as_str()).unwrap_or_default();
+        let kind = prop
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
         let payload = prop.get("payload").cloned().unwrap_or_else(|| json!({}));
         match kind {
             "log_expense" => {
@@ -329,7 +333,10 @@ pub fn try_handle_whatsapp_quick_reply(db: &TenantDB, text: &str) -> Result<Opti
                         .get("description")
                         .and_then(|v| v.as_str())
                         .unwrap_or("Gasto");
-                    let raw_cat = payload.get("category").and_then(|v| v.as_str()).unwrap_or("");
+                    let raw_cat = payload
+                        .get("category")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
                     let cat = crate::enclave::normalize_expense_category(raw_cat, desc);
                     db.add_expense(amount, desc, Some(&cat))?;
                     db.resolve_proposal(prop_id, "approved", None)?;
@@ -371,7 +378,11 @@ mod tests {
         assert!(!is_within_quiet_hours("14:00", "23:00", "08:00"));
         assert!(is_within_quiet_hours("13:30", "13:00", "15:00"));
 
-        let channels = vec!["web".to_string(), "telegram".to_string(), "whatsapp".to_string()];
+        let channels = vec![
+            "web".to_string(),
+            "telegram".to_string(),
+            "whatsapp".to_string(),
+        ];
 
         // Normal priority in quiet hours suppresses external channels
         let quiet_normal = decide_dispatch_plan(false, true, "normal", &channels);

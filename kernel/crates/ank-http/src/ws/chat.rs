@@ -1004,17 +1004,13 @@ async fn handle_chat(
             // CORE-442: Capturar IDs de proactive_outbox que se inyectan en dynamic_ctx
             // para marcarlos como delivered_chat solo si el turno produce tokens válidos.
             let pending_outbox_ids: Vec<i64> = if !hash.is_empty() {
-                ank_core::enclave::TenantDB::with_async(
-                    tenant_id.clone(),
-                    hash.clone(),
-                    |db| {
-                        let items = db.list_queued_outbox(3)?;
-                        Ok(items
-                            .iter()
-                            .filter_map(|v| v.get("id").and_then(|id| id.as_i64()))
-                            .collect())
-                    },
-                )
+                ank_core::enclave::TenantDB::with_async(tenant_id.clone(), hash.clone(), |db| {
+                    let items = db.list_queued_outbox(3)?;
+                    Ok(items
+                        .iter()
+                        .filter_map(|v| v.get("id").and_then(|id| id.as_i64()))
+                        .collect())
+                })
                 .await
                 .unwrap_or_default()
             } else {
