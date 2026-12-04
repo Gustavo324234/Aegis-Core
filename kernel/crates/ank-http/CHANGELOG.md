@@ -38,6 +38,13 @@
 
 
 
+## [0.1.103](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.102...ank-http-v0.1.103) (2026-12-04)
+
+
+### Features
+
+* **enclave,personal:** implement CORE-440 24/7 mode, proactive tables, and deterministic action cards ([#399](https://github.com/Gustavo324234/Aegis-Core/issues/399)) ([e0da802](https://github.com/Gustavo324234/Aegis-Core/commit/e0da80218b811a435f6fbc24d50e520ab5aea38d))
+
 ## [0.1.102](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.101...ank-http-v0.1.102) (2026-12-03)
 
 
