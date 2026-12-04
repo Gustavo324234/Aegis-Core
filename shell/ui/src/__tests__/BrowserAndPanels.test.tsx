@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { BrowserLivePill } from '../components/browser/BrowserLivePill';
-import { scalePointerToViewport } from '../components/browser/IntegratedBrowserPanel';
+import { scalePointerToViewport } from '../components/browser/viewportUtils';
 import { CustomPanelsGrid } from '../components/panels/CustomPanelsGrid';
 import { useAegisStore } from '../store/useAegisStore';
 
