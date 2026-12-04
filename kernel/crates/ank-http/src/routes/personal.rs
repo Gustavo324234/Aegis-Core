@@ -272,7 +272,9 @@ async fn approve_proactive_card(
         move |db| {
             let existing = db.get_proposal(id)?;
             if existing.is_none() {
-                return Ok(Err(AegisHttpError::NotFound("Proposal not found".to_string())));
+                return Ok(Err(AegisHttpError::NotFound(
+                    "Proposal not found".to_string(),
+                )));
             }
             match db.claim_pending_proposal(id)? {
                 Some(claimed) => Ok(Ok(claimed)),
