@@ -37,6 +37,7 @@ ACTIVE_SECTIONS = [
     "EPIC 64 — Directorio de Personas y Memoria Relacional",
     "EPIC 65 — Cierre de QA del Sandbox y App Móvil",
     "EPIC 66 — Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores",
+    "EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos",
     "Governance & Tooling"
 ]
 
@@ -154,6 +155,8 @@ def get_target_section(ticket):
         return "EPIC 65 — Cierre de QA del Sandbox y App Móvil"
     elif "EPIC 66" in epic or "Multimodalidad" in epic:
         return "EPIC 66 — Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores"
+    elif "EPIC 67" in epic or "Asistente Personal 24/7" in epic or "Navegador Integrado" in epic:
+        return "EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos"
     elif "Fase 5" in epic or "Otras Características" in epic:
         return "Otras Características Consolidadas"
     elif "Governance" in epic or "Tooling" in epic or ticket_id == "CORE-313":
@@ -173,6 +176,8 @@ def get_target_section(ticket):
         return "EPIC 61 — Sandbox Promotion, Security Hardening & SRE Maturation"
     elif 407 <= num <= 411:
         return "EPIC 62 — Cognitive Efficiency, Adaptive Intelligence & 2026 Model Matrix"
+    elif num >= 440:
+        return "EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos"
     elif num >= 434:
         return "EPIC 66 — Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores"
     elif num >= 421:
