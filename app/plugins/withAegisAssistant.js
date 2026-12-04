@@ -598,6 +598,19 @@ class AegisAssistantModule(private val reactCtx: ReactApplicationContext) :
       }
     }
   }
+
+  @ReactMethod
+  fun openNotificationListenerSettings(promise: Promise) {
+    try {
+      val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      reactCtx.startActivity(intent)
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.resolve(false)
+    }
+  }
 }
 `;
 
@@ -902,21 +915,6 @@ class AegisVoiceForegroundService : Service(), TextToSpeech.OnInitListener {
 }
 `;
 
-  @ReactMethod
-  fun openNotificationListenerSettings(promise: Promise) {
-    try {
-      val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      }
-      reactCtx.startActivity(intent)
-      promise.resolve(true)
-    } catch (e: Exception) {
-      promise.resolve(false)
-    }
-  }
-}
-`;
-
 const KOTLIN_NOTIFICATION_LISTENER = `package io.aegis.app.voice
 
 import android.app.Notification
@@ -944,7 +942,7 @@ class AegisNotificationListenerService : NotificationListenerService() {
     } catch (_: Exception) {
       pkg
     }
-    val dedupKey = "${pkg}:${sbn.id}:${sbn.postTime}"
+    val dedupKey = "\${pkg}:\${sbn.id}:\${sbn.postTime}"
     AegisAssistantModule.emitCapturedNotification(pkg, appLabel, title, text, sbn.postTime, dedupKey)
   }
 }
