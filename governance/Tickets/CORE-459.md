@@ -50,6 +50,11 @@ devuelve éxito para una unidad `Type=simple` que muere al instante.
      ejecuta, conserva el binario viejo y sale con error.
    - Tras `systemctl start`, revalida `$BIN_PATH --version` para no reportar
      como completada una actualización que dejó el servicio caído.
+5. **Protoc moderno en Linux** (incidente del primer intento de `v0.3.1`):
+   el `protobuf-compiler` de Ubuntu 22.04 es 3.12 y rechaza los campos
+   `proto3 optional` (`--experimental_allow_proto3_optional was not set`). Se
+   quita del `apt` y se instala con `taiki-e/install-action` (igual que el job
+   de Windows) en los builds Linux x86_64 y ARM64.
 
 ## Criterios de aceptación
 
@@ -57,6 +62,7 @@ devuelve éxito para una unidad `Type=simple` que muere al instante.
 - [x] Paso de verificación falla si algún símbolo `GLIBC_*` supera el baseline.
 - [x] `install.sh` aborta con diagnóstico si el binario no puede ejecutarse.
 - [x] `aegis update` conserva el binario anterior y falla si el nuevo no ejecuta.
+- [x] Los builds Linux usan un `protoc` moderno (`taiki-e/install-action`), no el 3.12 de Ubuntu 22.04.
 - [ ] CI en verde en el PR.
 - [ ] Release `v0.3.1` recompilado y verificado en un host con glibc < 2.43.
 
