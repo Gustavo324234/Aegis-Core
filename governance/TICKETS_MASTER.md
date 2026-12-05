@@ -408,6 +408,7 @@
 | CORE-313 | chore | Reconciliación completa de TICKETS_MASTER + script anti-drift | ✅ Done | Media | DevOps + Arquitecto IA |
 | CORE-418 | feat | Sandbox Auto-Sync, Telemetría de Errores UI→Disco y Diagnóstico Integrado | ✅ Done | Alta | Kernel Engineer + Shell Engineer + DevOps |
 | CORE-419 | feat | Cuenta Owner Unificada, Bootstrap Local Cero-Token, CHAL Guard y Cierre QA Sandbox | ✅ Done | Crítica | Kernel Engineer + Shell Engineer + DevOps |
+| CORE-457 | fix | Installer: resolución real del canal stable y `latest` de GitHub | 🚧 In Progress | Crítica | DevOps Engineer |
 
 ---
 
