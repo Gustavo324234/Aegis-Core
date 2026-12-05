@@ -105,6 +105,15 @@ jobs:
           # namespace guarantees a clean rebuild against glibc 2.35.
           key: linux-x86_64-glibc235-v1
       - name: Build
+        env:
+          # CORE-459: numkong 7.6.0's x86 probe enables SAPPHIREAMX whenever
+          # `-mamx-*` is available, but its headers then emit a
+          # `target("avx512fp16")` attribute that GCC 11 (Ubuntu 22.04) does
+          # not understand, so the C build fails. Force the AVX512-FP16/AMX
+          # kernels off for this portable build; runtime dispatch falls back
+          # to Haswell/Skylake/Icelake kernels.
+          NK_TARGET_SAPPHIRE: "0"
+          NK_TARGET_SAPPHIREAMX: "0"
         run: |
           cargo build --release -p ank-server
           cargo build --release -p ank-cli
