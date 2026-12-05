@@ -55,6 +55,16 @@ devuelve éxito para una unidad `Type=simple` que muere al instante.
    `proto3 optional` (`--experimental_allow_proto3_optional was not set`). Se
    quita del `apt` y se instala con `taiki-e/install-action` (igual que el job
    de Windows) en los builds Linux x86_64 y ARM64.
+6. **Aislamiento de caché por imagen de runner** (segundo intento de `v0.3.1`):
+   `actions-rust-lang/setup-rust-toolchain` activa por defecto su propia caché
+   (`Swatinem/rust-cache`) **sin discriminador de imagen de runner**. Eso hizo
+   que objetos compilados en Ubuntu 26.04 (glibc 2.43) se restauraran en
+   Ubuntu 22.04 (glibc 2.35) y el link fallara con `__isoc23_strtol`,
+   `__isoc23_strtoul` y `__cxa_call_terminate` indefinidos. Se desactiva esa
+   caché embebida (`cache: "false"`) en los 5 jobs y se deja solo la caché
+   explícita `Swatinem/rust-cache` con clave versionada por baseline
+   (`linux-x86_64-glibc235-v1`, `linux-arm64-glibc239-v1`), forzando un rebuild
+   limpio.
 
 ## Criterios de aceptación
 
@@ -63,6 +73,7 @@ devuelve éxito para una unidad `Type=simple` que muere al instante.
 - [x] `install.sh` aborta con diagnóstico si el binario no puede ejecutarse.
 - [x] `aegis update` conserva el binario anterior y falla si el nuevo no ejecuta.
 - [x] Los builds Linux usan un `protoc` moderno (`taiki-e/install-action`), no el 3.12 de Ubuntu 22.04.
+- [x] La caché de Rust está aislada por baseline/imagen (sin caché embebida sin clave).
 - [ ] CI en verde en el PR.
 - [ ] Release `v0.3.1` recompilado y verificado en un host con glibc < 2.43.
 
