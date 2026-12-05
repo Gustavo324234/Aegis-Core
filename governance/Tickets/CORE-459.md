@@ -65,6 +65,13 @@ devuelve éxito para una unidad `Type=simple` que muere al instante.
    explícita `Swatinem/rust-cache` con clave versionada por baseline
    (`linux-x86_64-glibc235-v1`, `linux-arm64-glibc239-v1`), forzando un rebuild
    limpio.
+7. **Kernels AVX512-FP16 desactivados en x86_64** (tercer intento de `v0.3.1`):
+   con la caché ya limpia, GCC 11 de Ubuntu 22.04 falla al compilar `numkong`
+   (`cc1: error: attribute 'avx512fp16' argument 'target' is unknown`). El
+   probe de `numkong` activa `NK_TARGET_SAPPHIREAMX` con solo `-mamx-*`, pero
+   sus headers emiten un `target("avx512fp16")` que requiere GCC ≥ 12. Se
+   fuerzan `NK_TARGET_SAPPHIRE=0` y `NK_TARGET_SAPPHIREAMX=0` en el build de
+   x86_64; el dispatch dinámico cae a los kernels Haswell/Skylake/Icelake.
 
 ## Criterios de aceptación
 
@@ -74,6 +81,7 @@ devuelve éxito para una unidad `Type=simple` que muere al instante.
 - [x] `aegis update` conserva el binario anterior y falla si el nuevo no ejecuta.
 - [x] Los builds Linux usan un `protoc` moderno (`taiki-e/install-action`), no el 3.12 de Ubuntu 22.04.
 - [x] La caché de Rust está aislada por baseline/imagen (sin caché embebida sin clave).
+- [x] `numkong` compila con GCC 11 (kernels AVX512-FP16/AMX desactivados).
 - [ ] CI en verde en el PR.
 - [ ] Release `v0.3.1` recompilado y verificado en un host con glibc < 2.43.
 
