@@ -92,9 +92,18 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          # CORE-459: rely only on the keyed Swatinem cache below. This action's
+          # built-in cache has no runner-image discriminator, so artifacts
+          # compiled on ubuntu-26.04 (glibc 2.43) were restored on
+          # ubuntu-22.04 (glibc 2.35) and broke the link with
+          # `__isoc23_strtol` / `__cxa_call_terminate` undefined symbols.
+          cache: "false"
       - uses: Swatinem/rust-cache@v2
         with:
-          key: linux-x86_64-v1
+          # CORE-459: bumped from v1. The v1 cache was populated by the old
+          # ubuntu-26.04 (glibc 2.43) build and poisoned this runner; a new
+          # namespace guarantees a clean rebuild against glibc 2.35.
+          key: linux-x86_64-glibc235-v1
       - name: Build
         run: |
           cargo build --release -p ank-server
@@ -150,9 +159,17 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          # CORE-459: rely only on the keyed Swatinem cache below. This action's
+          # built-in cache has no runner-image discriminator, so artifacts
+          # compiled on ubuntu-26.04 (glibc 2.43) were restored on
+          # ubuntu-22.04 (glibc 2.35) and broke the link with
+          # `__isoc23_strtol` / `__cxa_call_terminate` undefined symbols.
+          cache: "false"
       - uses: Swatinem/rust-cache@v2
         with:
-          key: linux-arm64-v1
+          # CORE-459: baseline-scoped key so a future runner image bump cannot
+          # silently reuse artifacts newer than glibc 2.39.
+          key: linux-arm64-glibc239-v1
       - name: Build
         run: |
           cargo build --release -p ank-server
@@ -194,6 +211,12 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          # CORE-459: rely only on the keyed Swatinem cache below. This action's
+          # built-in cache has no runner-image discriminator, so artifacts
+          # compiled on ubuntu-26.04 (glibc 2.43) were restored on
+          # ubuntu-22.04 (glibc 2.35) and broke the link with
+          # `__isoc23_strtol` / `__cxa_call_terminate` undefined symbols.
+          cache: "false"
       - uses: Swatinem/rust-cache@v2
         with:
           key: macos-arm64-v1
@@ -227,6 +250,12 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          # CORE-459: rely only on the keyed Swatinem cache below. This action's
+          # built-in cache has no runner-image discriminator, so artifacts
+          # compiled on ubuntu-26.04 (glibc 2.43) were restored on
+          # ubuntu-22.04 (glibc 2.35) and broke the link with
+          # `__isoc23_strtol` / `__cxa_call_terminate` undefined symbols.
+          cache: "false"
           target: x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
@@ -286,6 +315,12 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          # CORE-459: rely only on the keyed Swatinem cache below. This action's
+          # built-in cache has no runner-image discriminator, so artifacts
+          # compiled on ubuntu-26.04 (glibc 2.43) were restored on
+          # ubuntu-22.04 (glibc 2.35) and broke the link with
+          # `__isoc23_strtol` / `__cxa_call_terminate` undefined symbols.
+          cache: "false"
       - uses: Swatinem/rust-cache@v2
         with:
           key: windows-x86_64-v1
