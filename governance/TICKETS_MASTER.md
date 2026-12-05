@@ -409,6 +409,7 @@
 | CORE-418 | feat | Sandbox Auto-Sync, Telemetría de Errores UI→Disco y Diagnóstico Integrado | ✅ Done | Alta | Kernel Engineer + Shell Engineer + DevOps |
 | CORE-419 | feat | Cuenta Owner Unificada, Bootstrap Local Cero-Token, CHAL Guard y Cierre QA Sandbox | ✅ Done | Crítica | Kernel Engineer + Shell Engineer + DevOps |
 | CORE-457 | fix | Installer: resolución real del canal stable y `latest` de GitHub | 🚧 In Progress | Crítica | DevOps Engineer |
+| CORE-458 | fix | Actualizar wasmtime 36.0.23 → 36.0.24 (RUSTSEC-2026-06xx) | 🚧 In Progress | Crítica | Kernel Engineer |
 
 ---
 
