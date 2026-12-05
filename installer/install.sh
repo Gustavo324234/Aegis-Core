@@ -556,6 +556,17 @@ install_native() {
     mv "/tmp/ank-cli-linux-${ARCH}" "${BIN_DIR}/ank-cli"
     chmod +x "${BIN_DIR}/ank-cli"
     rm "/tmp/${bin_file}"
+
+    # CORE-459: a release binary built against a newer glibc copies fine but
+    # dies at exec time with `GLIBC_x.y not found`, leaving a crash-looping
+    # systemd unit. Detect it now, before installing the service, and explain
+    # exactly why instead of failing later with a generic health timeout.
+    if ! "${BIN_DIR}/ank-server" --version >/dev/null 2>&1; then
+        local run_err host_glibc
+        run_err=$("${BIN_DIR}/ank-server" --version 2>&1 || true)
+        host_glibc=$(ldd --version 2>/dev/null | head -1 || true)
+        error "El binario de ank-server no puede ejecutarse en este host: ${run_err}. Host: ${host_glibc:-unknown}. Se requiere un release compilado contra una glibc igual o anterior a la del sistema."
+    fi
     success "ank-server → ${BIN_DIR}/ank-server"
     success "ank-cli → ${BIN_DIR}/ank-cli"
 

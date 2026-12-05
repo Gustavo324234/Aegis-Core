@@ -65,7 +65,14 @@ jobs:
 
   build-linux-x86_64:
     name: "Linux x86_64"
-    runs-on: ubuntu-latest
+    # CORE-459: `ubuntu-latest` is Ubuntu 26.04 (glibc 2.43) since late 2026.
+    # Linking against that glibc makes the binary explode on every older host
+    # with `GLIBC_2.43 not found` at exec time. Stay on 22.04 (glibc 2.35) so
+    # the release runs on Ubuntu 22.04+/Debian 12+, and let the verification
+    # step below fail the job if a GLIBC_* symbol ever exceeds this baseline.
+    runs-on: ubuntu-22.04
+    env:
+      GLIBC_BASELINE: "2.35"
     steps:
       - uses: actions/checkout@v4
       - name: System dependencies
@@ -85,6 +92,17 @@ jobs:
         run: |
           cargo build --release -p ank-server
           cargo build --release -p ank-cli
+      - name: Verify glibc baseline
+        run: |
+          set -euo pipefail
+          for bin in target/release/ank-server target/release/aegis; do
+            max=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -1)
+            echo "$bin requires up to GLIBC_$max (baseline $GLIBC_BASELINE)"
+            if [ "$(printf '%s\n%s\n' "$GLIBC_BASELINE" "$max" | sort -V | tail -1)" != "$GLIBC_BASELINE" ]; then
+              echo "::error::$bin requires GLIBC_$max, newer than the $GLIBC_BASELINE baseline"
+              exit 1
+            fi
+          done
       - name: Package
         run: |
           mkdir -p dist
@@ -100,7 +118,12 @@ jobs:
 
   build-linux-arm64:
     name: "Linux ARM64"
+    # CORE-459: GitHub's only hosted ARM runner is ubuntu-24.04-arm (glibc
+    # 2.39), so ARM64 has a slightly higher floor than x86_64. The explicit
+    # baseline check prevents a future runner upgrade from silently raising it.
     runs-on: ubuntu-24.04-arm
+    env:
+      GLIBC_BASELINE: "2.39"
     steps:
       - uses: actions/checkout@v4
       - name: System dependencies
@@ -120,6 +143,17 @@ jobs:
         run: |
           cargo build --release -p ank-server
           cargo build --release -p ank-cli
+      - name: Verify glibc baseline
+        run: |
+          set -euo pipefail
+          for bin in target/release/ank-server target/release/aegis; do
+            max=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -1)
+            echo "$bin requires up to GLIBC_$max (baseline $GLIBC_BASELINE)"
+            if [ "$(printf '%s\n%s\n' "$GLIBC_BASELINE" "$max" | sort -V | tail -1)" != "$GLIBC_BASELINE" ]; then
+              echo "::error::$bin requires GLIBC_$max, newer than the $GLIBC_BASELINE baseline"
+              exit 1
+            fi
+          done
       - name: Package
         run: |
           mkdir -p dist
