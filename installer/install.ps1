@@ -33,7 +33,8 @@ $ErrorActionPreference = "Stop"
 $GITHUB_ORG   = "Gustavo324234"
 $GITHUB_REPO  = "Aegis-Core"
 $GITHUB_RAW   = "https://raw.githubusercontent.com/$GITHUB_ORG/$GITHUB_REPO/main"
-$RELEASE_URL  = "https://github.com/$GITHUB_ORG/$GITHUB_REPO/releases/download/$ReleaseTag"
+# CORE-457: resolved at runtime from $ReleaseTag (see Resolve-AegisReleaseTag).
+$RELEASE_URL  = ""
 $BIN_NAME     = "ank-server.exe"
 $CLI_NAME     = "aegis.ps1"
 $SERVICE_NAME = "AegisOS"
@@ -46,6 +47,28 @@ function Write-Step { param($msg) Write-Host "  -> $msg" -ForegroundColor Cyan }
 function Write-OK   { param($msg) Write-Host "  [OK] $msg" -ForegroundColor Green }
 function Write-Warn { param($msg) Write-Host "  [!] $msg" -ForegroundColor Yellow }
 function Write-Fail { param($msg) Write-Host "  [ERROR] $msg" -ForegroundColor Red; exit 1 }
+
+# CORE-457 — resolve which GitHub release actually ships the installer assets.
+# There is no literal `latest` tag; /releases/latest is polluted by per-crate
+# release-please releases (shell-ui-vX.Y.Z, ank-server-vX.Y.Z) with no OS
+# binaries. Prefer the newest non-prerelease `v*` product tag, else nightly.
+function Resolve-AegisReleaseTag {
+    param([string]$Requested)
+
+    if ($Requested -and $Requested -notin @('latest', 'stable')) {
+        return $Requested   # explicit tag (including `nightly`)
+    }
+
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$GITHUB_ORG/$GITHUB_REPO/releases?per_page=100" -UseBasicParsing -TimeoutSec 15
+        $stable = $releases | Where-Object { -not $_.prerelease -and $_.tag_name -match '^v\d' } | Select-Object -First 1
+        if ($stable) { return $stable.tag_name }
+    } catch {
+        Write-Warn "No se pudo resolver el ultimo release estable desde GitHub; usando nightly."
+    }
+    return 'nightly'
+}
 
 function Show-Banner {
     Write-Host ""
@@ -211,16 +234,33 @@ function Verify-FileHash {
 }
 
 function Get-AegisBinaries {
-    Write-Step "Descargando ank-server (Windows x86_64)..."
-
     $zipPath = "$env:TEMP\ank-server-windows-x86_64.zip"
     $zipUrl  = "$RELEASE_URL/ank-server-windows-x86_64.zip"
 
-    try {
+    Write-Step "Descargando ank-server (Windows x86_64) desde $ReleaseTag..."
+
+    $downloadZip = {
+        param([string]$Url)
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing
+        Invoke-WebRequest -Uri $Url -OutFile $zipPath -UseBasicParsing
+    }
+
+    try {
+        & $downloadZip $zipUrl
     } catch {
-        Write-Fail "No se pudo descargar el binario desde:`n  $zipUrl`nError: $_"
+        if ($script:ReleaseTag -ne 'nightly') {
+            Write-Warn "El release '$($script:ReleaseTag)' no incluye el binario Windows; probando nightly..."
+            $script:ReleaseTag = 'nightly'
+            $script:RELEASE_URL = "https://github.com/$GITHUB_ORG/$GITHUB_REPO/releases/download/nightly"
+            $zipUrl = "$script:RELEASE_URL/ank-server-windows-x86_64.zip"
+            try {
+                & $downloadZip $zipUrl
+            } catch {
+                Write-Fail "No se pudo descargar el binario desde:`n  $zipUrl`nError: $_"
+            }
+        } else {
+            Write-Fail "No se pudo descargar el binario desde:`n  $zipUrl`nError: $_"
+        }
     }
 
     $expectedHash = ""
@@ -687,6 +727,9 @@ if ($Repair) {
 }
 
 Show-Banner
+$ReleaseTag = Resolve-AegisReleaseTag -Requested $ReleaseTag
+$RELEASE_URL = "https://github.com/$GITHUB_ORG/$GITHUB_REPO/releases/download/$ReleaseTag"
+Write-Step "Canal de release: $ReleaseTag"
 Test-Prerequisites
 New-AegisDirs
 Get-AegisBinaries
