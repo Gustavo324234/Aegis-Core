@@ -65,26 +65,69 @@ jobs:
 
   build-linux-x86_64:
     name: "Linux x86_64"
-    runs-on: ubuntu-latest
+    # CORE-459: `ubuntu-latest` is Ubuntu 26.04 (glibc 2.43) since late 2026.
+    # Linking against that glibc makes the binary explode on every older host
+    # with `GLIBC_2.43 not found` at exec time. Stay on 22.04 (glibc 2.35) so
+    # the release runs on Ubuntu 22.04+/Debian 12+, and let the verification
+    # step below fail the job if a GLIBC_* symbol ever exceeds this baseline.
+    runs-on: ubuntu-22.04
+    env:
+      GLIBC_BASELINE: "2.35"
     steps:
       - uses: actions/checkout@v4
       - name: System dependencies
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y \
-            protobuf-compiler cmake build-essential \
+            cmake build-essential \
             libssl-dev libsqlite3-dev libsqlcipher-dev pkg-config libclang-dev
+      # CORE-459: Ubuntu 22.04's apt protoc (3.12) rejects proto3 optional
+      # fields ("--experimental_allow_proto3_optional was not set"). Install a
+      # current protoc the same way the Windows job already does.
+      - name: Install protoc
+        uses: taiki-e/install-action@v2
+        with:
+          tool: protoc
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          # CORE-459: rely only on the keyed Swatinem cache below. This action's
+          # built-in cache has no runner-image discriminator, so artifacts
+          # compiled on ubuntu-26.04 (glibc 2.43) were restored on
+          # ubuntu-22.04 (glibc 2.35) and broke the link with
+          # `__isoc23_strtol` / `__cxa_call_terminate` undefined symbols.
+          cache: "false"
       - uses: Swatinem/rust-cache@v2
         with:
-          key: linux-x86_64-v1
+          # CORE-459: bumped from v1. The v1 cache was populated by the old
+          # ubuntu-26.04 (glibc 2.43) build and poisoned this runner; a new
+          # namespace guarantees a clean rebuild against glibc 2.35.
+          key: linux-x86_64-glibc235-v1
       - name: Build
+        env:
+          # CORE-459: numkong 7.6.0's x86 probe enables SAPPHIREAMX whenever
+          # `-mamx-*` is available, but its headers then emit a
+          # `target("avx512fp16")` attribute that GCC 11 (Ubuntu 22.04) does
+          # not understand, so the C build fails. Force the AVX512-FP16/AMX
+          # kernels off for this portable build; runtime dispatch falls back
+          # to Haswell/Skylake/Icelake kernels.
+          NK_TARGET_SAPPHIRE: "0"
+          NK_TARGET_SAPPHIREAMX: "0"
         run: |
           cargo build --release -p ank-server
           cargo build --release -p ank-cli
+      - name: Verify glibc baseline
+        run: |
+          set -euo pipefail
+          for bin in target/release/ank-server target/release/aegis; do
+            max=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -1)
+            echo "$bin requires up to GLIBC_$max (baseline $GLIBC_BASELINE)"
+            if [ "$(printf '%s\n%s\n' "$GLIBC_BASELINE" "$max" | sort -V | tail -1)" != "$GLIBC_BASELINE" ]; then
+              echo "::error::$bin requires GLIBC_$max, newer than the $GLIBC_BASELINE baseline"
+              exit 1
+            fi
+          done
       - name: Package
         run: |
           mkdir -p dist
@@ -100,26 +143,57 @@ jobs:
 
   build-linux-arm64:
     name: "Linux ARM64"
+    # CORE-459: GitHub's only hosted ARM runner is ubuntu-24.04-arm (glibc
+    # 2.39), so ARM64 has a slightly higher floor than x86_64. The explicit
+    # baseline check prevents a future runner upgrade from silently raising it.
     runs-on: ubuntu-24.04-arm
+    env:
+      GLIBC_BASELINE: "2.39"
     steps:
       - uses: actions/checkout@v4
       - name: System dependencies
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y \
-            protobuf-compiler cmake build-essential \
+            cmake build-essential \
             libssl-dev libsqlite3-dev libsqlcipher-dev pkg-config libclang-dev
+      # CORE-459: Ubuntu 22.04's apt protoc (3.12) rejects proto3 optional
+      # fields ("--experimental_allow_proto3_optional was not set"). Install a
+      # current protoc the same way the Windows job already does.
+      - name: Install protoc
+        uses: taiki-e/install-action@v2
+        with:
+          tool: protoc
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          # CORE-459: rely only on the keyed Swatinem cache below. This action's
+          # built-in cache has no runner-image discriminator, so artifacts
+          # compiled on ubuntu-26.04 (glibc 2.43) were restored on
+          # ubuntu-22.04 (glibc 2.35) and broke the link with
+          # `__isoc23_strtol` / `__cxa_call_terminate` undefined symbols.
+          cache: "false"
       - uses: Swatinem/rust-cache@v2
         with:
-          key: linux-arm64-v1
+          # CORE-459: baseline-scoped key so a future runner image bump cannot
+          # silently reuse artifacts newer than glibc 2.39.
+          key: linux-arm64-glibc239-v1
       - name: Build
         run: |
           cargo build --release -p ank-server
           cargo build --release -p ank-cli
+      - name: Verify glibc baseline
+        run: |
+          set -euo pipefail
+          for bin in target/release/ank-server target/release/aegis; do
+            max=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -1)
+            echo "$bin requires up to GLIBC_$max (baseline $GLIBC_BASELINE)"
+            if [ "$(printf '%s\n%s\n' "$GLIBC_BASELINE" "$max" | sort -V | tail -1)" != "$GLIBC_BASELINE" ]; then
+              echo "::error::$bin requires GLIBC_$max, newer than the $GLIBC_BASELINE baseline"
+              exit 1
+            fi
+          done
       - name: Package
         run: |
           mkdir -p dist
@@ -146,6 +220,12 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          # CORE-459: rely only on the keyed Swatinem cache below. This action's
+          # built-in cache has no runner-image discriminator, so artifacts
+          # compiled on ubuntu-26.04 (glibc 2.43) were restored on
+          # ubuntu-22.04 (glibc 2.35) and broke the link with
+          # `__isoc23_strtol` / `__cxa_call_terminate` undefined symbols.
+          cache: "false"
       - uses: Swatinem/rust-cache@v2
         with:
           key: macos-arm64-v1
@@ -179,6 +259,12 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          # CORE-459: rely only on the keyed Swatinem cache below. This action's
+          # built-in cache has no runner-image discriminator, so artifacts
+          # compiled on ubuntu-26.04 (glibc 2.43) were restored on
+          # ubuntu-22.04 (glibc 2.35) and broke the link with
+          # `__isoc23_strtol` / `__cxa_call_terminate` undefined symbols.
+          cache: "false"
           target: x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
@@ -238,6 +324,12 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          # CORE-459: rely only on the keyed Swatinem cache below. This action's
+          # built-in cache has no runner-image discriminator, so artifacts
+          # compiled on ubuntu-26.04 (glibc 2.43) were restored on
+          # ubuntu-22.04 (glibc 2.35) and broke the link with
+          # `__isoc23_strtol` / `__cxa_call_terminate` undefined symbols.
+          cache: "false"
       - uses: Swatinem/rust-cache@v2
         with:
           key: windows-x86_64-v1
@@ -381,7 +473,11 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'nightly' }}
           name: ${{ startsWith(github.ref, 'refs/tags/v') && format('Aegis Core {0}', github.ref_name) || 'Aegis Core — Nightly Build' }}
           prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-          make_latest: "false"
+          # CORE-457: only product `v*` releases may become GitHub's "latest".
+          # The old hardcoded "false" left /releases/latest pointing at the
+          # newest per-crate release (shell-ui-vX.Y.Z), so the alias had no OS
+          # binaries. Nightly stays out of the latest slot.
+          make_latest: ${{ startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
           files: all-dist/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

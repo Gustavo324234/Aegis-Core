@@ -19,7 +19,11 @@ INSTALL_ROOT="/opt/aegis"
 
 GITHUB_ORG="Gustavo324234"
 GITHUB_REPO="Aegis-Core"
-RELEASE_TAG="latest"
+# CORE-457: there is no literal `latest` release tag in this repo. Empty means
+# "auto-resolve the newest stable `v*` release (fallback: nightly)". Overridden
+# by --tag <tag>, --nightly or --stable below.
+RELEASE_TAG=""
+RELEASE_TAG_EXPLICIT=""
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -39,10 +43,15 @@ AI_MODEL=""
 AEGIS_HTTP_PORT="8000"
 ADVANCED_INSTALL="${AEGIS_ADVANCED_INSTALL:-false}"
 
-for arg in "$@"; do
-    case "$arg" in
-        --advanced|-a) ADVANCED_INSTALL="true" ;;
-        --docker)      INSTALL_MODE="2" ;;
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --advanced|-a) ADVANCED_INSTALL="true"; shift ;;
+        --docker)      INSTALL_MODE="2"; shift ;;
+        --nightly)     RELEASE_TAG_EXPLICIT="nightly"; shift ;;
+        --stable)      RELEASE_TAG_EXPLICIT=""; shift ;;
+        --tag)         RELEASE_TAG_EXPLICIT="${2:-}"; shift; [[ $# -gt 0 ]] && shift ;;
+        --tag=*)       RELEASE_TAG_EXPLICIT="${1#*=}"; shift ;;
+        *)             shift ;;
     esac
 done
 
@@ -50,6 +59,49 @@ log()     { echo "[INFO] $(date '+%H:%M:%S') - $1" >> "$LOG_FILE"; echo -e "${CY
 success() { echo "[OK]   $(date '+%H:%M:%S') - $1" >> "$LOG_FILE"; echo -e "${GREEN}  [OK]${NC} $1"; }
 warn()    { echo "[WARN] $(date '+%H:%M:%S') - $1" >> "$LOG_FILE"; echo -e "${YELLOW}  [!]${NC} $1"; }
 error()   { echo "[ERROR] $(date '+%H:%M:%S') - $1" >> "$LOG_FILE"; echo -e "${RED}[ERROR]${NC} $1" >&2; exit 1; }
+
+# CORE-457 — resolve which GitHub release actually ships the installer assets.
+#
+# There is no release tagged `latest`. GitHub's `releases/latest/download/...`
+# alias exists but resolves to whatever release was marked "latest", which in
+# this monorepo gets polluted by per-crate release-please tags
+# (`shell-ui-vX.Y.Z`, `ank-server-vX.Y.Z`) that carry NO OS binaries. Only
+# product `v*` tags (and the `nightly` prerelease) carry them.
+#
+# Strategy: prefer the newest non-prerelease `v*` tag from the API; fall back
+# to `nightly` if the API is unreachable/rate-limited or no product tag exists.
+# An explicit --tag/--nightly wins over auto-resolution.
+resolve_release_candidates() {
+    if [[ -n "${RELEASE_TAG_EXPLICIT:-}" ]]; then
+        printf '%s\n' "$RELEASE_TAG_EXPLICIT"
+        return
+    fi
+
+    local api_json=""
+    api_json=$(curl -s --max-time 15 \
+        "https://api.github.com/repos/${GITHUB_ORG}/${GITHUB_REPO}/releases?per_page=100" \
+        2>/dev/null || true)
+
+    if [[ -n "$api_json" ]]; then
+        # tag_name and prerelease alternate once per release object, so pair them
+        # up and emit only non-prerelease product tags (vX.Y.Z).
+        local stable_tags=""
+        stable_tags=$(printf '%s\n' "$api_json" | \
+            grep -oP '"tag_name":\s*"\K[^"]+|"prerelease":\s*\K[a-z]+' | \
+            awk 'NR % 2 == 1 { tag = $1 }
+                 NR % 2 == 0 { if (tag ~ /^v[0-9]/ && $1 == "false") print tag }' \
+            || true)
+        local tag
+        for tag in $stable_tags; do
+            printf '%s\n' "$tag"
+            break
+        done
+    fi
+
+    # Always offer nightly as a fallback in case the stable release does not
+    # carry the binary for this architecture (e.g. a failed platform build).
+    printf '%s\n' "nightly"
+}
 
 verify_sha256() {
     local file="$1"
@@ -466,13 +518,30 @@ install_native() {
     chown -R aegis:aegis "$DATA_DIR"
     chmod -R 750 "$DATA_DIR"
 
-    local release_url
-    release_url="https://github.com/${GITHUB_ORG}/${GITHUB_REPO}/releases/download/${RELEASE_TAG}"
     local bin_file
     bin_file="ank-server-linux-${ARCH}.tar.gz"
 
-    log "Downloading ank-server binary (${RELEASE_TAG})..."
-    curl -L --fail --progress-bar "${release_url}/${bin_file}" -o "/tmp/${bin_file}" || error "Download failed"
+    # CORE-457: try the resolved stable tag first, then fall back to nightly if
+    # that release does not actually carry the Linux binary for this arch.
+    local candidates=()
+    mapfile -t candidates < <(resolve_release_candidates)
+    local release_url=""
+    local candidate
+    for candidate in "${candidates[@]}"; do
+        [[ -n "$candidate" ]] || continue
+        local candidate_url="https://github.com/${GITHUB_ORG}/${GITHUB_REPO}/releases/download/${candidate}"
+        log "Downloading ank-server binary (${candidate})..."
+        rm -f "/tmp/${bin_file}"
+        if curl -L --fail --progress-bar "${candidate_url}/${bin_file}" -o "/tmp/${bin_file}"; then
+            RELEASE_TAG="$candidate"
+            release_url="$candidate_url"
+            break
+        fi
+        warn "Release '${candidate}' no tiene ${bin_file} — probando el siguiente canal..."
+    done
+    [[ -n "$release_url" ]] || error "No se pudo descargar ${bin_file} desde ningún canal (probados: ${candidates[*]})."
+    success "Canal de release: ${RELEASE_TAG}"
+
     local bin_sha
     bin_sha=$(curl -L --fail --silent "${release_url}/${bin_file}.sha256" | awk '{print $1}')
     if [[ -n "$bin_sha" ]]; then
@@ -487,6 +556,17 @@ install_native() {
     mv "/tmp/ank-cli-linux-${ARCH}" "${BIN_DIR}/ank-cli"
     chmod +x "${BIN_DIR}/ank-cli"
     rm "/tmp/${bin_file}"
+
+    # CORE-459: a release binary built against a newer glibc copies fine but
+    # dies at exec time with `GLIBC_x.y not found`, leaving a crash-looping
+    # systemd unit. Detect it now, before installing the service, and explain
+    # exactly why instead of failing later with a generic health timeout.
+    if ! "${BIN_DIR}/ank-server" --version >/dev/null 2>&1; then
+        local run_err host_glibc
+        run_err=$("${BIN_DIR}/ank-server" --version 2>&1 || true)
+        host_glibc=$(ldd --version 2>/dev/null | head -1 || true)
+        error "El binario de ank-server no puede ejecutarse en este host: ${run_err}. Host: ${host_glibc:-unknown}. Se requiere un release compilado contra una glibc igual o anterior a la del sistema."
+    fi
     success "ank-server → ${BIN_DIR}/ank-server"
     success "ank-cli → ${BIN_DIR}/ank-cli"
 

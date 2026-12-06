@@ -28,6 +28,27 @@ CI genera binarios pre-compilados para las siguientes plataformas en cada commit
 | macOS | Intel (x86_64) | `ank-server-macos-x86_64.zip` |
 | Windows | x86_64 | `ank-server-windows-x86_64.zip` |
 
+## Canales de release
+
+El instalador resuelve el canal automáticamente:
+
+- **stable (default)** — el `v*` no-prerelease más nuevo publicado por `publish-native`. Inmutable y reproducible.
+- **nightly** — build rodante desde `main` (`prerelease`). Útil para probar lo último; cambia en cada push.
+
+No existe un release con tag literal `latest`: el alias `/releases/latest` queda contaminado por releases por-crate de release-please (`shell-ui-vX.Y.Z`, `ank-server-vX.Y.Z`) que no llevan binarios. Por eso ambos instaladores consultan la API y eligen el `v*` correcto (fallback: `nightly`).
+
+```bash
+# Linux / macOS
+sudo bash install.sh --stable          # último v* (default)
+sudo bash install.sh --nightly         # build rodante de main
+sudo bash install.sh --tag v0.3.0      # tag exacto
+```
+
+```powershell
+# Windows
+.\install.ps1 -ReleaseTag v0.3.0
+```
+
 ## Instalación rápida
 
 ### Linux / macOS
@@ -64,8 +85,8 @@ aegis tunnel          # Iniciar túnel Cloudflare manualmente
 ### Actualizaciones
 
 ```bash
-aegis update          # Actualizar al último build nightly
-aegis update --stable # Actualizar al último release estable
+aegis update          # Actualizar al último release estable (v*)
+aegis update --nightly # Actualizar al último build nightly de main
 ```
 
 ## Gestión en Windows (PowerShell)

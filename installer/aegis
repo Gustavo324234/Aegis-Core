@@ -502,6 +502,23 @@ cmd_update() {
     fi
 
     tar -xzf /tmp/ank-update.tar.gz -C /tmp/
+
+    # CORE-459: never replace a working binary with one that cannot exec on
+    # this host (e.g. built against a newer glibc). On failure keep the old
+    # binary and report the real reason instead of a successful update.
+    if ! "/tmp/ank-server-linux-${ARCH}" --version >/dev/null 2>&1; then
+        local run_err host_glibc
+        run_err=$("/tmp/ank-server-linux-${ARCH}" --version 2>&1 || true)
+        host_glibc=$(ldd --version 2>/dev/null | head -1 || true)
+        printf '%bError: el binario descargado no puede ejecutarse en este host.%b\n' "$RED" "$NC"
+        printf '  %s\n' "$run_err"
+        printf '  Host: %s\n' "${host_glibc:-unknown}"
+        printf '%bSe conserva el binario actual; no se aplicó la actualización.%b\n' "$YELLOW" "$NC"
+        rm -f /tmp/ank-update.tar.gz
+        sudo systemctl start "$SERVICE_NAME" 2>/dev/null || true
+        exit 1
+    fi
+
     sudo mv "/tmp/ank-server-linux-${ARCH}" "$BIN_PATH"
     sudo chmod +x "$BIN_PATH"
     rm -f /tmp/ank-update.tar.gz
@@ -605,8 +622,17 @@ cmd_update() {
         fi
     fi
 
-    printf "  \u2192 Iniciando servicio...\n"
+    printf "  → Iniciando servicio...\n"
     sudo systemctl start "$SERVICE_NAME"
+
+    # CORE-459: `systemctl start` returns success for a Type=simple unit that
+    # immediately exits. Re-check the binary so a glibc/link error is never
+    # reported as a completed update.
+    if ! "$BIN_PATH" --version >/dev/null 2>&1; then
+        printf '%bError: la nueva versión no puede ejecutarse en este host.%b\n' "$RED" "$NC"
+        sudo journalctl -u "$SERVICE_NAME" -n 20 --no-pager 2>/dev/null || true
+        exit 1
+    fi
 
     printf '\n%b%s%b\n' "$GREEN" "Actualización completada." "$NC"
     printf "Nueva versión: "
