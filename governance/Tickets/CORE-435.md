@@ -1,7 +1,7 @@
 # CORE-435: Resiliencia de supervisores: failover en `iteration >= 1`, fast-fail 503 en Antigravity SDK y cancelación de hijos (QA-20)
 
 - **Tipo:** fix
-- **Estado:** 🚧 In Progress
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 66 — Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores
 - **Asignado a:** Kernel Engineer + AI Architect

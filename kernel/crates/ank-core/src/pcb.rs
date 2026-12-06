@@ -1,9 +1,39 @@
-use crate::scheduler::ModelPreference;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ModelPreference {
+    LocalOnly,
+    CloudOnly,
+    HybridSmart,
+}
+
+impl std::str::FromStr for ModelPreference {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "LocalOnly" => Ok(ModelPreference::LocalOnly),
+            "CloudOnly" => Ok(ModelPreference::CloudOnly),
+            "HybridSmart" => Ok(ModelPreference::HybridSmart),
+            _ => Ok(ModelPreference::HybridSmart),
+        }
+    }
+}
+
+impl ModelPreference {
+    /// Determina si la tarea es lo suficientemente compleja como para requerir
+    /// un Hardware Tier superior (> 1).
+    pub fn is_complex(&self) -> bool {
+        match self {
+            ModelPreference::CloudOnly => true,
+            ModelPreference::HybridSmart => true,
+            ModelPreference::LocalOnly => false,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum TaskType {

@@ -1,0 +1,97 @@
+use super::*;
+use axum::http::HeaderValue;
+
+#[test]
+fn test_infer_redirect_uri_precedence() {
+    let mut headers = HeaderMap::new();
+    headers.insert("x-forwarded-proto", HeaderValue::from_static("https"));
+    headers.insert(
+        "x-forwarded-host",
+        HeaderValue::from_static("aegistest.orioncrea.com"),
+    );
+
+    assert_eq!(
+        infer_redirect_uri(
+            &headers,
+            Some("https://saved.example.com/cb".into()),
+            Some("https://body.example.com/cb".into()),
+        ),
+        "https://saved.example.com/cb"
+    );
+
+    assert_eq!(
+        infer_redirect_uri(
+            &headers,
+            Some("   ".into()),
+            Some("https://aegistest.orioncrea.com/u/alice/api/oauth/google/callback".into()),
+        ),
+        "https://aegistest.orioncrea.com/u/alice/api/oauth/google/callback"
+    );
+
+    assert_eq!(
+        infer_redirect_uri(&headers, None, Some("ftp://invalid".into())),
+        "https://aegistest.orioncrea.com/api/oauth/google/callback"
+    );
+
+    let empty = HeaderMap::new();
+    assert_eq!(
+        infer_redirect_uri(&empty, None, None),
+        "http://localhost:8090/api/oauth/google/callback"
+    );
+}
+
+#[test]
+fn test_render_callback_html_escapes_and_emits_postmessage() {
+    let ok_html = render_callback_html(
+        true,
+        "<script>x</script>",
+        "Conectado",
+        Some("user@example.com"),
+    )
+    .0;
+    assert!(ok_html.contains("&lt;script&gt;x&lt;/script&gt;"));
+    assert!(ok_html.contains("\"type\":\"aegis-oauth-complete\""));
+    assert!(ok_html.contains("\"success\":true"));
+    assert!(ok_html.contains("\"email\":\"user@example.com\""));
+    assert!(ok_html.contains("if (true)"));
+
+    let sp_html = render_callback_html_for(
+        "spotify",
+        true,
+        "Spotify conectado",
+        "Conectado",
+        Some("listener@example.com"),
+    )
+    .0;
+    assert!(sp_html.contains("Aegis OS — Spotify OAuth"));
+    assert!(sp_html.contains("\"provider\":\"spotify\""));
+    assert!(sp_html.contains("\"email\":\"listener@example.com\""));
+
+    let xss_html =
+        render_callback_html(false, "Error", "</script><script>alert(1)</script>", None).0;
+    assert!(!xss_html.contains("</script><script>alert(1)</script>"));
+    assert!(
+        xss_html.contains("\\u003c/script\\u003e\\u003cscript\\u003ealert(1)\\u003c/script\\u003e")
+    );
+
+    let err_html = render_callback_html(false, "Error", "access_denied", None).0;
+    assert!(err_html.contains("\"success\":false"));
+    assert!(err_html.contains("if (false)"));
+}
+
+#[test]
+fn test_oauth_request_body_deserialization() {
+    let tok: OAuthTokensBody =
+        serde_json::from_str(r#"{"provider":"google","access_token":"abc"}"#).unwrap();
+    assert_eq!(tok.expires_in, 3600);
+    assert!(tok.email.is_none());
+    assert!(tok.client_id.is_none());
+
+    let start: GoogleStartBody = serde_json::from_str("{}").unwrap();
+    assert!(!start.include_extra_scopes);
+    assert!(start.redirect_uri.is_none());
+
+    let cfg: GoogleClientConfigBody = serde_json::from_str(r#"{"clear":true}"#).unwrap();
+    assert!(cfg.clear);
+    assert_eq!(cfg.client_id, "");
+}

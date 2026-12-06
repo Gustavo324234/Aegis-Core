@@ -1,7 +1,7 @@
 # CORE-436: Inspección read-only de repositorios GitHub sin `git clone` intrusivo y límite de `role` en `spawn_agent` (QA-19)
 
 - **Tipo:** feat
-- **Estado:** 🚧 In Progress
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 66 — Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores
 - **Asignado a:** Kernel Engineer + AI Architect

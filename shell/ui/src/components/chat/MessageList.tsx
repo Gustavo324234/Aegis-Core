@@ -1,0 +1,411 @@
+import React, { Suspense, lazy } from 'react';
+import ReactMarkdown, { type Components } from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Settings, AlertCircle, Loader2, ArrowUp, History } from 'lucide-react';
+import { Message } from '../../store/useAegisStore';
+import { useTranslation } from '../../i18n';
+import { AssistantAvatar } from '../AssistantAvatar';
+import { extractVideoCardsFromMessage } from '../../utils/videoCards';
+import { ProactiveTray } from '../proactive/ProactiveTray';
+import { cn } from './chatUtils';
+
+const ChatVideoResultCard = lazy(() =>
+    import('../video_studio/ChatVideoResultCard').then((m) => ({ default: m.ChatVideoResultCard })),
+);
+
+function renderTextWithLineBreaks(node: React.ReactNode): React.ReactNode {
+    if (typeof node === 'string') {
+        if (!/<br\s*\/?>/i.test(node)) return node;
+        const parts = node.split(/<br\s*\/?>/gi);
+        return parts.map((part, idx) => (
+            <React.Fragment key={idx}>
+                {part}
+                {idx < parts.length - 1 && <br />}
+            </React.Fragment>
+        ));
+    }
+    if (Array.isArray(node)) {
+        return node.map((child, idx) => (
+            <React.Fragment key={idx}>{renderTextWithLineBreaks(child)}</React.Fragment>
+        ));
+    }
+    if (React.isValidElement<{ children?: React.ReactNode }>(node) && node.props?.children != null) {
+        if (node.type === 'code' || node.type === 'pre') {
+            return node;
+        }
+        return React.cloneElement(node, undefined, renderTextWithLineBreaks(node.props.children));
+    }
+    return node;
+}
+
+const MARKDOWN_COMPONENTS: Components = {
+    table: ({ children }) => (
+        <div className="my-2.5 w-full overflow-x-auto rounded-xl border border-white/15 bg-black/40">
+            <table className="w-full border-collapse text-left text-xs leading-relaxed">
+                {children}
+            </table>
+        </div>
+    ),
+    thead: ({ children }) => (
+        <thead className="bg-white/10 text-aegis-cyan font-semibold uppercase tracking-wider text-[11px]">
+            {children}
+        </thead>
+    ),
+    tbody: ({ children }) => (
+        <tbody className="divide-y divide-white/10">{children}</tbody>
+    ),
+    tr: ({ children }) => (
+        <tr className="transition-colors hover:bg-white/[0.04]">{children}</tr>
+    ),
+    th: ({ children, style }) => (
+        <th style={style} className="border-b border-white/15 px-3 py-2 font-mono whitespace-nowrap">
+            {renderTextWithLineBreaks(children)}
+        </th>
+    ),
+    td: ({ children, style }) => (
+        <td style={style} className="px-3 py-2 align-top text-white/85">
+            {renderTextWithLineBreaks(children)}
+        </td>
+    ),
+    p: ({ children }) => (
+        <p className="my-1.5 leading-relaxed first:mt-0 last:mb-0">
+            {renderTextWithLineBreaks(children)}
+        </p>
+    ),
+    ul: ({ children }) => (
+        <ul className="my-2 list-disc pl-5 space-y-1 text-white/90">{children}</ul>
+    ),
+    ol: ({ children }) => (
+        <ol className="my-2 list-decimal pl-5 space-y-1 text-white/90">{children}</ol>
+    ),
+    li: ({ children }) => (
+        <li className="leading-relaxed">{renderTextWithLineBreaks(children)}</li>
+    ),
+    blockquote: ({ children }) => (
+        <blockquote className="my-2 border-l-2 border-aegis-cyan/60 bg-aegis-cyan/5 pl-3 pr-2 py-1.5 rounded-r-lg text-white/80 italic">
+            {renderTextWithLineBreaks(children)}
+        </blockquote>
+    ),
+    h1: ({ children }) => (
+        <h1 className="mt-3 mb-1.5 text-base font-bold text-white first:mt-0">{children}</h1>
+    ),
+    h2: ({ children }) => (
+        <h2 className="mt-2.5 mb-1.5 text-sm font-bold text-aegis-cyan first:mt-0">{children}</h2>
+    ),
+    h3: ({ children }) => (
+        <h3 className="mt-2 mb-1 text-xs font-bold uppercase tracking-wider text-white/90 first:mt-0">{children}</h3>
+    ),
+    hr: () => <hr className="my-3 border-white/10" />,
+    a: ({ href, children }) => (
+        <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-aegis-cyan underline decoration-aegis-cyan/40 underline-offset-2 hover:decoration-aegis-cyan"
+        >
+            {children}
+        </a>
+    ),
+    code: ({ className, children, ...props }) => {
+        const isBlock = Boolean(className?.includes('language-'));
+        if (isBlock) {
+            return (
+                <code className={`font-mono text-xs text-white/90 ${className ?? ''}`} {...props}>
+                    {children}
+                </code>
+            );
+        }
+        return (
+            <code
+                className="rounded bg-aegis-cyan/10 px-1.5 py-0.5 font-mono text-[12px] text-aegis-cyan"
+                {...props}
+            >
+                {children}
+            </code>
+        );
+    },
+    pre: ({ children }) => (
+        <pre className="my-2 overflow-x-auto rounded-lg border border-white/10 bg-black/50 p-3 font-mono text-xs leading-relaxed [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-white/90">
+            {children}
+        </pre>
+    ),
+};
+
+
+const MessageItem: React.FC<{
+    message: Message;
+    tenantId?: string | null;
+    sessionKey?: string | null;
+    agentName?: string | null;
+    avatarId?: string;
+    customAvatarUrl?: string;
+    skipInitialAnim?: boolean;
+    onOpenVideoStudio?: (projectId: string) => void;
+}> = ({ message, tenantId, sessionKey, agentName, avatarId, customAvatarUrl, skipInitialAnim, onOpenVideoStudio }) => {
+    const isAssistant = message.role === 'assistant';
+    const isUser = message.role === 'user';
+    const isSystem = message.role === 'system';
+    const rawContent = typeof message.content === 'string' ? message.content : String(message.content ?? '');
+    const { cleanContent, videoProjectIds } =
+        message.type === 'thought'
+            ? { cleanContent: rawContent, videoProjectIds: [] as string[] }
+            : extractVideoCardsFromMessage(rawContent, isAssistant);
+    const isWideMessage = cleanContent.length > 280 || videoProjectIds.length > 0;
+
+    return (
+        <motion.div
+            initial={skipInitialAnim ? false : { opacity: 0, x: isUser ? 10 : -10, y: 5 }}
+            animate={{ opacity: 1, x: 0, y: 0 }}
+            className={cn("flex w-full gap-3 px-2", isUser ? "justify-end" : "justify-start")}
+        >
+            {isAssistant && (
+                <div className="mt-5">
+                    <AssistantAvatar avatarId={avatarId} customAvatarUrl={customAvatarUrl} size="sm" />
+                </div>
+            )}
+            <div className={cn(
+                "min-w-0 flex flex-col gap-1.5",
+                isWideMessage ? "max-w-[95%] sm:max-w-[90%]" : "max-w-[85%]",
+                isUser ? "items-end" : "items-start"
+            )}>
+                <div className="flex items-center gap-2 px-1">
+                    {isUser && <span className="text-[10px] font-mono text-white/40 uppercase">{tenantId || "Vos"}</span>}
+                    {isAssistant && <span className="text-[10px] font-mono text-aegis-cyan/80 font-bold uppercase">{agentName || "Aegis"}</span>}
+                    {isSystem && <span className="text-[10px] font-mono text-aegis-purple/60 uppercase">System log</span>}
+                </div>
+                <div className={cn(
+                    "max-w-full rounded-2xl px-4 py-3 text-sm transition-all shadow-lg",
+                    isUser && "bg-aegis-cyan/10 border border-aegis-cyan/20 text-white rounded-tr-none",
+                    isAssistant && message.type === 'text' && "bg-white/5 border border-white/10 text-white/90 rounded-tl-none",
+                    isAssistant && message.type === 'thought' && "bg-aegis-purple/5 border border-aegis-purple/10 text-aegis-purple/60 text-xs italic font-mono rounded-tl-none",
+                    isSystem && "bg-black/50 border border-aegis-cyan/40 text-aegis-cyan flex items-center gap-3",
+                    message.type === 'error' && "bg-red-500/10 border border-red-500/30 text-red-500 italic"
+                )}>
+                    {isSystem && <Settings className="w-4 h-4" />}
+                    {message.type === 'error' && <AlertCircle className="w-4 h-4 inline-block mr-2" />}
+                    <div className="min-w-0 w-full text-sm">
+                        {message.images && message.images.length > 0 && (
+                            <div className="flex flex-wrap gap-2 mb-2">
+                                {message.images.map((img, i) => (
+                                    <img
+                                        key={`${message.id}-img-${i}`}
+                                        src={img.previewUrl || `data:${img.mime_type};base64,${img.data_base64}`}
+                                        alt={`Adjunto ${i + 1}`}
+                                        className="max-h-48 max-w-full rounded-lg border border-white/15 object-contain bg-black/30"
+                                    />
+                                ))}
+                            </div>
+                        )}
+                        {message.type === 'thought' ? (
+                            <p>{cleanContent}</p>
+                        ) : (
+                            <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>{cleanContent}</ReactMarkdown>
+                        )}
+                        {videoProjectIds.map((pid) => (
+                            <Suspense key={pid} fallback={null}>
+                                <ChatVideoResultCard
+                                    projectId={pid}
+                                    tenantId={tenantId ?? null}
+                                    sessionKey={sessionKey ?? null}
+                                    onOpenInStudio={onOpenVideoStudio}
+                                />
+                            </Suspense>
+                        ))}
+                    </div>
+                </div>
+                <span className="text-[9px] font-mono text-white/10 px-1 mt-0.5">
+                    {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                </span>
+            </div>
+        </motion.div>
+    );
+};
+
+const HistoryLoadButton: React.FC<{
+    variant: 'empty' | 'top';
+    isLoading: boolean;
+    remainingCount: number | null;
+    onLoad: () => void;
+}> = ({ variant, isLoading, remainingCount, onLoad }) => {
+    const Icon = variant === 'empty' ? History : ArrowUp;
+    const idleLabel = variant === 'empty'
+        ? `Subí con la rueda o tocá para ver lo anterior (${remainingCount ?? 0})`
+        : `Subí o tocá para cargar anteriores (${remainingCount ?? 0} guardados)`;
+
+    return (
+        <button
+            onClick={onLoad}
+            disabled={isLoading}
+            className={cn(
+                "inline-flex items-center gap-2 rounded-full border font-mono transition-all",
+                variant === 'empty'
+                    ? "px-4 py-2 bg-white/[0.04] hover:bg-aegis-cyan/10 border-white/10 hover:border-aegis-cyan/30 text-[11px] text-white/60 hover:text-aegis-cyan"
+                    : "px-3.5 py-1.5 bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-[10px] text-white/50 hover:text-aegis-cyan"
+            )}
+        >
+            {isLoading ? (
+                <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-aegis-cyan" />
+                    <span>Cargando conversación anterior...</span>
+                </>
+            ) : (
+                <>
+                    <Icon className="w-3.5 h-3.5 text-aegis-cyan" />
+                    <span>{idleLabel}</span>
+                </>
+            )}
+        </button>
+    );
+};
+
+
+interface MessageListProps {
+    scrollRef: React.RefObject<HTMLDivElement>;
+    messages: Message[];
+    hasMoreHistory: boolean;
+    isLoadingHistory: boolean;
+    nextHistoryBeforeIndex: number | null;
+    tenantId?: string | null;
+    sessionKey?: string | null;
+    agentName?: string | null;
+    avatarId?: string;
+    customAvatarUrl?: string;
+    cleanOnOpen: boolean;
+    onScroll: () => void;
+    onWheel: (e: React.WheelEvent<HTMLElement>) => void;
+    onTouchStart: (e: React.TouchEvent<HTMLElement>) => void;
+    onTouchEnd: (e: React.TouchEvent<HTMLElement>) => void;
+    onManualHistoryLoad: () => void;
+    onToggleCleanOnOpen: () => void;
+    onSelectSuggestion: (suggestion: string) => void;
+    onOpenVideoStudio: (projectId: string) => void;
+}
+
+export const MessageList: React.FC<MessageListProps> = ({
+    scrollRef,
+    messages,
+    hasMoreHistory,
+    isLoadingHistory,
+    nextHistoryBeforeIndex,
+    tenantId,
+    sessionKey,
+    agentName,
+    avatarId,
+    customAvatarUrl,
+    cleanOnOpen,
+    onScroll,
+    onWheel,
+    onTouchStart,
+    onTouchEnd,
+    onManualHistoryLoad,
+    onToggleCleanOnOpen,
+    onSelectSuggestion,
+    onOpenVideoStudio,
+}) => {
+    const { t } = useTranslation();
+
+    return (
+                <main
+                    ref={scrollRef}
+                    onScroll={onScroll}
+                    onWheel={onWheel}
+                    onTouchStart={onTouchStart}
+                    onTouchEnd={onTouchEnd}
+                    style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}
+                    className="px-6 py-8 space-y-8 scrollbar-hide relative"
+                >
+                    <ProactiveTray compact />
+                    {messages.length > 0 && hasMoreHistory && (
+                        <div className="flex justify-center pb-2">
+                            <HistoryLoadButton
+                                variant="top"
+                                isLoading={isLoadingHistory}
+                                remainingCount={nextHistoryBeforeIndex}
+                                onLoad={onManualHistoryLoad}
+                            />
+                        </div>
+                    )}
+                    <AnimatePresence initial={false}>
+                        {messages.length === 0 ? (
+                            <motion.div
+                                key="empty-clean-state"
+                                initial={{ opacity: 0 }}
+                                animate={{ opacity: 1 }}
+                                className="h-full flex flex-col items-center justify-center gap-5 text-center px-4 max-w-xl mx-auto"
+                            >
+                                <AssistantAvatar
+                                    avatarId={avatarId}
+                                    customAvatarUrl={customAvatarUrl}
+                                    size="lg"
+                                />
+                                <div className="space-y-1.5">
+                                    <h2 className="text-lg sm:text-xl font-semibold text-white tracking-tight">
+                                        {t('chat_greeting', { name: agentName || 'Aegis' })}
+                                    </h2>
+                                    <p className="text-xs text-white/45">
+                                        {hasMoreHistory ? t('chat_clean_history_hint') : t('chat_empty_subtitle')}
+                                    </p>
+                                </div>
+                                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                                    {[
+                                        t('starter_reminder'),
+                                        t('starter_expense'),
+                                        t('starter_ideas'),
+                                    ].map((suggestion) => (
+                                        <button
+                                            key={suggestion}
+                                            type="button"
+                                            onClick={() => {
+                                                onSelectSuggestion(suggestion);
+                                            }}
+                                            className="px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-aegis-cyan/10 border border-white/10 hover:border-aegis-cyan/30 text-xs text-white/70 hover:text-aegis-cyan transition-all"
+                                        >
+                                            {suggestion}
+                                        </button>
+                                    ))}
+                                </div>
+                                {hasMoreHistory && (
+                                    <HistoryLoadButton
+                                        variant="empty"
+                                        isLoading={isLoadingHistory}
+                                        remainingCount={nextHistoryBeforeIndex}
+                                        onLoad={onManualHistoryLoad}
+                                    />
+                                )}
+                                <button
+                                    onClick={() => { void onToggleCleanOnOpen(); }}
+                                    className="text-[11px] font-mono text-white/30 hover:text-white/60 transition-colors"
+                                    title="Define si al abrir Aegis la vista inicia limpia ocultando mensajes anteriores"
+                                >
+                                    {cleanOnOpen ? t('clean_open_on') : t('clean_open_off')}
+                                </button>
+                            </motion.div>
+                        ) : (
+                            messages.map((msg, idx) => {
+                                const safeId =
+                                    typeof msg.id === 'string' && msg.id.length > 0
+                                        ? msg.id
+                                        : `recovered-${idx}-${msg.timestamp ?? idx}`;
+                                return (
+                                    <MessageItem
+                                        key={safeId}
+                                        message={msg.id === safeId ? msg : { ...msg, id: safeId }}
+                                        tenantId={tenantId}
+                                        sessionKey={sessionKey}
+                                        agentName={agentName}
+                                        avatarId={avatarId}
+                                        customAvatarUrl={customAvatarUrl}
+                                        skipInitialAnim={safeId.startsWith('hist-')}
+                                        onOpenVideoStudio={(pid) => {
+                                            onOpenVideoStudio(pid);
+                                        }}
+                                    />
+                                );
+                            })
+                        )}
+                    </AnimatePresence>
+                    <div className="h-12" />
+                </main>
+    );
+};

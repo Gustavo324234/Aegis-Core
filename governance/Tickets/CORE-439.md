@@ -1,7 +1,7 @@
 # CORE-439: Pipeline multimodal end-to-end para imágenes en Chat Web, App Móvil, WebSocket y CHAL (QA-21B)
 
 - **Tipo:** feat
-- **Estado:** 🚧 In Progress
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 66 — Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores
 - **Asignado a:** Kernel Engineer + Shell Engineer + AI Architect

@@ -1,7 +1,7 @@
 # CORE-437: OAuth unificado Web + App Móvil (PKCE) para Spotify y Google sin deadlocks (QA-18)
 
 - **Tipo:** feat
-- **Estado:** 🚧 In Progress
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 66 — Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores
 - **Asignado a:** Kernel Engineer + Shell Engineer

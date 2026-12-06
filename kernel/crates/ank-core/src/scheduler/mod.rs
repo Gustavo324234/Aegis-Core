@@ -15,38 +15,9 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot, RwLock};
 use tracing::{error, info, instrument, warn};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ModelPreference {
-    LocalOnly,
-    CloudOnly,
-    HybridSmart,
-}
-
-impl std::str::FromStr for ModelPreference {
-    type Err = ();
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "LocalOnly" => Ok(ModelPreference::LocalOnly),
-            "CloudOnly" => Ok(ModelPreference::CloudOnly),
-            "HybridSmart" => Ok(ModelPreference::HybridSmart),
-            _ => Ok(ModelPreference::HybridSmart), // Fallback sensible
-        }
-    }
-}
+pub use crate::pcb::ModelPreference;
 
 pub type SharedPCB = Arc<RwLock<PCB>>;
-
-impl ModelPreference {
-    /// Determina si la tarea es lo suficientemente compleja como para requerir
-    /// un Hardware Tier superior (> 1).
-    pub fn is_complex(&self) -> bool {
-        match self {
-            ModelPreference::CloudOnly => true,
-            ModelPreference::HybridSmart => true,
-            ModelPreference::LocalOnly => false,
-        }
-    }
-}
 
 impl PCB {
     pub fn mock(_pid: &str, priority: u32) -> Self {
