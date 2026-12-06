@@ -27,10 +27,11 @@
 | EPIC 61 | Sandbox Promotion, Security Hardening & SRE Maturation | ✅ Completa | 100% (13/13) |
 | EPIC 62 | Cognitive Efficiency, Adaptive Intelligence & 2026 Model Matrix | ✅ Completa | 100% (5/5) |
 | EPIC 63 | Hands-Free Voice Biometrics, Dynamic Wake-Word & Native Assistant | ✅ Completa | 100% (6/6) |
-| EPIC 64 | Directorio de Personas y Memoria Relacional | 🚧 En Curso | 50% (0/1 Done) |
-| EPIC 65 | Cierre de QA del Sandbox y App Móvil | 🚧 En Curso | 33% (3/9 Done) |
-| EPIC 66 | Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores | 🚧 En Curso | 0% (0/6 Done — PR #397 en main, pendiente cierre administrativo) |
-| EPIC 67 | Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos | 🚧 En Curso | 10% (1/10 Done — CORE-440 en PR #399) |
+| EPIC 64 | Directorio de Personas y Memoria Relacional | 🚧 En Curso | 50% (0/1 Done — código en main PR #392, pendiente QA en vivo) |
+| EPIC 65 | Cierre de QA del Sandbox y App Móvil | 🚧 En Curso | 25% (3/12 Done — código en main PRs #392/#395, pendiente QA celular/UAC) |
+| EPIC 66 | Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores | ✅ Completa | 100% (6/6 — PR #397) |
+| EPIC 67 | Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos | ✅ Completa | 100% (11/11 — PRs #399, #401, #403) |
+| EPIC 68 | Modularización Quirúrgica y Salud del Código | ✅ Completa | 100% (6/6 Done) |
 
 ## EPIC 49 — Cognitive Loop
 
@@ -378,12 +379,12 @@
 
 | ID | Tipo | Título | Estado | Prioridad | Asignado a |
 |---|---|---|---|---|---|
-| CORE-434 | fix | Pulido responsive móvil, accesibilidad e i18n en `LoginScreen` (QA-16, QA-17) | 🚧 In Progress | Media | Shell Engineer |
-| CORE-435 | fix | Resiliencia de supervisores: failover en `iteration >= 1`, fast-fail 503 en Antigravity SDK y cancelación de hijos (QA-20) | 🚧 In Progress | Alta | Kernel Engineer + AI Architect |
-| CORE-436 | feat | Inspección read-only de repositorios GitHub sin `git clone` intrusivo y límite de `role` en `spawn_agent` (QA-19) | 🚧 In Progress | Alta | Kernel Engineer + AI Architect |
-| CORE-437 | feat | OAuth unificado Web + App Móvil (PKCE) para Spotify y Google sin deadlocks (QA-18) | 🚧 In Progress | Alta | Kernel Engineer + Shell Engineer |
-| CORE-438 | feat | Catálogo 2026 con `supports_vision`, autodetección de tier Paid/Free y priorización de modelos conversacionales potentes (QA-21A) | 🚧 In Progress | Alta | Kernel Engineer + AI Architect + Shell Engineer |
-| CORE-439 | feat | Pipeline multimodal end-to-end para imágenes en Chat Web, App Móvil, WebSocket y CHAL (QA-21B) | 🚧 In Progress | Alta | Kernel Engineer + Shell Engineer + AI Architect |
+| CORE-434 | fix | Pulido responsive móvil, accesibilidad e i18n en `LoginScreen` (QA-16, QA-17) | ✅ Done | Media | Shell Engineer |
+| CORE-435 | fix | Resiliencia de supervisores: failover en `iteration >= 1`, fast-fail 503 en Antigravity SDK y cancelación de hijos (QA-20) | ✅ Done | Alta | Kernel Engineer + AI Architect |
+| CORE-436 | feat | Inspección read-only de repositorios GitHub sin `git clone` intrusivo y límite de `role` en `spawn_agent` (QA-19) | ✅ Done | Alta | Kernel Engineer + AI Architect |
+| CORE-437 | feat | OAuth unificado Web + App Móvil (PKCE) para Spotify y Google sin deadlocks (QA-18) | ✅ Done | Alta | Kernel Engineer + Shell Engineer |
+| CORE-438 | feat | Catálogo 2026 con `supports_vision`, autodetección de tier Paid/Free y priorización de modelos conversacionales potentes (QA-21A) | ✅ Done | Alta | Kernel Engineer + AI Architect + Shell Engineer |
+| CORE-439 | feat | Pipeline multimodal end-to-end para imágenes en Chat Web, App Móvil, WebSocket y CHAL (QA-21B) | ✅ Done | Alta | Kernel Engineer + Shell Engineer + AI Architect |
 
 ## EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos
 
@@ -400,6 +401,17 @@
 | CORE-448 | feat | UI del Navegador Integrado en *Split-Screen* junto al chat, miniatura en vivo, inspector y botón *Tomar control* | ✅ Done | Alta | Shell Engineer |
 | CORE-449 | feat | Paneles Dinámicos declarativos creados por chat en Dashboard (unificado con `CORE-379-p5`) y suite QA E2E de EPIC 67 | ✅ Done | Media | Shell Engineer + Kernel Engineer |
 | CORE-450 | fix | Endurecimiento de seguridad SSRF/file://, ejecución integral de Action Cards, poller 24/7 Telegram y multi-tab CDP | ✅ Done | Alta | Kernel Engineer + Shell Engineer |
+
+## EPIC 68 — Modularización Quirúrgica y Salud del Código
+
+| ID | Tipo | Título | Estado | Prioridad | Asignado a |
+|---|---|---|---|---|---|
+| CORE-451 | chore | Cierre administrativo de EPIC 66/67 y guardián automático de tamaño (`tools/check_file_sizes.py`) | ✅ Done | Alta | Arquitecto IA |
+| CORE-452 | refactor | Partición por dominio de `enclave/mod.rs` (`5,843` LOC → submódulos `TenantDB`) | ✅ Done | Alta | Kernel Engineer |
+| CORE-453 | refactor | Partición de `chal/tool_handlers.rs` (`3,514` LOC) y adelgazamiento de `chal/mod.rs` (`2,809` LOC) | ✅ Done | Alta | Kernel Engineer |
+| CORE-454 | refactor | Limpieza de `router/mod.rs`, `agents/orchestrator.rs`, `video_studio/providers.rs` y ruptura de ciclos con `pcb.rs` | ✅ Done | Media | Kernel Engineer + AI Architect |
+| CORE-455 | refactor | Modularización de rutas pesadas en `ank-http` (`siren_api`, `ws/chat`, `personal`, `oauth_api`) | ✅ Done | Alta | Kernel Engineer |
+| CORE-456 | refactor | Modularización de componentes monolíticos en `shell/ui` (`SettingsPanel`, `VideoStudioPanel`, `ConnectedAccountsTab`, `ChatTerminal`) | ✅ Done | Media | Shell Engineer |
 
 ## Governance & Tooling
 

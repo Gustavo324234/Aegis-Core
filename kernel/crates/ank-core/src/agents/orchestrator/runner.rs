@@ -1,0 +1,639 @@
+use super::{sanitize_role_label, AgentOrchestrator};
+use crate::agents::event::AgentEvent;
+use crate::agents::message::{AgentContext, AgentMessage, AgentResult, ReportStatus};
+use crate::agents::node::{AgentId, AgentRole, AgentState};
+use crate::agents::tool_registry::{ProviderKind, ToolRegistry};
+use crate::agents::tree::AgentTree;
+use crate::pcb::{ModelPreference, TaskType};
+use crate::router::CognitiveRouter;
+use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::sync::{mpsc, RwLock};
+use tracing::{error, info, warn};
+
+impl AgentOrchestrator {
+    /// Lanza el run loop del agente. El caller debe haber insertado ya el `tx`
+    /// del canal en `self.channels` y pasarnos el `rx` correspondiente.
+    ///
+    /// CORE-FIX: La versión anterior usaba `try_write` con fallback silencioso
+    /// dentro de la función, lo que bajo contención perdía el insert y dejaba
+    /// al agente sin canal. Ahora la responsabilidad de publicar el canal queda
+    /// en el caller (que ya está en contexto async y puede usar `write().await`
+    /// sin perder la inserción).
+    pub(super) fn spawn_loop(
+        &self,
+        agent_id: AgentId,
+        rx: mpsc::Receiver<AgentMessage>,
+        parent_tx: Option<mpsc::Sender<AgentMessage>>,
+        cancel_token: tokio_util::sync::CancellationToken,
+    ) {
+        let tree_ref = Arc::clone(&self.tree);
+        let router_ref = Arc::clone(&self.router);
+        let channels_ref = Arc::clone(&self.channels);
+        let cancel_tokens_ref = Arc::clone(&self.cancel_tokens);
+        let hal_ref = Arc::clone(&self.hal);
+        let agy_runner_ref = Arc::clone(&self.agy_runner);
+
+        tokio::spawn(async move {
+            Self::run_agent_loop(
+                agent_id,
+                tree_ref,
+                router_ref,
+                channels_ref,
+                rx,
+                parent_tx,
+                hal_ref,
+                cancel_token,
+                agy_runner_ref,
+            )
+            .await;
+            // CORE-FIX (A1): limpiar el token cuando el loop termina, sea por
+            // cancel, idle timeout, complete o channel close. Si no lo
+            // hiciéramos, `cancel_tokens` crecería indefinidamente.
+            cancel_tokens_ref.write().await.remove(&agent_id);
+        });
+    }
+
+    // CI clippy flags this at 8 args. The function is a long-lived tokio task
+    // body that owns its dependencies (tree, router, channels, hal, rx, ...)
+    // for the agent's whole lifetime — bundling them into a single struct
+    // would add a layer of indirection without simplifying any caller, since
+    // `spawn_loop` is the only caller and it constructs each Arc separately.
+    // Tagged with a comment + targeted allow rather than #[allow] at module
+    // level so future additions get re-questioned.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_agent_loop(
+        agent_id: AgentId,
+        tree: Arc<RwLock<AgentTree>>,
+        router: Arc<RwLock<CognitiveRouter>>,
+        channels: Arc<RwLock<HashMap<AgentId, mpsc::Sender<AgentMessage>>>>,
+        mut rx: mpsc::Receiver<AgentMessage>,
+        parent_tx: Option<mpsc::Sender<AgentMessage>>,
+        hal: Arc<crate::chal::CognitiveHAL>,
+        cancel_token: tokio_util::sync::CancellationToken,
+        agy_runner: Arc<crate::agents::antigravity_runner::AntigravityRunner>,
+    ) {
+        let (role_label, task_type, model_preference, node_tenant_id) = {
+            let t = tree.read().await;
+            if let Some(n) = t.get(&agent_id) {
+                let label = sanitize_role_label(n.role.display_name(), 64);
+                (label, n.task_type, n.model_preference, n.tenant_id.clone())
+            } else {
+                (
+                    "UNKNOWN".to_string(),
+                    TaskType::Chat,
+                    ModelPreference::HybridSmart,
+                    String::new(),
+                )
+            }
+        };
+
+        // Must exceed ask_user's 600s pause (chal::ask_user) so a supervisor
+        // blocked waiting for the user isn't reaped mid-question. The WaitingUser
+        // guard in the timeout arm below is the primary protection; this margin
+        // is belt-and-suspenders.
+        const AGENT_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
+        let mut synthesis_done = false; // CORE-288: flag anti-síntesis múltiple
+
+        loop {
+            let msg = tokio::select! {
+                msg = rx.recv() => {
+                    match msg {
+                        Some(m) => m,
+                        None => {
+                            info!("[{}] Channel closed, loop exiting.", role_label);
+                            break;
+                        }
+                    }
+                }
+                _ = tokio::time::sleep(AGENT_IDLE_TIMEOUT) => {
+                    // Don't reap a supervisor that's blocked on ask_user waiting
+                    // for the user's answer — that pause is legitimate and can
+                    // outlast an idle window. ask_user has its own 600s timeout
+                    // that moves the node back to Running, after which a truly
+                    // idle agent gets reaped on the next pass.
+                    let waiting_user = {
+                        let t = tree.read().await;
+                        t.get(&agent_id)
+                            .map(|n| matches!(n.state, AgentState::WaitingUser))
+                            .unwrap_or(false)
+                    };
+                    if waiting_user {
+                        continue;
+                    }
+                    warn!(
+                        agent = %agent_id,
+                        "[{}] Idle timeout after {}s — self-terminating.",
+                        role_label,
+                        AGENT_IDLE_TIMEOUT.as_secs()
+                    );
+                    {
+                        let mut t = tree.write().await;
+                        if let Some(n) = t.get_mut(&agent_id) {
+                            if matches!(n.state, AgentState::Idle | AgentState::Running | AgentState::WaitingReport) {
+                                n.set_state(AgentState::Failed {
+                                    reason: "Idle timeout — no activity".to_string(),
+                                });
+                            }
+                        }
+                    }
+                    channels.write().await.remove(&agent_id);
+                    break;
+                }
+                // CORE-FIX (A1): listen for the cancellation token. Wakes the
+                // loop immediately when cancel_tenant_agents() (or cancel_agent)
+                // fires, even mid-Dispatch — instead of waiting up to 5 minutes
+                // for the idle timeout. Mark the node Failed{reason=Cancelled}
+                // so the parent supervisor sees this child died deliberately.
+                _ = cancel_token.cancelled() => {
+                    warn!(
+                        agent = %agent_id,
+                        "[{}] Cancelled by orchestrator — exiting loop.",
+                        role_label
+                    );
+                    {
+                        let mut t = tree.write().await;
+                        if let Some(n) = t.get_mut(&agent_id) {
+                            if !matches!(n.state, AgentState::Complete | AgentState::Failed { .. }) {
+                                n.set_state(AgentState::Failed {
+                                    reason: "Cancelled".to_string(),
+                                });
+                            }
+                        }
+                    }
+                    channels.write().await.remove(&agent_id);
+                    break;
+                }
+            };
+
+            match msg {
+                AgentMessage::Dispatch {
+                    task_description,
+                    context,
+                    ..
+                } => {
+                    // CORE-288: ignorar Dispatch tardío si ya completamos con síntesis
+                    {
+                        let state = tree.read().await.get(&agent_id).map(|n| n.state.clone());
+                        if matches!(state, Some(AgentState::Complete)) && synthesis_done {
+                            continue;
+                        }
+                    }
+                    // CORE-FIX: cap at a char boundary (not byte) and append an
+                    // ellipsis when truncated. The old `[..min(80)]` could panic
+                    // on multi-byte UTF-8 and silently dropped the tail — an
+                    // 80-char task that ended in a repo URL logged without it,
+                    // which led to a misdiagnosis that the URL was being lost in
+                    // dispatch (it wasn't — only the log was truncated).
+                    let preview: String = task_description.chars().take(160).collect();
+                    let suffix = if task_description.chars().count() > 160 {
+                        "…"
+                    } else {
+                        ""
+                    };
+                    info!(
+                        agent = %agent_id,
+                        "[{}] Dispatch: {}{}",
+                        role_label,
+                        preview,
+                        suffix
+                    );
+
+                    // Construir mensajes base del agente
+                    let (system_prompt, project_id_for_agy) = {
+                        let t = tree.read().await;
+                        let base = t
+                            .get(&agent_id)
+                            .map(|n| n.system_prompt.clone())
+                            .unwrap_or_default();
+                        let pid = t
+                            .get(&agent_id)
+                            .map(|n| n.project_id.clone())
+                            .unwrap_or_else(|| format!("agent-{}", agent_id));
+                        // CORE-281: Inyectar header [PROJECT] para ProjectSupervisor
+                        // para que nunca pregunte cuál es su proyecto.
+                        let prompt = if let Some(n) = t.get(&agent_id) {
+                            if let AgentRole::ProjectSupervisor { name: ps_name, .. } = &n.role {
+                                format!(
+                                    "[PROJECT]\nName: {}\nProject ID: {}\nYour role: ProjectSupervisor\n\
+                                     You are responsible for this specific project. Do not ask the user \
+                                     which project to work on — you already know it is '{}'.\n\n{}",
+                                    ps_name, n.project_id, ps_name, base
+                                )
+                            } else {
+                                base
+                            }
+                        } else {
+                            base
+                        };
+                        (prompt, pid)
+                    };
+
+                    let child_reports_text = context
+                        .child_reports
+                        .iter()
+                        .map(|r| format!("• {}: {}", r.role_description, r.summary))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+
+                    // CORE-384: Si AntigravityRunner está activo, delegar el turno al SDK oficial `google-antigravity`
+                    let mut agy_completed: Option<(String, String)> = None;
+                    if agy_runner.is_enabled() {
+                        let effective_task = if child_reports_text.is_empty() {
+                            task_description.clone()
+                        } else {
+                            format!(
+                                "[REPORTES DE SUBAGENTES]\n{}\n\n[TAREA]\n{}",
+                                child_reports_text, task_description
+                            )
+                        };
+                        let orch_opt = hal.agent_orchestrator.read().await.clone();
+                        match agy_runner
+                            .dispatch_turn(
+                                &project_id_for_agy,
+                                &system_prompt,
+                                &effective_task,
+                                |desc| {
+                                    if let Some(ref orch) = orch_opt {
+                                        orch.emit_event(AgentEvent::Activity {
+                                            agent_id,
+                                            description: desc,
+                                        });
+                                    }
+                                },
+                            )
+                            .await
+                        {
+                            Ok(agy_text) => {
+                                info!(
+                                    "[{}][CORE-384] Completado vía Google Antigravity SDK ({} chars)",
+                                    role_label,
+                                    agy_text.len()
+                                );
+                                agy_completed =
+                                    Some((agy_text, "google-antigravity-sdk".to_string()));
+                            }
+                            Err(agy_err) => {
+                                warn!(
+                                    "[{}][CORE-384] Antigravity SDK falló ({}), intentando fallback CMR...",
+                                    role_label, agy_err
+                                );
+                            }
+                        }
+                    }
+
+                    let (response, model_id_for_meta) = if let Some(done) = agy_completed {
+                        done
+                    } else {
+                        // CORE-208: CMR per-agent — usa task_type + model_preference del nodo
+                        let routing_result = {
+                            let r = router.read().await;
+                            let mut mock_pcb = crate::pcb::PCB::new(
+                                format!("agent_{}", agent_id),
+                                5,
+                                task_description.clone(),
+                            );
+                            mock_pcb.task_type = task_type;
+                            mock_pcb.model_pref = model_preference;
+                            mock_pcb.agent_id = Some(agent_id);
+                            if !node_tenant_id.is_empty() {
+                                mock_pcb.tenant_id = Some(node_tenant_id.clone());
+                            }
+                            r.decide(&mock_pcb).await
+                        };
+
+                        let decision = match routing_result {
+                            Ok(d) => {
+                                info!(
+                                    "[{}][CORE-208] → modelo: {} (task: {:?}, pref: {:?})",
+                                    role_label, d.model_id, task_type, model_preference
+                                );
+                                d
+                            }
+                            Err(e) => {
+                                warn!("[{}] CMR routing failed: {}", role_label, e);
+                                Self::fail_agent(agent_id, &e.to_string(), &tree, &parent_tx, &hal)
+                                    .await;
+                                return;
+                            }
+                        };
+
+                        let mut messages = vec![crate::chal::ChatMessage {
+                            role: crate::chal::ChatRole::System,
+                            content: Some(system_prompt),
+                            ..Default::default()
+                        }];
+                        if !child_reports_text.is_empty() {
+                            messages.push(crate::chal::ChatMessage {
+                                role: crate::chal::ChatRole::System,
+                                content: Some(format!(
+                                    "[REPORTES DE SUBAGENTES]\n{}",
+                                    child_reports_text
+                                )),
+                                ..Default::default()
+                            });
+                        }
+                        messages.push(crate::chal::ChatMessage {
+                            role: crate::chal::ChatRole::User,
+                            content: Some(task_description.clone()),
+                            ..Default::default()
+                        });
+
+                        let tools = {
+                            let t = tree.read().await;
+                            t.get(&agent_id).and_then(|n| {
+                                let provider = ProviderKind::from_string(&decision.provider);
+                                let defs = ToolRegistry::tools_for(&n.role, &provider);
+                                if defs.is_empty() {
+                                    None
+                                } else {
+                                    Some(defs)
+                                }
+                            })
+                        };
+
+                        let (text_tx, mut text_rx) = tokio::sync::mpsc::unbounded_channel::<
+                            Result<String, crate::chal::ExecutionError>,
+                        >();
+                        let hal_clone = Arc::clone(&hal);
+                        let model_id = decision.model_id.clone();
+
+                        let collect_task = tokio::spawn(async move {
+                            let mut full = String::new();
+                            while let Some(Ok(token)) = text_rx.recv().await {
+                                full.push_str(&token);
+                            }
+                            full
+                        });
+
+                        if let Err(e) = hal_clone
+                            .execute_agent_loop(decision, messages, tools, text_tx, agent_id)
+                            .await
+                        {
+                            warn!("[{}] LLM execution failed: {}", role_label, e);
+                            Self::fail_agent(agent_id, &e.to_string(), &tree, &parent_tx, &hal)
+                                .await;
+                            return;
+                        }
+
+                        (collect_task.await.unwrap_or_default(), model_id)
+                    };
+
+                    // CORE-FIX: Si el LLM llamó la tool `report` con status=error|blocked,
+                    // el handler en chal::execute_tool_call_internal ya invocó
+                    // orchestrator.handle_tool_call(Report{...}), que setea el state
+                    // (Complete/Failed) y el last_report en el nodo. NO sobrescribir.
+                    // Solo asumimos Complete en el happy path (LLM terminó sin tool report).
+                    let (final_state, terminal_report) = {
+                        let mut t = tree.write().await;
+                        if let Some(n) = t.get_mut(&agent_id) {
+                            let already_terminal =
+                                matches!(n.state, AgentState::Complete | AgentState::Failed { .. });
+                            if !already_terminal {
+                                n.set_state(AgentState::Complete);
+                            }
+                            if n.last_report.is_none() && !response.is_empty() {
+                                n.set_last_report(response.clone());
+                            }
+                            (n.state.clone(), n.last_report.clone().unwrap_or_default())
+                        } else {
+                            (AgentState::Complete, response.clone())
+                        }
+                    };
+
+                    // CORE-268: emitir SupervisorCompleted para supervisores
+                    {
+                        let is_supervisor = matches!(
+                            tree.read().await.get(&agent_id).map(|n| &n.role),
+                            Some(
+                                AgentRole::ProjectSupervisor { .. } | AgentRole::Supervisor { .. }
+                            )
+                        );
+                        if is_supervisor {
+                            let project_name = tree
+                                .read()
+                                .await
+                                .get(&agent_id)
+                                .map(|n| n.project_id.clone())
+                                .unwrap_or_default();
+                            let orch_opt = hal.agent_orchestrator.read().await.clone();
+                            if let Some(orch) = orch_opt {
+                                orch.emit_event(AgentEvent::SupervisorCompleted {
+                                    agent_id,
+                                    project_name,
+                                    summary: terminal_report.clone(),
+                                });
+                            }
+                        }
+                    }
+
+                    // Map AgentState → ReportStatus para que el padre se entere
+                    // si el hijo falló (antes era siempre Success aunque la tool
+                    // report dijera "blocked" o "error" — bug que ocultaba fallas).
+                    let report_status = match &final_state {
+                        AgentState::Failed { reason } => ReportStatus::Failure {
+                            reason: reason.clone(),
+                        },
+                        _ => ReportStatus::Success,
+                    };
+
+                    if let Some(ref ptx) = parent_tx {
+                        let report = AgentMessage::Report {
+                            from: agent_id,
+                            result: AgentResult {
+                                agent_id,
+                                role_description: role_label.clone(),
+                                summary: terminal_report,
+                                artifacts: Vec::new(),
+                                metadata: serde_json::json!({ "model_used": model_id_for_meta }),
+                            },
+                            status: report_status,
+                        };
+                        if let Err(e) = ptx.send(report).await {
+                            error!("[{}] Failed to report to parent: {}", role_label, e);
+                        }
+                    } else {
+                        // CORE-288: ProjectSupervisor (sin padre) debe terminar su loop tras Complete
+                        // para evitar loops de reportes huérfanos o síntesis recursivas redundantes.
+                        // El ChatAgent lo reactivará o creará uno nuevo haciendo el restore correspondiente.
+                        channels.write().await.remove(&agent_id);
+                        break;
+                    }
+                }
+
+                AgentMessage::Report {
+                    from,
+                    result,
+                    status,
+                } => {
+                    info!("[{}] Report from child {}: {:?}", role_label, from, status);
+                    {
+                        let mut t = tree.write().await;
+                        if let Some(n) = t.get_mut(&agent_id) {
+                            n.set_last_report(result.summary.clone());
+                        }
+                    }
+
+                    // Verificar si todos los hijos completaron
+                    let all_done = {
+                        let t = tree.read().await;
+                        t.get(&agent_id)
+                            .map(|n| {
+                                n.children.iter().all(|cid| {
+                                    t.get(cid)
+                                        .map(|c| {
+                                            matches!(
+                                                c.state,
+                                                AgentState::Complete | AgentState::Failed { .. }
+                                            )
+                                        })
+                                        .unwrap_or(true)
+                                })
+                            })
+                            .unwrap_or(false)
+                    };
+
+                    // CORE-288: solo sintetizar UNA vez — marcar antes de enviar
+                    if all_done && !synthesis_done {
+                        synthesis_done = true;
+
+                        let child_results = {
+                            let t = tree.read().await;
+                            t.get(&agent_id)
+                                .map(|n| {
+                                    n.children
+                                        .iter()
+                                        .filter_map(|cid| t.get(cid))
+                                        .map(|c| AgentResult {
+                                            agent_id: c.agent_id,
+                                            role_description: c.role.display_name().to_string(),
+                                            summary: c.last_report.clone().unwrap_or_default(),
+                                            artifacts: Vec::new(),
+                                            metadata: serde_json::Value::Null,
+                                        })
+                                        .collect::<Vec<_>>()
+                                })
+                                .unwrap_or_else(|| vec![result])
+                        };
+
+                        let synth = AgentMessage::Dispatch {
+                            task_description: "Synthesize all child reports.".to_string(),
+                            context: AgentContext {
+                                child_reports: child_results,
+                                relevant_files: Vec::new(),
+                                memory_snippets: Vec::new(),
+                                token_budget: 4096,
+                            },
+                            reply_to: agent_id,
+                            deadline_ms: None,
+                        };
+                        let self_tx = { channels.read().await.get(&agent_id).cloned() };
+                        if let Some(stx) = self_tx {
+                            let _ = stx.send(synth).await;
+                        }
+                    }
+                    // Si all_done && synthesis_done → ignorar silenciosamente
+                }
+
+                // Query: responder con información sin generar trabajo (ADR-CAA-003)
+                AgentMessage::Query {
+                    question,
+                    context_hint,
+                    reply_to,
+                    query_id,
+                } => {
+                    let q_preview: String = question.chars().take(60).collect();
+                    info!("[{}] Query received: {}", role_label, q_preview);
+
+                    // Si tiene hijos, delegar al hijo más adecuado según context_hint
+                    let children = {
+                        let t = tree.read().await;
+                        t.children(&agent_id)
+                            .iter()
+                            .map(|n| (n.agent_id, n.role.display_name().to_string()))
+                            .collect::<Vec<_>>()
+                    };
+
+                    if children.is_empty() {
+                        // Nodo hoja: responder directamente con last_report o indicación
+                        let answer = {
+                            let t = tree.read().await;
+                            t.get(&agent_id)
+                                .and_then(|n| n.last_report.clone())
+                                .unwrap_or_else(|| {
+                                    format!("Sin información disponible sobre: {}", question)
+                                })
+                        };
+                        let reply = AgentMessage::QueryReply {
+                            answer,
+                            query_id,
+                            from: agent_id,
+                        };
+                        let reply_tx = { channels.read().await.get(&reply_to).cloned() };
+                        if let Some(tx) = reply_tx {
+                            let _ = tx.send(reply).await;
+                        }
+                    } else {
+                        // Delegar al primer hijo relevante (o al que coincide con context_hint)
+                        let target = context_hint
+                            .as_deref()
+                            .and_then(|hint| {
+                                children
+                                    .iter()
+                                    .find(|(_, name)| {
+                                        name.to_lowercase().contains(&hint.to_lowercase())
+                                    })
+                                    .map(|(id, _)| *id)
+                            })
+                            .unwrap_or(children[0].0);
+
+                        let fwd = AgentMessage::Query {
+                            question,
+                            context_hint,
+                            reply_to: agent_id, // las respuestas suben a este nodo
+                            query_id,
+                        };
+                        let target_tx = { channels.read().await.get(&target).cloned() };
+                        if let Some(tx) = target_tx {
+                            let _ = tx.send(fwd).await;
+                        }
+                    }
+                }
+
+                // QueryReply: condensar y reenviar hacia arriba (ADR-CAA-011)
+                AgentMessage::QueryReply {
+                    answer,
+                    query_id,
+                    from: _,
+                } => {
+                    info!(
+                        "[{}] QueryReply for query {}: condensing.",
+                        role_label, query_id
+                    );
+                    // Condensar — en producción el LLM resumen; aquí pasamos tal cual hacia arriba
+                    if let Some(ref ptx) = parent_tx {
+                        let condensed = AgentMessage::QueryReply {
+                            answer,
+                            query_id,
+                            from: agent_id,
+                        };
+                        let _ = ptx.send(condensed).await;
+                    }
+                }
+
+                AgentMessage::Cancel { reason } => {
+                    warn!("[{}] Cancelled: {}", role_label, reason);
+                    {
+                        let mut t = tree.write().await;
+                        if let Some(n) = t.get_mut(&agent_id) {
+                            n.set_state(AgentState::Failed { reason });
+                        }
+                    }
+                    let mut ch = channels.write().await;
+                    ch.remove(&agent_id);
+                    return;
+                }
+            }
+        }
+    }
+}

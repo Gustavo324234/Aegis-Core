@@ -2,7 +2,7 @@
 
 - **Fecha:** 2026-12-03 (actualizada tras auditoría 2026-12-04)
 - **Autor:** Arquitecto IA
-- **Estado:** 🚧 En Curso (`1/10` Done — `CORE-440` fusionado en `main` vía PR `#399` `e0da802`; pendientes `CORE-441` a `CORE-449`)
+- **Estado:** ✅ Completa (11/11 Done — fusionada en main vía PRs #399, #401 y #403)
 - **Prerrequisito:** `EPIC 66` fusionada en `main` (`b206b77`, `#397`)
 
 ---
@@ -44,15 +44,16 @@ Transformar a Aegis OS de un asistente reactivo que espera prompts a **una perso
 | Ola | ID | Tipo | Título | Depende de | Estado |
 |---|---|---|---|---|---|
 | 1 | [CORE-440](./Tickets/CORE-440.md) | feat | Modo 24/7 en `MasterEnclave`, esquema proactivo/bóveda en `TenantDB` y ejecutor REST determinístico de `Action Cards` | — | ✅ Done (PR `#399`) |
-| 1 | [CORE-441](./Tickets/CORE-441.md) | feat | `ChronosDaemon` v2 real en `ank-server`, *Server Tick* autónomo de recordatorios y cascada cognitiva de 3 niveles | CORE-440 | 📥 Todo |
-| 1 | [CORE-442](./Tickets/CORE-442.md) | feat | Enrutador multicanal (`Web/App`, `WhatsApp`, `Telegram` nativo) y entrega orgánica de la cola *"lo que estaba por decir"* | CORE-440 | 📥 Todo |
-| 1 | [CORE-443](./Tickets/CORE-443.md) | feat | UI de `Proactive Action Cards` de 1 clic, ajustes 24/7 + Telegram y migración de confirmaciones de WhatsApp | CORE-440, CORE-442 | 📥 Todo |
-| 2 | [CORE-444](./Tickets/CORE-444.md) | feat | Sensores en tiempo real: webhook inbound de WhatsApp Bridge, sync de Google Calendar + Gmail OAuth y *Morning Pulse* | CORE-441, CORE-442 | 📥 Todo |
-| 2 | [CORE-445](./Tickets/CORE-445.md) | feat | App Android: `NotificationListenerService` nativo con *allowlist* anti-OTP y acciones rápidas hacia `ank-server` | CORE-440, CORE-442 | 📥 Todo |
-| 3 | [CORE-446](./Tickets/CORE-446.md) | feat | Motor del Navegador Integrado (`ank-core::browser`) vía Chromium CDP, perfil persistente por tenant, Hard Gate e inyección ciega | CORE-440 | 📥 Todo |
-| 3 | [CORE-447](./Tickets/CORE-447.md) | feat | `BrowserSpecialist`, snapshots compactos de accesibilidad (`[ref=N]`) y vigilancias web 24/7 (`manage_web_watcher`) | CORE-441, CORE-446 | 📥 Todo |
-| 3 | [CORE-448](./Tickets/CORE-448.md) | feat | UI del Navegador Integrado en *Split-Screen* junto al chat, miniatura en vivo, inspector y botón *Tomar control* | CORE-446, CORE-447 | 📥 Todo |
-| 4 | [CORE-449](./Tickets/CORE-449.md) | feat | Paneles Dinámicos declarativos creados por chat en Dashboard (unificado con `CORE-379-p5`) y suite QA E2E de EPIC 67 | CORE-443, CORE-448 | 📥 Todo |
+| 1 | [CORE-441](./Tickets/CORE-441.md) | feat | `ChronosDaemon` v2 real en `ank-server`, *Server Tick* autónomo de recordatorios y cascada cognitiva de 3 niveles | CORE-440 | ✅ Done |
+| 1 | [CORE-442](./Tickets/CORE-442.md) | feat | Enrutador multicanal (`Web/App`, `WhatsApp`, `Telegram` nativo) y entrega orgánica de la cola *"lo que estaba por decir"* | CORE-440 | ✅ Done |
+| 1 | [CORE-443](./Tickets/CORE-443.md) | feat | UI de `Proactive Action Cards` de 1 clic, ajustes 24/7 + Telegram y migración de confirmaciones de WhatsApp | CORE-440, CORE-442 | ✅ Done |
+| 2 | [CORE-444](./Tickets/CORE-444.md) | feat | Sensores en tiempo real: webhook inbound de WhatsApp Bridge, sync de Google Calendar + Gmail OAuth y *Morning Pulse* | CORE-441, CORE-442 | ✅ Done |
+| 2 | [CORE-445](./Tickets/CORE-445.md) | feat | App Android: `NotificationListenerService` nativo con *allowlist* anti-OTP y acciones rápidas hacia `ank-server` | CORE-440, CORE-442 | ✅ Done |
+| 3 | [CORE-446](./Tickets/CORE-446.md) | feat | Motor del Navegador Integrado (`ank-core::browser`) vía Chromium CDP, perfil persistente por tenant, Hard Gate e inyección ciega | CORE-440 | ✅ Done |
+| 3 | [CORE-447](./Tickets/CORE-447.md) | feat | `BrowserSpecialist`, snapshots compactos de accesibilidad (`[ref=N]`) y vigilancias web 24/7 (`manage_web_watcher`) | CORE-441, CORE-446 | ✅ Done |
+| 3 | [CORE-448](./Tickets/CORE-448.md) | feat | UI del Navegador Integrado en *Split-Screen* junto al chat, miniatura en vivo, inspector y botón *Tomar control* | CORE-446, CORE-447 | ✅ Done |
+| 4 | [CORE-449](./Tickets/CORE-449.md) | feat | Paneles Dinámicos declarativos creados por chat en Dashboard (unificado con `CORE-379-p5`) y suite QA E2E de EPIC 67 | CORE-443, CORE-448 | ✅ Done |
+| 4 | [CORE-450](./Tickets/CORE-450.md) | fix | Endurecimiento de seguridad SSRF/file://, ejecución integral de Action Cards, poller 24/7 Telegram y multi-tab CDP | CORE-449 | ✅ Done |
 
 ---
 

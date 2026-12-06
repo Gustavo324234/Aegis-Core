@@ -2,7 +2,7 @@
 
 - **Fecha:** 2026-12-01
 - **Autor:** Arquitecto IA
-- **Estado:** 🚧 En curso (`CORE-434` aplicado en UI; `CORE-435` a `CORE-439` planificados)
+- **Estado:** ✅ Completa (6/6 Done — fusionada en main vía PR #397, b206b77)
 - **Relación con EPIC 64/65:** Separada explícitamente para respetar el congelamiento de alcance de [EPIC_64_65_CIERRE.md](file:///e:/Aegis/Aegis-Core/governance/EPIC_64_65_CIERRE.md) y no bloquear su lote de validación.
 
 ---
@@ -30,12 +30,12 @@ Durante la sesión de QA en vivo sobre `:8090`, logs del sandbox (`server_consol
 
 | Fase | ID | Tipo | Título | Depende de | Estado |
 |---|---|---|---|---|---|
-| 1 | [CORE-434](file:///e:/Aegis/Aegis-Core/governance/Tickets/CORE-434.md) | fix | Pulido responsive móvil, accesibilidad e i18n en `LoginScreen` (QA-16, QA-17) | — | 🚧 In Progress |
-| 1 | [CORE-435](file:///e:/Aegis/Aegis-Core/governance/Tickets/CORE-435.md) | fix | Resiliencia de supervisores: failover en `iteration >= 1`, fast-fail 503 en Antigravity SDK y cancelación de hijos (QA-20) | — | 📥 Todo |
-| 1 | [CORE-436](file:///e:/Aegis/Aegis-Core/governance/Tickets/CORE-436.md) | feat | Inspección read-only de repositorios GitHub sin `git clone` intrusivo y límite de `role` en `spawn_agent` (QA-19) | — | 📥 Todo |
-| 1 | [CORE-437](file:///e:/Aegis/Aegis-Core/governance/Tickets/CORE-437.md) | feat | OAuth unificado Web + App Móvil (PKCE) para Spotify y Google sin deadlocks (QA-18) | — | 📥 Todo |
-| 2 | [CORE-438](file:///e:/Aegis/Aegis-Core/governance/Tickets/CORE-438.md) | feat | Catálogo 2026 con `supports_vision`, autodetección de tier Paid/Free y priorización de modelos conversacionales potentes (QA-21A) | — | 📥 Todo |
-| 2 | [CORE-439](file:///e:/Aegis/Aegis-Core/governance/Tickets/CORE-439.md) | feat | Pipeline multimodal end-to-end para imágenes en Chat Web, App Móvil, WebSocket y CHAL (QA-21B) | CORE-438 | 📥 Todo |
+| 1 | [CORE-434](file:///e:/Aegis/Aegis-Core/governance/Tickets/CORE-434.md) | fix | Pulido responsive móvil, accesibilidad e i18n en `LoginScreen` (QA-16, QA-17) | — | ✅ Done |
+| 1 | [CORE-435](file:///e:/Aegis/Aegis-Core/governance/Tickets/CORE-435.md) | fix | Resiliencia de supervisores: failover en `iteration >= 1`, fast-fail 503 en Antigravity SDK y cancelación de hijos (QA-20) | — | ✅ Done |
+| 1 | [CORE-436](file:///e:/Aegis/Aegis-Core/governance/Tickets/CORE-436.md) | feat | Inspección read-only de repositorios GitHub sin `git clone` intrusivo y límite de `role` en `spawn_agent` (QA-19) | — | ✅ Done |
+| 1 | [CORE-437](file:///e:/Aegis/Aegis-Core/governance/Tickets/CORE-437.md) | feat | OAuth unificado Web + App Móvil (PKCE) para Spotify y Google sin deadlocks (QA-18) | — | ✅ Done |
+| 2 | [CORE-438](file:///e:/Aegis/Aegis-Core/governance/Tickets/CORE-438.md) | feat | Catálogo 2026 con `supports_vision`, autodetección de tier Paid/Free y priorización de modelos conversacionales potentes (QA-21A) | — | ✅ Done |
+| 2 | [CORE-439](file:///e:/Aegis/Aegis-Core/governance/Tickets/CORE-439.md) | feat | Pipeline multimodal end-to-end para imágenes en Chat Web, App Móvil, WebSocket y CHAL (QA-21B) | CORE-438 | ✅ Done |
 
 ---
 

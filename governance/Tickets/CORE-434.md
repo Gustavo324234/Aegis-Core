@@ -1,7 +1,7 @@
 # CORE-434: Pulido responsive móvil, accesibilidad e i18n en `LoginScreen` (QA-16, QA-17)
 
 - **Tipo:** fix
-- **Estado:** 🚧 In Progress
+- **Estado:** ✅ Done
 - **Prioridad:** Media
 - **Épica:** EPIC 66 — Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores
 - **Asignado a:** Shell Engineer

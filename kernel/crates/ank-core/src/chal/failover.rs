@@ -1,5 +1,6 @@
 use super::sanitizer::{emit_stream_text_chunk, StreamTextSanitizer};
 use super::*;
+use tokio_stream::StreamExt;
 
 /// CORE-FIX (B): translate the raw `SystemError` we got from a failed provider
 /// call into a one-sentence user-facing description. The chat layer uses this
