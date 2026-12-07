@@ -45,12 +45,19 @@ npx expo prebuild --platform android
 
 Luego abrí **`app/android`** desde **Android Studio**, esperá Gradle Sync y ejecutá **Build → Build APK(s)** o **Run (`▶`)**.
 
-Para preparar un bundle `.aab` destinado a **Google Play Store** (sin `REQUEST_INSTALL_PACKAGES`):
+Para preparar un bundle `.aab` destinado a **Google Play Store** (sin `REQUEST_INSTALL_PACKAGES` ni `usesCleartextTraffic`):
 
 ```bash
 cd app
 PLAY_STORE_BUILD=1 npx expo prebuild --platform android
 ```
+
+## Aegis Fuera de Casa (`EPIC 69`): `wss://`, Push Zero-Knowledge y Offline-First
+
+- **Pairing Universal + Política HTTPS/WSS (`urlPolicy.ts`, `login.tsx`):** exige `https://`/`wss://` en todo host público (fuera de RFC1918) y mantiene perfil dual **Remoto ↔ LAN** intercambiable desde Settings.
+- **OAuth Unificado PKCE (`oauthService.ts`):** flujo único Google/Spotify vía `POST /api/oauth/:provider/start` (`client: "mobile"`) y bounce HTTPS stateless en el relay (`/oauth/callback/:provider`) con retorno `aegis://oauth-done`.
+- **Push 24/7 Zero-Knowledge (`notificationService.ts`, `proactive-cards.tsx`):** recibe wake-ups opacos (`event: "proactive_sync"`) cuando `GOOGLE_SERVICES_JSON_B64` está configurado en CI (degrada a WS + sync al volver si no hay Firebase), descarga propuestas directo por HTTPS desde `ank-server` y permite aprobar/posponer/descartar desde la notificación o la bandeja in-app.
+- **Cola Delta Offline-First (`offlineDb.ts`, `syncEngine.ts`):** almacena historial de chat, caché de `Action Cards` y cola FIFO `offline_outbox` en `expo-sqlite`, drenando cambios al reconectar con idempotencia (`client_msg_id`) y pull incremental (`GET /api/personal/sync/delta`).
 
 ## Development
 

@@ -8,6 +8,7 @@ use tracing::info;
 mod finance_reminders;
 mod kv_oauth;
 pub mod master;
+mod mobile_devices;
 mod panels;
 mod people;
 mod people_parsing;
@@ -517,7 +518,22 @@ impl TenantDB {
                 CREATE INDEX IF NOT EXISTS idx_proactive_proposals_status
                     ON proactive_proposals(status, snoozed_until, expires_at);
                 CREATE INDEX IF NOT EXISTS idx_proactive_outbox_status
-                    ON proactive_outbox(status, priority);",
+                    ON proactive_outbox(status, priority);
+
+                CREATE TABLE IF NOT EXISTS mobile_push_devices (
+                    device_id TEXT PRIMARY KEY,
+                    platform TEXT NOT NULL,
+                    push_token TEXT NOT NULL,
+                    app_version TEXT NOT NULL DEFAULT '',
+                    updated_at INTEGER NOT NULL,
+                    revoked_at INTEGER
+                );
+
+                CREATE TABLE IF NOT EXISTS chat_idempotency_keys (
+                    client_msg_id TEXT PRIMARY KEY,
+                    response_summary TEXT,
+                    created_at INTEGER NOT NULL
+                );",
             )
             .context("Failed to initialize EPIC 67 proactive tables")?;
 

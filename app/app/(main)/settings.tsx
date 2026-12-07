@@ -12,6 +12,7 @@ import { TRANSLATIONS, Language } from '@/constants/i18n';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as voiceService from '@/services/voiceService';
 import * as appUpdater from '@/services/appUpdater';
+import { drainOutboxAndPullDelta, useSyncStore } from '@/services/syncEngine';
 import {
   getAllowedNotificationPackages,
   openAndroidNotificationListenerSettings,
@@ -28,7 +29,18 @@ import {
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { logout, mode, serverUrl, tenantId, sessionKey } = useAuthStore();
+  const {
+    logout,
+    mode,
+    serverUrl,
+    remoteServerUrl,
+    localServerUrl,
+    serverProfile,
+    switchServerProfile,
+    tenantId,
+    sessionKey,
+  } = useAuthStore();
+  const { isOnline, isSyncing, pendingCount, lastSyncAtMs } = useSyncStore();
   const {
     selectedProviderId,
     selectedModel,
@@ -267,8 +279,38 @@ export default function SettingsScreen() {
           <Text style={styles.sectionTitle}>SATELLITE CONNECTION</Text>
         </View>
         <View style={styles.card}>
-          <Text style={styles.cardLabel}>CONNECTED TO</Text>
+          <Text style={styles.cardLabel}>CONNECTED TO ({serverProfile.toUpperCase()})</Text>
           <Text style={styles.serverValue}>{serverUrl || 'None'}</Text>
+
+          <View style={[styles.langGrid, { marginBottom: 12 }]}>
+            <TouchableOpacity
+              disabled={!remoteServerUrl}
+              style={[
+                styles.langBtn,
+                serverProfile === 'remote' && styles.langBtnActive,
+                !remoteServerUrl && { opacity: 0.4 },
+              ]}
+              onPress={() => void switchServerProfile('remote')}
+            >
+              <Text style={[styles.langText, serverProfile === 'remote' && styles.langTextActive]}>
+                REMOTO (WSS)
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              disabled={!localServerUrl}
+              style={[
+                styles.langBtn,
+                serverProfile === 'lan' && styles.langBtnActive,
+                !localServerUrl && { opacity: 0.4 },
+              ]}
+              onPress={() => void switchServerProfile('lan')}
+            >
+              <Text style={[styles.langText, serverProfile === 'lan' && styles.langTextActive]}>
+                LOCAL IP (LAN)
+              </Text>
+            </TouchableOpacity>
+          </View>
+
           <TouchableOpacity 
             style={styles.relinkBtn}
             onPress={() => {
@@ -279,6 +321,35 @@ export default function SettingsScreen() {
             }}
           >
             <Text style={styles.relinkBtnText}>RE-LINK VIA QR SCAN</Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>SINCRONIZACIÓN OFFLINE-FIRST</Text>
+        </View>
+        <View style={styles.card}>
+          <Text style={styles.cardLabel}>
+            ESTADO: {isOnline ? 'EN LÍNEA' : 'SIN CONEXIÓN'} · EN COLA: {pendingCount}
+          </Text>
+          <Text style={styles.personaPreview}>
+            {lastSyncAtMs
+              ? `Último sync: ${new Date(lastSyncAtMs).toLocaleTimeString()}`
+              : 'Sin sincronización reciente en esta sesión.'}
+          </Text>
+          <TouchableOpacity
+            disabled={isSyncing || !isOnline}
+            style={[styles.relinkBtn, { marginTop: 10 }, (isSyncing || !isOnline) && { opacity: 0.5 }]}
+            onPress={() => void drainOutboxAndPullDelta({ serverUrl, tenantId, sessionKey })}
+          >
+            <Text style={styles.relinkBtnText}>
+              {isSyncing ? 'SINCRONIZANDO...' : 'SINCRONIZAR AHORA'}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.relinkBtn, { marginTop: 8 }]}
+            onPress={() => router.push('/(main)/proactive-cards')}
+          >
+            <Text style={styles.relinkBtnText}>BANDEJA DE ACTION CARDS</Text>
           </TouchableOpacity>
         </View>
 

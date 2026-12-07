@@ -32,6 +32,7 @@
 | EPIC 66 | Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores | ✅ Completa | 100% (6/6 — PR #397) |
 | EPIC 67 | Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos | ✅ Completa | 100% (11/11 — PRs #399, #401, #403) |
 | EPIC 68 | Modularización Quirúrgica y Salud del Código | ✅ Completa | 100% (6/6 Done) |
+| EPIC 69 | Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First) | 🚧 En Curso | 88% (7/8) |
 
 ## EPIC 49 — Cognitive Loop
 
@@ -251,7 +252,6 @@
 | CORE-377-p5 | feat | Integración del Protocolo MCP (Model Context Protocol) (Fase 5) | ✅ Done | Alta | Kernel Engineer |
 | CORE-378-p5 | feat | Motor de Memoria Semántica y RAG Local Embebido (Fase 5) | ✅ Done | Media | Kernel Engineer |
 | CORE-379-p5 | feat | Modernización de Interfaz Web (UI/UX) y Generative Artifacts (Fase 5) | ✅ Done | Media | Shell Engineer |
-| CORE-432 | feat | Relay público `wss://` de Aegis Connect | 📥 Todo | Alta | DevOps + Kernel Engineer + Shell Engineer |
 
 ## EPIC 55 — Mobile App (Orion ID & Web Redirection)
 
@@ -413,6 +413,19 @@
 | CORE-455 | refactor | Modularización de rutas pesadas en `ank-http` (`siren_api`, `ws/chat`, `personal`, `oauth_api`) | ✅ Done | Alta | Kernel Engineer |
 | CORE-456 | refactor | Modularización de componentes monolíticos en `shell/ui` (`SettingsPanel`, `VideoStudioPanel`, `ConnectedAccountsTab`, `ChatTerminal`) | ✅ Done | Media | Shell Engineer |
 
+## EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)
+
+| ID | Tipo | Título | Estado | Prioridad | Asignado a |
+|---|---|---|---|---|---|
+| CORE-432 | feat | Publicación del relay público `wss://` en Hostinger VPS (Caddy + TLS), empaquetado CI y validación 4G/5G | ✅ Done | Crítica | DevOps + Kernel Engineer |
+| CORE-460 | feat | Protocolo de Túnel v2: multiplexado WebSocket en `aegis-connect-relay` + `TunnelClient` y URL pública dinámica | ✅ Done | Crítica | Kernel Engineer |
+| CORE-461 | feat | App móvil: pairing QR universal, política HTTPS/WSS estricta y perfil dual Remoto/LAN | ✅ Done | Alta | Shell Engineer |
+| CORE-462 | feat | Canal push 24/7 zero-knowledge (`mobile_push`): `TenantDB`, `ProactiveOutboxRouter` y `/push/wake` FCM en el relay | ✅ Done | Crítica | Kernel Engineer |
+| CORE-463 | feat | App Android: recepción push wake-up, descarga HTTPS de `Action Cards`, botones nativos y bandeja in-app | ✅ Done | Alta | Shell Engineer |
+| CORE-464 | feat | OAuth móvil unificado sobre HTTPS: bounce stateless `/oauth/callback/:provider` en el relay + PKCE `ank-server` | ✅ Done | Alta | Kernel Engineer + Shell Engineer |
+| CORE-465 | feat | App móvil offline-first (`expo-sqlite`): cola delta FIFO y sync incremental idempotente en `ank-http` | ✅ Done | Crítica | Shell Engineer + Kernel Engineer |
+| CORE-466 | test | Suite QA E2E "Fuera de Casa", telemetría de túnel/sync, docs y reconciliación de `CORE-424`/`CORE-425` | 🚧 In Progress | Alta | Kernel Engineer + Shell Engineer + DevOps |
+
 ## Governance & Tooling
 
 | ID | Tipo | Título | Estado | Prioridad | Asignado a |
@@ -422,7 +435,7 @@
 | CORE-419 | feat | Cuenta Owner Unificada, Bootstrap Local Cero-Token, CHAL Guard y Cierre QA Sandbox | ✅ Done | Crítica | Kernel Engineer + Shell Engineer + DevOps |
 | CORE-457 | fix | Installer: resolución real del canal stable y `latest` de GitHub | 🚧 In Progress | Crítica | DevOps Engineer |
 | CORE-458 | fix | Actualizar wasmtime 36.0.23 → 36.0.24 (RUSTSEC-2026-06xx) | 🚧 In Progress | Crítica | Kernel Engineer |
-| CORE-459 | fix | Build Linux contra baseline glibc 2.35 (Ubuntu 22.04) y guardas de ejecución | 🚧 In Progress | Crítica | DevOps Engineer |
+| CORE-459 | fix | Linux x86_64 compilado contra un baseline de glibc compatible | 🚧 In Progress | Crítica | DevOps Engineer |
 
 ---
 

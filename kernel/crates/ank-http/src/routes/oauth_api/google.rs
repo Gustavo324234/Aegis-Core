@@ -1,5 +1,6 @@
 use super::{
-    infer_redirect_uri, now_epoch, render_callback_html, PendingOAuthFlow, OAUTH_FLOW_TTL_SECS,
+    now_epoch, render_callback_for_flow, render_callback_html, resolve_oauth_redirect_and_state,
+    PendingOAuthFlow, OAUTH_FLOW_TTL_SECS,
 };
 use crate::citadel::CitadelAuthenticated;
 use crate::error::AegisHttpError;
@@ -35,6 +36,8 @@ pub struct GoogleStartBody {
     pub(super) include_extra_scopes: bool,
     #[serde(default)]
     pub(super) include_gmail: bool,
+    #[serde(default)]
+    pub(super) client: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -115,7 +118,22 @@ pub async fn start_google_oauth(
         )
     })?;
 
-    let redirect_uri = infer_redirect_uri(&headers, creds.redirect_uri, body.redirect_uri);
+    let tunnel_url = state.tunnel_url.read().await.clone();
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let (redirect_uri, oauth_state) = resolve_oauth_redirect_and_state(
+        tunnel_url.as_deref(),
+        &headers,
+        creds.redirect_uri,
+        body.redirect_uri,
+        "google",
+        &auth.tenant_id,
+        &nonce,
+    );
+    let client_mode = if body.client.as_deref() == Some("mobile") {
+        "mobile".to_string()
+    } else {
+        "web".to_string()
+    };
     let mut scopes = vec![
         "https://www.googleapis.com/auth/calendar",
         "https://www.googleapis.com/auth/userinfo.email",
@@ -139,7 +157,6 @@ pub async fn start_google_oauth(
     );
     let challenge_hash = Sha256::digest(code_verifier.as_bytes());
     let code_challenge = URL_SAFE_NO_PAD.encode(challenge_hash);
-    let oauth_state = uuid::Uuid::new_v4().simple().to_string();
 
     let now = now_epoch();
     state
@@ -154,6 +171,7 @@ pub async fn start_google_oauth(
             redirect_uri: redirect_uri.clone(),
             client_id: client_id.clone(),
             client_secret: creds.client_secret,
+            client_mode,
             created_at: now,
         },
     );
@@ -386,6 +404,13 @@ pub async fn google_oauth_callback(
 
     (
         StatusCode::OK,
-        render_callback_html(true, "Google Calendar conectado", &msg, email.as_deref()),
+        render_callback_for_flow(
+            &flow.client_mode,
+            "google",
+            true,
+            "Google Calendar conectado",
+            &msg,
+            email.as_deref(),
+        ),
     )
 }

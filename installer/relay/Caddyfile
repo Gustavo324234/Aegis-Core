@@ -1,0 +1,11 @@
+# Reverse proxy TLS automático para Aegis Connect Relay (Hostinger VPS / BYO)
+# Reemplazar {$AEGIS_RELAY_DOMAIN} o exportar la variable antes de iniciar Caddy.
+{$AEGIS_RELAY_DOMAIN:connect.example.com} {
+    encode gzip zstd
+
+    # Deshabilitar buffering en streaming y soportar WebSockets persistentes (/ws/connect y /u/<tenant>/*)
+    reverse_proxy 127.0.0.1:8083 {
+        flush_interval -1
+        header_up X-Real-IP {remote_host}
+    }
+}

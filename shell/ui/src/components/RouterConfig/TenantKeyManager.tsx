@@ -493,7 +493,7 @@ const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string; initial
                 setOrionStatus(configData.orion_id_token_status || null);
             }
 
-            const statusRes = await fetch('/api/status', {
+            const statusRes = await fetch('/api/system/connection-info', {
                 headers: {
                     'x-citadel-tenant': tenantId,
                     'x-citadel-key': sessionKey
@@ -501,7 +501,9 @@ const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string; initial
             });
             if (statusRes.ok) {
                 const statusData = await statusRes.json();
-                setTunnelUrl(statusData.tunnel_url || null);
+                setTunnelUrl(
+                    statusData.tunnel_status === 'active' && statusData.tunnel_url ? statusData.tunnel_url : null
+                );
             }
         } catch (err) {
             console.error('Error fetching Aegis Connect status:', err);
@@ -1007,23 +1009,23 @@ const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string; initial
                                     </label>
                                     <div className="flex gap-2">
                                         <div className="flex-1 bg-black/40 border border-white/10 rounded-xl py-2.5 px-4 text-xs font-mono text-aegis-cyan truncate select-all">
-                                            {tunnelUrl || `https://aegistest.orioncrea.com/u/${tenantId}`}
+                                            {tunnelUrl || 'Sin relay público activo'}
                                         </div>
                                         <button
                                             type="button"
-                                            onClick={() => {
-                                                navigator.clipboard.writeText(tunnelUrl || `https://aegistest.orioncrea.com/u/${tenantId}`);
-                                                alert('¡URL copiado al portapapeles!');
-                                            }}
-                                            className="px-4 border border-white/10 rounded-xl hover:bg-white/5 transition-colors text-[10px] font-mono text-white/60 hover:text-white uppercase tracking-wider font-bold"
+                                            disabled={!tunnelUrl}
+                                            onClick={() => { if (tunnelUrl) { navigator.clipboard.writeText(tunnelUrl); alert('¡URL copiado al portapapeles!'); } }}
+                                            className="px-4 border border-white/10 rounded-xl hover:bg-white/5 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-[10px] font-mono text-white/60 hover:text-white uppercase tracking-wider font-bold"
                                         >
                                             Copiar
                                         </button>
                                         <a
-                                            href={tunnelUrl || `https://aegistest.orioncrea.com/u/${tenantId}`}
-                                            target="_blank"
+                                            href={tunnelUrl || '#'}
+                                            target={tunnelUrl ? '_blank' : undefined}
                                             rel="noopener noreferrer"
-                                            className="px-4 bg-aegis-cyan/20 border border-aegis-cyan/30 rounded-xl hover:bg-aegis-cyan/30 transition-colors text-[10px] font-mono text-aegis-cyan uppercase tracking-wider font-bold flex items-center justify-center"
+                                            onClick={(e) => { if (!tunnelUrl) e.preventDefault(); }}
+                                            aria-disabled={!tunnelUrl}
+                                            className={`px-4 bg-aegis-cyan/20 border border-aegis-cyan/30 rounded-xl transition-colors text-[10px] font-mono text-aegis-cyan uppercase tracking-wider font-bold flex items-center justify-center ${tunnelUrl ? 'hover:bg-aegis-cyan/30' : 'opacity-40 pointer-events-none'}`}
                                         >
                                             Acceder
                                         </a>

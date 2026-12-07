@@ -16,55 +16,26 @@ import { useRouter } from 'expo-router';
 import { useAuthStore } from '@/stores/authStore';
 import * as bffClient from '@/services/bffClient';
 import * as secureStorage from '@/services/secureStorage';
+import {
+  assertSafeServerUrl,
+  extractTenantFromUrlPath,
+  isLoopbackHost,
+  isPrivateLanHost,
+  stripSecretsFromScannedUrl,
+} from '@/services/urlPolicy';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
 
-type LoginType = 'orion' | 'local';
-
-// CORE-424: 127.0.0.1 en el celular es el propio teléfono, nunca el servidor Aegis.
-const isLoopbackHost = (rawHost: string): boolean => {
-  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, '');
-  return (
-    host === 'localhost' ||
-    host === '::1' ||
-    host === '0.0.0.0' ||
-    /^127\.\d+\.\d+\.\d+$/.test(host)
-  );
-};
-
-// CORE-424: conservar la ruta (/u/<tenant>) y los parámetros del QR. El token de
-// setup se usa como password, no se propaga en la URL base de las API calls.
-const scannedBaseUrl = (url: URL): string => {
-  const base = new URL(url.toString());
-  base.hash = '';
-  base.searchParams.delete('setup_token');
-  base.searchParams.delete('token');
-  const path = base.pathname.replace(/\/+$/, '');
-  return `${base.protocol}//${base.host}${path}${base.search}`;
-};
-
-const fallbackToLocalAlert = (message: string, onFallback: () => void) => {
-  Alert.alert('Sin acceso remoto', message, [
-    { text: 'Entendido', style: 'cancel' },
-    { text: 'Ir a LOCAL IP', onPress: onFallback },
-  ]);
-};
+type LoginTab = 'remote' | 'local';
 
 export default function LoginScreen() {
   const router = useRouter();
   const { loginSuccess } = useAuthStore();
 
-  const [loginType, setLoginType] = useState<LoginType>('orion');
-  const [orionId, setOrionId] = useState('');
-  // URL remota escaneada: se usa tal cual (con /u/<tenant> y query), sin
-  // reconstruir dominios Orion que puedan no existir.
-  const [scannedServerUrl, setScannedServerUrl] = useState<string | null>(null);
-  
-  // Local Satellite state
-  const [serverUrl, setServerUrl] = useState('http://');
-  const [email, setEmail] = useState('');
-  
-  // Shared state
+  const [loginTab, setLoginTab] = useState<LoginTab>('remote');
+  const [remoteUrl, setRemoteUrl] = useState('https://');
+  const [localUrl, setLocalUrl] = useState('http://');
+  const [tenantInput, setTenantInput] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -72,75 +43,90 @@ export default function LoginScreen() {
   const [showScanner, setShowScanner] = useState(false);
 
   useEffect(() => {
-    // Load last used server URL
-    secureStorage.getServerUrl().then((url) => {
-      if (!url) return;
-      if (url.includes('.orioncrea.com')) {
-        setLoginType('orion');
-        setScannedServerUrl(url);
-        const cleanHost = url.split('://').pop()?.split('/')[0].split('.')[0] || '';
-        setOrionId(cleanHost);
-      } else {
-        setLoginType('local');
-        setServerUrl(url);
+    Promise.all([
+      secureStorage.getServerUrl(),
+      secureStorage.getRemoteServerUrl(),
+      secureStorage.getLocalServerUrl(),
+      secureStorage.getTenantId(),
+    ]).then(([active, savedRemote, savedLocal, savedTenant]) => {
+      if (savedRemote) setRemoteUrl(savedRemote);
+      if (savedLocal) setLocalUrl(savedLocal);
+      if (savedTenant) setTenantInput(savedTenant);
+      if (active) {
+        try {
+          const parsed = new URL(active);
+          if (isPrivateLanHost(parsed.hostname)) {
+            setLoginTab('local');
+            setLocalUrl(active);
+          } else {
+            setLoginTab('remote');
+            setRemoteUrl(active);
+          }
+        } catch {
+          // ignore invalid stored URL
+        }
       }
     });
   }, []);
 
-  const handleLogin = async () => {
-    let targetServerUrl = serverUrl.trim();
-    let targetEmail = email.trim();
+  const completeDualLogin = async (
+    targetUrl: string,
+    targetTenant: string,
+    passphrase: string,
+  ) => {
+    const safeUrl = assertSafeServerUrl(targetUrl, true);
+    const response = await bffClient.login(safeUrl, targetTenant, passphrase);
+    const info = await bffClient.fetchConnectionInfo(
+      safeUrl,
+      response.tenant_id,
+      response.session_key,
+    );
+    const discoveredRemote =
+      info?.tunnel_status === 'active' && info.tunnel_url ? info.tunnel_url : undefined;
+    const discoveredLocal = info?.local_url || undefined;
 
-    if (loginType === 'orion') {
-      if (!orionId.trim() && !scannedServerUrl) {
-        Alert.alert('Error', 'Please enter your Orion ID');
-        return;
-      }
-      // CORE-424: si vino del QR usamos esa URL exacta; no inventamos dominios.
-      targetServerUrl =
-        scannedServerUrl || `https://${orionId.trim().toLowerCase()}.aegis.orioncrea.com`;
-      targetEmail = 'admin';
-    }
+    await loginSuccess({
+      sessionKey: response.session_key,
+      tenantId: response.tenant_id,
+      serverUrl: safeUrl,
+      remoteServerUrl: discoveredRemote ?? (!isPrivateLanHost(new URL(safeUrl).hostname) ? safeUrl : undefined),
+      localServerUrl: discoveredLocal ?? (isPrivateLanHost(new URL(safeUrl).hostname) ? safeUrl : undefined),
+    });
+
+    router.replace('/(main)/chat');
+  };
+
+  const handleLogin = async () => {
+    const rawTarget = (loginTab === 'remote' ? remoteUrl : localUrl).trim();
+    const derivedTenant = tenantInput.trim() || extractTenantFromUrlPath(rawTarget) || '';
 
     if (
-      targetServerUrl === 'http://' ||
-      targetServerUrl === 'https://' ||
-      !targetServerUrl ||
-      !targetEmail ||
+      !rawTarget ||
+      rawTarget === 'http://' ||
+      rawTarget === 'https://' ||
+      !derivedTenant ||
       !password
     ) {
-      Alert.alert('Error', 'Please fill in all fields');
+      Alert.alert('Error', 'Completá la URL del servidor, el Tenant ID y la contraseña.');
       return;
     }
 
     setIsLoading(true);
     try {
-      const response = await bffClient.login(targetServerUrl, targetEmail, password);
-      
-      await loginSuccess({
-        sessionKey: response.session_key,
-        tenantId: response.tenant_id,
-        serverUrl: targetServerUrl,
-      });
-
-      router.replace('/(main)/chat');
+      await completeDualLogin(rawTarget, derivedTenant, password);
     } catch (error: any) {
-      console.error('Login error:', error);
-      const detail = error?.message || 'Unknown error';
-      const message = detail === 'AUTH_FAILURE' ? 'Invalid credentials' : detail;
-      if (loginType === 'orion') {
-        fallbackToLocalAlert(
-          `${message}\n\nEl host Orion no responde o no es un relay público verificado. No se generó ningún dominio nuevo.\n\nUsá LOCAL IP con la dirección http://<IP-de-la-PC>:8090 en la misma Wi-Fi.`,
-          () => {
-            setLoginType('local');
-            setScannedServerUrl(null);
-          },
-        );
+      const detail = error?.message || 'Error desconocido';
+      const message = detail === 'AUTH_FAILURE' ? 'Credenciales inválidas' : detail;
+      if (loginTab === 'remote') {
+        Alert.alert('Sin acceso remoto', `${message}\n\nPodés reintentar o usar LOCAL IP en la misma Wi-Fi.`, [
+          { text: 'Entendido', style: 'cancel' },
+          { text: 'Ir a LOCAL IP', onPress: () => setLoginTab('local') },
+        ]);
       } else {
         const hint = /Network request failed|Failed to fetch/i.test(message)
-          ? '\n\nVerificá que el APK habilite HTTP claro, que el celular esté en la misma Wi-Fi y que /health cargue en el navegador del teléfono.'
+          ? '\n\nVerificá que el celular esté en la misma Wi-Fi y que /health cargue en el navegador del teléfono.'
           : '';
-        Alert.alert('Login Failed', `${message}${hint}`);
+        Alert.alert('Error de conexión', `${message}${hint}`);
       }
     } finally {
       setIsLoading(false);
@@ -151,7 +137,7 @@ export default function LoginScreen() {
     if (!permission?.granted) {
       const res = await requestPermission();
       if (!res.granted) {
-        Alert.alert('Permission required', 'Camera access is needed to scan the QR code');
+        Alert.alert('Permiso requerido', 'Necesitamos acceso a la cámara para escanear el QR.');
         return;
       }
     }
@@ -165,80 +151,53 @@ export default function LoginScreen() {
     try {
       url = new URL(data.trim());
     } catch {
-      Alert.alert('Invalid QR', 'The scanned code is not a valid URL');
+      Alert.alert('QR inválido', 'El código escaneado no contiene una URL válida.');
       return;
     }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      Alert.alert('Invalid QR', 'The scanned QR must be an http:// or https:// URL');
+      Alert.alert('QR inválido', 'El QR debe apuntar a una URL http:// o https://.');
       return;
     }
 
-    const host = url.hostname.toLowerCase();
-    const setupToken =
-      url.searchParams.get('setup_token') || url.searchParams.get('token') || '';
-    // CORE-424: conservar ruta (/u/<tenant>) y query; quitar sólo el token secreto.
-    const targetServer = scannedBaseUrl(url);
-    const pathTenant = url.pathname.match(/^\/u\/([^/]+)/)?.[1];
-    let targetEmail = '';
-    if (pathTenant) {
-      try {
-        targetEmail = decodeURIComponent(pathTenant);
-      } catch {
-        targetEmail = pathTenant;
-      }
-    }
-
-    if (isLoopbackHost(host)) {
-      setLoginType('local');
-      setServerUrl('');
-      setScannedServerUrl(null);
-      fallbackToLocalAlert(
-        `El QR apunta a ${host} (loopback): desde el celular esa dirección es el propio teléfono, no el servidor Aegis. Usá la IP LAN que muestra la web (por ejemplo http://192.168.1.8:8090) en la pestaña LOCAL IP.`,
-        () => setLoginType('local'),
+    if (isLoopbackHost(url.hostname)) {
+      setLoginTab('local');
+      Alert.alert(
+        'Dirección loopback detectada',
+        `El QR apunta a ${url.hostname}: en el celular esa IP es el propio teléfono. Usá el QR remoto https:// o la IP LAN en LOCAL IP.`,
       );
       return;
     }
 
-    if (host.endsWith('.orioncrea.com')) {
-      setLoginType('orion');
-      setOrionId(host.split('.')[0]);
-      setScannedServerUrl(targetServer);
-    } else {
-      setLoginType('local');
-      setServerUrl(targetServer);
-      setScannedServerUrl(null);
+    const setupToken = url.searchParams.get('setup_token') || url.searchParams.get('token') || '';
+    const cleanedUrl = stripSecretsFromScannedUrl(url);
+    let safeScannedUrl: string;
+    try {
+      safeScannedUrl = assertSafeServerUrl(cleanedUrl, true);
+    } catch (err: any) {
+      Alert.alert('URL rechazada', err?.message || 'URL insegura.');
+      return;
     }
-    setEmail(host.endsWith('.orioncrea.com') ? 'admin' : targetEmail);
+
+    const parsedSafe = new URL(safeScannedUrl);
+    const pathTenant = extractTenantFromUrlPath(safeScannedUrl) || url.searchParams.get('tenant') || '';
+    if (isPrivateLanHost(parsedSafe.hostname)) {
+      setLoginTab('local');
+      setLocalUrl(safeScannedUrl);
+    } else {
+      setLoginTab('remote');
+      setRemoteUrl(safeScannedUrl);
+    }
+    if (pathTenant) setTenantInput(pathTenant);
     if (setupToken) setPassword(setupToken);
 
-    if (setupToken) {
+    if (setupToken && pathTenant) {
       setIsLoading(true);
       try {
-        const loginEmail = host.endsWith('.orioncrea.com') ? 'admin' : targetEmail;
-        const response = await bffClient.login(targetServer, loginEmail, setupToken);
-        
-        await loginSuccess({
-          sessionKey: response.session_key,
-          tenantId: response.tenant_id,
-          serverUrl: targetServer,
-        });
-
-        router.replace('/(main)/chat');
+        await completeDualLogin(safeScannedUrl, pathTenant, setupToken);
       } catch (error: any) {
-        console.error('QR Auto-Login error:', error);
-        const detail = error?.message || 'Unknown error';
-        const message = detail === 'AUTH_FAILURE' ? 'Invalid QR token' : detail;
-        if (host.endsWith('.orioncrea.com')) {
-          fallbackToLocalAlert(
-            `${message}\n\nEl host Orion del QR no respondió; no hay un relay público verificado. Usá LOCAL IP con la IP de la PC en la misma Wi-Fi.`,
-            () => {
-              setLoginType('local');
-              setScannedServerUrl(null);
-            },
-          );
-        } else {
-          Alert.alert('Auto-Pairing Failed', message);
-        }
+        const detail = error?.message || 'Error desconocido';
+        const message = detail === 'AUTH_FAILURE' ? 'Token QR inválido o expirado' : detail;
+        Alert.alert('Error de auto-pairing', message);
       } finally {
         setIsLoading(false);
       }
@@ -260,92 +219,67 @@ export default function LoginScreen() {
           <Text style={styles.subtitle}>SATELLITE TERMINAL</Text>
         </View>
 
-        {/* Tab Selection */}
         <View style={styles.tabContainer}>
           <TouchableOpacity
-            style={[styles.tabButton, loginType === 'orion' && styles.tabButtonActive]}
-            onPress={() => setLoginType('orion')}
+            style={[styles.tabButton, loginTab === 'remote' && styles.tabButtonActive]}
+            onPress={() => setLoginTab('remote')}
           >
-            <Text style={[styles.tabText, loginType === 'orion' && styles.tabTextActive]}>AEGIS CONNECT</Text>
+            <Text style={[styles.tabText, loginTab === 'remote' && styles.tabTextActive]}>
+              AEGIS CONNECT (HTTPS)
+            </Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.tabButton, loginType === 'local' && styles.tabButtonActive]}
-            onPress={() => setLoginType('local')}
+            style={[styles.tabButton, loginTab === 'local' && styles.tabButtonActive]}
+            onPress={() => setLoginTab('local')}
           >
-            <Text style={[styles.tabText, loginType === 'local' && styles.tabTextActive]}>LOCAL IP</Text>
+            <Text style={[styles.tabText, loginTab === 'local' && styles.tabTextActive]}>
+              LOCAL IP (LAN)
+            </Text>
           </TouchableOpacity>
         </View>
 
         <View style={styles.form}>
-          <TouchableOpacity 
-            style={styles.qrBannerButton}
-            onPress={handleScanPress}
-          >
+          <TouchableOpacity style={styles.qrBannerButton} onPress={handleScanPress}>
             <Ionicons name="qr-code" size={24} color="#000" />
-            <Text style={styles.qrBannerButtonText}>PAIR WITH SERVER QR</Text>
+            <Text style={styles.qrBannerButtonText}>ESCANEAR QR DE CONEXIÓN</Text>
           </TouchableOpacity>
 
-          {loginType === 'orion' ? (
-            <View>
-              <Text style={styles.label}>Orion ID</Text>
-              <View style={styles.inputContainerOrion}>
-                <TextInput
-                  style={styles.inputOrion}
-                  value={orionId}
-                  onChangeText={(text) => {
-                    setOrionId(text);
-                    setScannedServerUrl(null);
-                  }}
-                  placeholder="username"
-                  placeholderTextColor="#444"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                />
-                <Text style={styles.domainSuffix}>.aegis.orioncrea.com</Text>
-              </View>
-              <Text style={styles.hintText}>
-                El host público debe responder de verdad. Si falla, la app ofrece LOCAL IP; no se inventa ningún dominio.
-              </Text>
-            </View>
-          ) : (
-            <View>
-              <Text style={styles.label}>Server URL</Text>
-              <View style={styles.inputWithAction}>
-                <TextInput
-                  style={styles.inputInner}
-                  value={serverUrl}
-                  onChangeText={setServerUrl}
-                  placeholder="http://192.168.1.x:8000"
-                  placeholderTextColor="#444"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="url"
-                />
-                <TouchableOpacity 
-                  onPress={handleScanPress} 
-                  style={styles.qrButton}
-                  activeOpacity={0.7}
-                >
-                  <Ionicons name="qr-code-outline" size={20} color="#00E5CC" />
-                  <Text style={styles.qrButtonText}>SCAN</Text>
-                </TouchableOpacity>
-              </View>
+          <Text style={styles.label}>
+            {loginTab === 'remote' ? 'Relay URL (HTTPS obligatorio)' : 'Server URL (LAN RFC1918)'}
+          </Text>
+          <View style={styles.inputWithAction}>
+            <TextInput
+              style={styles.inputInner}
+              value={loginTab === 'remote' ? remoteUrl : localUrl}
+              onChangeText={loginTab === 'remote' ? setRemoteUrl : setLocalUrl}
+              placeholder={
+                loginTab === 'remote'
+                  ? 'https://connect.tu-dominio.com/u/tavo'
+                  : 'http://192.168.1.10:8090'
+              }
+              placeholderTextColor="#444"
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+            />
+            <TouchableOpacity onPress={handleScanPress} style={styles.qrButton} activeOpacity={0.7}>
+              <Ionicons name="qr-code-outline" size={20} color="#00E5CC" />
+              <Text style={styles.qrButtonText}>SCAN</Text>
+            </TouchableOpacity>
+          </View>
 
-              <Text style={styles.label}>Email / Tenant ID</Text>
-              <TextInput
-                style={styles.input}
-                value={email}
-                onChangeText={setEmail}
-                placeholder="admin@aegis"
-                placeholderTextColor="#666"
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="email-address"
-              />
-            </View>
-          )}
+          <Text style={styles.label}>Tenant ID</Text>
+          <TextInput
+            style={styles.input}
+            value={tenantInput}
+            onChangeText={setTenantInput}
+            placeholder="tavo (o se detecta de /u/<tenant>)"
+            placeholderTextColor="#666"
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
 
-          <Text style={styles.label}>{loginType === 'orion' ? 'Orion Token / Password' : 'Password'}</Text>
+          <Text style={styles.label}>Password / Setup Token</Text>
           <View style={styles.passwordContainer}>
             <TextInput
               style={[styles.input, { flex: 1, marginBottom: 0 }]}
@@ -356,10 +290,7 @@ export default function LoginScreen() {
               secureTextEntry={!showPassword}
               autoCapitalize="none"
             />
-            <TouchableOpacity 
-              onPress={() => setShowPassword(!showPassword)}
-              style={styles.toggle}
-            >
+            <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.toggle}>
               <Text style={styles.toggleText}>{showPassword ? 'HIDE' : 'SHOW'}</Text>
             </TouchableOpacity>
           </View>
@@ -372,7 +303,7 @@ export default function LoginScreen() {
             {isLoading ? (
               <ActivityIndicator color="#000" />
             ) : (
-              <Text style={styles.buttonText}>CONNECT TO CITADEL</Text>
+              <Text style={styles.buttonText}>CONECTAR A CITADEL</Text>
             )}
           </TouchableOpacity>
 
@@ -380,11 +311,11 @@ export default function LoginScreen() {
             style={styles.secondaryButton}
             onPress={() => router.push('/(auth)/cloud-setup')}
           >
-            <Text style={styles.secondaryButtonText}>USE CLOUD MODE (API KEYS)</Text>
+            <Text style={styles.secondaryButtonText}>USAR CLOUD MODE (API KEYS)</Text>
           </TouchableOpacity>
         </View>
 
-        <Text style={styles.footer}>AEGIS OS v2.3 • SECURE ENCLAVE</Text>
+        <Text style={styles.footer}>AEGIS OS · SECURE ENCLAVE</Text>
       </ScrollView>
 
       {showScanner && (
@@ -403,10 +334,7 @@ export default function LoginScreen() {
             <View style={styles.scannerCornerBL} />
             <View style={styles.scannerCornerBR} />
           </View>
-          <TouchableOpacity 
-            style={styles.closeScanner} 
-            onPress={() => setShowScanner(false)}
-          >
+          <TouchableOpacity style={styles.closeScanner} onPress={() => setShowScanner(false)}>
             <Ionicons name="close-circle" size={64} color="rgba(255,255,255,0.8)" />
           </TouchableOpacity>
         </View>
@@ -421,19 +349,40 @@ const styles = StyleSheet.create({
   header: { alignItems: 'center', marginBottom: 32 },
   logo: { width: 200, height: 60, marginBottom: 8 },
   subtitle: { color: '#00E5CC', fontSize: 12, letterSpacing: 4, fontWeight: 'bold' },
-  tabContainer: { flexDirection: 'row', backgroundColor: '#0A0A0A', borderRadius: 8, borderWidth: 1, borderColor: '#1A1A1A', padding: 4, marginBottom: 24 },
+  tabContainer: {
+    flexDirection: 'row',
+    backgroundColor: '#0A0A0A',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#1A1A1A',
+    padding: 4,
+    marginBottom: 24,
+  },
   tabButton: { flex: 1, paddingVertical: 12, alignItems: 'center', borderRadius: 6 },
   tabButtonActive: { backgroundColor: '#7C6FE0' },
   tabText: { color: '#666', fontSize: 10, fontWeight: '900', letterSpacing: 1 },
   tabTextActive: { color: '#FFF' },
   form: { width: '100%' },
   label: { color: '#AAA', fontSize: 12, marginBottom: 8, fontWeight: '600', textTransform: 'uppercase' },
-  input: { backgroundColor: '#111', borderWidth: 1, borderColor: '#333', borderRadius: 8, color: '#FFF', padding: 16, marginBottom: 20, fontSize: 16 },
-  inputContainerOrion: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#111', borderWidth: 1, borderColor: '#333', borderRadius: 8, marginBottom: 20, overflow: 'hidden' },
-  inputOrion: { flex: 1, color: '#FFF', padding: 16, fontSize: 16, textAlign: 'right' },
-  domainSuffix: { color: '#666', paddingRight: 16, fontSize: 14, fontWeight: '600' },
-  hintText: { color: '#8A8570', fontSize: 10, marginTop: -12, marginBottom: 20, lineHeight: 14 },
-  passwordContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#111', borderWidth: 1, borderColor: '#333', borderRadius: 8, marginBottom: 24 },
+  input: {
+    backgroundColor: '#111',
+    borderWidth: 1,
+    borderColor: '#333',
+    borderRadius: 8,
+    color: '#FFF',
+    padding: 16,
+    marginBottom: 20,
+    fontSize: 16,
+  },
+  passwordContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#111',
+    borderWidth: 1,
+    borderColor: '#333',
+    borderRadius: 8,
+    marginBottom: 24,
+  },
   toggle: { paddingHorizontal: 16 },
   toggleText: { color: '#7C6FE0', fontSize: 10, fontWeight: 'bold' },
   button: { backgroundColor: '#00E5CC', padding: 18, borderRadius: 8, alignItems: 'center', marginTop: 8 },
@@ -442,16 +391,51 @@ const styles = StyleSheet.create({
   secondaryButton: { marginTop: 20, padding: 12, alignItems: 'center' },
   secondaryButtonText: { color: '#7C6FE0', fontSize: 13, fontWeight: '600' },
   footer: { color: '#333', fontSize: 10, textAlign: 'center', marginTop: 48, letterSpacing: 1 },
-  qrBannerButton: { flexDirection: 'row', backgroundColor: '#00E5CC', padding: 16, borderRadius: 12, alignItems: 'center', justifyContent: 'center', gap: 12, marginBottom: 24, shadowColor: '#00E5CC', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 5 },
+  qrBannerButton: {
+    flexDirection: 'row',
+    backgroundColor: '#00E5CC',
+    padding: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    marginBottom: 24,
+  },
   qrBannerButtonText: { color: '#000', fontWeight: '900', fontSize: 14, letterSpacing: 1 },
-  inputWithAction: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#111', borderWidth: 1, borderColor: '#333', borderRadius: 8, marginBottom: 20, overflow: 'hidden' },
+  inputWithAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#111',
+    borderWidth: 1,
+    borderColor: '#333',
+    borderRadius: 8,
+    marginBottom: 20,
+    overflow: 'hidden',
+  },
   inputInner: { flex: 1, color: '#FFF', padding: 16, fontSize: 16 },
-  qrButton: { flexDirection: 'row', paddingHorizontal: 16, backgroundColor: '#1A1A1A', borderLeftWidth: 1, borderLeftColor: '#333', justifyContent: 'center', alignItems: 'center', gap: 8 },
+  qrButton: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    backgroundColor: '#1A1A1A',
+    borderLeftWidth: 1,
+    borderLeftColor: '#333',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+  },
   qrButtonText: { color: '#00E5CC', fontSize: 10, fontWeight: '900', letterSpacing: 1 },
   scannerOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: '#000', zIndex: 1000 },
   scannerHeader: { position: 'absolute', top: 60, left: 0, right: 0, alignItems: 'center', zIndex: 1001 },
-  scannerTitle: { color: '#00E5CC', fontSize: 14, fontWeight: '900', letterSpacing: 2, textShadowColor: 'rgba(0,0,0,0.5)', textShadowOffset: { width: 0, height: 2 }, textShadowRadius: 4 },
-  scannerFrame: { position: 'absolute', top: '25%', left: '10%', right: '10%', height: '40%', borderWidth: 0, alignItems: 'center', justifyContent: 'center' },
+  scannerTitle: { color: '#00E5CC', fontSize: 14, fontWeight: '900', letterSpacing: 2 },
+  scannerFrame: {
+    position: 'absolute',
+    top: '25%',
+    left: '10%',
+    right: '10%',
+    height: '40%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   scannerCornerTL: { position: 'absolute', top: 0, left: 0, width: 40, height: 40, borderTopWidth: 4, borderLeftWidth: 4, borderColor: '#00E5CC' },
   scannerCornerTR: { position: 'absolute', top: 0, right: 0, width: 40, height: 40, borderTopWidth: 4, borderRightWidth: 4, borderColor: '#00E5CC' },
   scannerCornerBL: { position: 'absolute', bottom: 0, left: 0, width: 40, height: 40, borderBottomWidth: 4, borderLeftWidth: 4, borderColor: '#00E5CC' },

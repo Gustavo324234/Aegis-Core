@@ -35,10 +35,10 @@ struct TracesQuery {
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct ChatMessage {
-    role: String,
-    content: String,
-    timestamp: String,
+pub(crate) struct ChatMessage {
+    pub(crate) role: String,
+    pub(crate) content: String,
+    pub(crate) timestamp: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -234,7 +234,7 @@ pub(crate) async fn load_recent_session_messages(
     filtered
 }
 
-fn parse_all_chat_history(content: &str) -> Vec<ChatMessage> {
+pub(crate) fn parse_all_chat_history(content: &str) -> Vec<ChatMessage> {
     let mut messages: Vec<ChatMessage> = Vec::new();
 
     for raw_line in content.lines() {

@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 const DEFAULT_QUIET_START: &str = "23:00";
 const DEFAULT_QUIET_END: &str = "08:00";
 const DEFAULT_DAILY_LLM_BUDGET: u32 = 30;
-const SUPPORTED_PROACTIVE_CHANNELS: &[&str] = &["web", "whatsapp", "telegram"];
+const SUPPORTED_PROACTIVE_CHANNELS: &[&str] = &["web", "whatsapp", "telegram", "mobile_push"];
 
 fn default_proactive_settings() -> Value {
     json!({

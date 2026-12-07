@@ -39,6 +39,7 @@ ACTIVE_SECTIONS = [
     "EPIC 66 — Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores",
     "EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos",
     "EPIC 68 — Modularización Quirúrgica y Salud del Código",
+    "EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)",
     "Governance & Tooling"
 ]
 
@@ -124,7 +125,9 @@ def get_target_section(ticket):
     epic = ticket.get("Épica", "")
     ticket_id = ticket["ID"]
     
-    if "EPIC 49" in epic or "Cognitive Loop" in epic:
+    if "EPIC 69" in epic or "Fuera de Casa" in epic:
+        return "EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)"
+    elif "EPIC 49" in epic or "Cognitive Loop" in epic:
         return "EPIC 49 — Cognitive Loop"
     elif "EPIC 51" in epic or "Model Intelligence" in epic:
         return "EPIC 51 — Model Intelligence"
@@ -181,6 +184,8 @@ def get_target_section(ticket):
         return "EPIC 62 — Cognitive Efficiency, Adaptive Intelligence & 2026 Model Matrix"
     elif 451 <= num <= 456:
         return "EPIC 68 — Modularización Quirúrgica y Salud del Código"
+    elif 460 <= num <= 466:
+        return "EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)"
     elif num >= 440:
         return "EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos"
     elif num >= 434:

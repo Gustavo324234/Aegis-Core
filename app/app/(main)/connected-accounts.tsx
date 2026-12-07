@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,11 +10,11 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '@/stores/authStore';
+import { buildUrl } from '@/services/bffClient';
 import {
-  connectProvider,
+  connectProviderUnified,
   disconnectProvider,
   getOAuthStatus,
-  saveTokensToServer,
   ConnectedAccountStatus,
 } from '@/services/oauthService';
 import * as WebBrowser from 'expo-web-browser';
@@ -45,10 +45,10 @@ export default function ConnectedAccountsScreen() {
   const [busyProvider, setBusyProvider] = useState<'google' | 'spotify' | null>(null);
   const [proactive247, setProactive247] = useState(false);
 
-  const fetchProactiveSettings = async () => {
+  const fetchProactiveSettings = useCallback(async () => {
     if (!serverUrl || !tenantId || !sessionKey) return;
     try {
-      const res = await fetch(`${serverUrl}/api/personal/proactive/settings`, {
+      const res = await fetch(buildUrl(serverUrl, '/api/personal/proactive/settings'), {
         headers: { 'x-citadel-tenant': tenantId, 'x-citadel-key': sessionKey },
       });
       if (res.ok) {
@@ -58,14 +58,14 @@ export default function ConnectedAccountsScreen() {
     } catch {
       // Silent
     }
-  };
+  }, [serverUrl, tenantId, sessionKey]);
 
   const toggleProactive247 = async () => {
     if (!serverUrl || !tenantId || !sessionKey) return;
     const next = !proactive247;
     setProactive247(next);
     try {
-      await fetch(`${serverUrl}/api/personal/proactive/settings`, {
+      await fetch(buildUrl(serverUrl, '/api/personal/proactive/settings'), {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -79,7 +79,7 @@ export default function ConnectedAccountsScreen() {
     }
   };
 
-  const fetchStatus = async () => {
+  const fetchStatus = useCallback(async () => {
     if (!serverUrl || !tenantId || !sessionKey) return;
     try {
       const s = await getOAuthStatus(serverUrl, tenantId, sessionKey);
@@ -89,32 +89,32 @@ export default function ConnectedAccountsScreen() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [serverUrl, tenantId, sessionKey]);
 
   useEffect(() => {
-    fetchStatus();
-    fetchProactiveSettings();
-  }, []);
+    void fetchStatus();
+    void fetchProactiveSettings();
+  }, [fetchStatus, fetchProactiveSettings]);
 
   const handleOpenWebDashboard = async () => {
     if (!serverUrl) return;
     try {
       await WebBrowser.openBrowserAsync(serverUrl);
-    } catch (e) {
+    } catch {
       Alert.alert('Error', 'No se pudo abrir el navegador del sistema.');
     }
   };
 
-  const handleConnectNative = async (providerId: 'google' | 'spotify') => {
+  const handleConnectUnified = async (providerId: 'google' | 'spotify') => {
     if (!serverUrl || !tenantId || !sessionKey) return;
     setBusyProvider(providerId);
     try {
-      const tokens = await connectProvider(providerId);
-      await saveTokensToServer(serverUrl, tenantId, sessionKey, tokens);
+      const outcome = await connectProviderUnified(serverUrl, tenantId, sessionKey, providerId);
+      if (outcome.status === 'cancel') return;
       await fetchStatus();
       Alert.alert(
         'Cuenta vinculada',
-        `${providerId === 'spotify' ? 'Spotify' : 'Google'} conectado correctamente.`,
+        `${providerId === 'spotify' ? 'Spotify' : 'Google'} conectado mediante PKCE sobre HTTPS.`,
       );
     } catch (e: any) {
       Alert.alert(
@@ -155,22 +155,20 @@ export default function ConnectedAccountsScreen() {
         </TouchableOpacity>
         <Text style={styles.headerTitle}>VINCULAR SERVICIOS</Text>
       </View>
-      
-      {/* Informative Banner */}
+
       <View style={styles.infoBanner}>
         <Ionicons name="shield-checkmark-outline" size={24} color="#00E5CC" />
         <View style={styles.infoBannerTextContainer}>
-          <Text style={styles.infoBannerTitle}>Vinculación Segura (Citadel)</Text>
+          <Text style={styles.infoBannerTitle}>OAuth Unificado PKCE (Citadel)</Text>
           <Text style={styles.infoBannerDesc}>
-            Para cumplir con las normas de seguridad y redireccionamiento de tokens, 
-            todas las vinculaciones de cuentas deben gestionarse directamente a través del portal web de Aegis OS.
+            Autorizá Google o Spotify desde el celular sobre HTTPS real. Los tokens se intercambian y cifran directamente en tu enclave Citadel sin pasar por la app ni por el relay.
           </Text>
         </View>
       </View>
 
       <TouchableOpacity style={styles.primaryWebBtn} onPress={handleOpenWebDashboard}>
         <Ionicons name="open-outline" size={18} color="#000" />
-        <Text style={styles.primaryWebBtnText}>ABRIR PANEL DE CONFIGURACIÓN WEB</Text>
+        <Text style={styles.primaryWebBtnText}>ABRIR PANEL WEB DE CONFIGURACIÓN</Text>
       </TouchableOpacity>
 
       <Text style={styles.sectionLabel}>ESTADO DE LAS INTEGRACIONES</Text>
@@ -180,13 +178,24 @@ export default function ConnectedAccountsScreen() {
         const isConnected = s?.connected ?? false;
 
         return (
-          <View key={provider.id} style={[
-            styles.card,
-            isConnected && { borderColor: provider.color + '40', backgroundColor: 'rgba(255,255,255,0.02)' }
-          ]}>
+          <View
+            key={provider.id}
+            style={[
+              styles.card,
+              isConnected && {
+                borderColor: provider.color + '40',
+                backgroundColor: 'rgba(255,255,255,0.02)',
+              },
+            ]}
+          >
             <View style={styles.cardInfo}>
               <View style={styles.providerHeader}>
-                <MaterialCommunityIcons name={provider.icon} size={20} color={provider.color} style={{ marginRight: 8 }} />
+                <MaterialCommunityIcons
+                  name={provider.icon}
+                  size={20}
+                  color={provider.color}
+                  style={{ marginRight: 8 }}
+                />
                 <Text style={styles.providerName}>{provider.name}</Text>
               </View>
               <Text style={styles.providerDesc}>{provider.description}</Text>
@@ -211,7 +220,7 @@ export default function ConnectedAccountsScreen() {
                 </TouchableOpacity>
               ) : (
                 <TouchableOpacity
-                  onPress={() => handleConnectNative(provider.id)}
+                  onPress={() => handleConnectUnified(provider.id)}
                   style={[styles.configureBtn, { borderColor: provider.color + '80' }]}
                 >
                   <Text style={[styles.configureBtnText, { color: provider.color }]}>CONECTAR</Text>
@@ -221,13 +230,13 @@ export default function ConnectedAccountsScreen() {
           </View>
         );
       })}
-      
+
       <Text style={styles.sectionLabel}>ASISTENTE 24/7</Text>
       <View style={styles.card}>
         <View style={styles.cardInfo}>
           <Text style={styles.providerName}>Modo 24/7 Proactivo</Text>
           <Text style={styles.providerDesc}>
-            Mantiene recordatorios, vigilancias y avisos activos en segundo plano. Al apagarlo se borra la llave de fondo.
+            Mantiene recordatorios, vigilancias y avisos push zero-knowledge activos en segundo plano.
           </Text>
         </View>
         <TouchableOpacity
@@ -244,7 +253,7 @@ export default function ConnectedAccountsScreen() {
       </View>
 
       <Text style={styles.footerInfo}>
-        Una vez que vincules tu cuenta de Google o Spotify en la página web, el estado se sincronizará de forma automática en este terminal móvil.
+        La vinculación se sincroniza automáticamente entre la Web UI y tu terminal móvil.
       </Text>
     </ScrollView>
   );
@@ -258,18 +267,41 @@ const styles = StyleSheet.create({
   backBtn: { padding: 8, marginRight: 12 },
   back: { color: '#7C6FE0', fontSize: 24, fontWeight: '300' },
   headerTitle: { color: '#FFF', fontSize: 13, fontWeight: '900', letterSpacing: 2 },
-  infoBanner: { flexDirection: 'row', backgroundColor: '#0F0D1A', padding: 16, borderRadius: 12, borderWidth: 1, borderColor: '#7C6FE033', marginBottom: 24, gap: 14 },
+  infoBanner: {
+    flexDirection: 'row',
+    backgroundColor: '#0F0D1A',
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#7C6FE033',
+    marginBottom: 24,
+    gap: 14,
+  },
   infoBannerTextContainer: { flex: 1 },
   infoBannerTitle: { color: '#00E5CC', fontSize: 13, fontWeight: 'bold', marginBottom: 4 },
   infoBannerDesc: { fontSize: 12, color: 'rgba(255,255,255,0.6)', lineHeight: 18 },
-  primaryWebBtn: { flexDirection: 'row', backgroundColor: '#00E5CC', padding: 16, borderRadius: 8, alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 32 },
+  primaryWebBtn: {
+    flexDirection: 'row',
+    backgroundColor: '#00E5CC',
+    padding: 16,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginBottom: 32,
+  },
   primaryWebBtnText: { color: '#000', fontWeight: '900', fontSize: 12, letterSpacing: 1 },
   sectionLabel: { color: '#555', fontSize: 10, fontWeight: 'bold', letterSpacing: 1, marginBottom: 16 },
   card: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     backgroundColor: '#0A0A0A',
-    borderRadius: 12, borderWidth: 1, borderColor: '#1A1A1A',
-    padding: 16, marginBottom: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#1A1A1A',
+    padding: 16,
+    marginBottom: 12,
   },
   cardInfo: { flex: 1, marginRight: 12 },
   providerHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
@@ -277,9 +309,22 @@ const styles = StyleSheet.create({
   providerDesc: { fontSize: 11, color: 'rgba(255,255,255,0.4)', lineHeight: 16 },
   email: { fontSize: 11, marginTop: 8, fontWeight: '600' },
   statusBadgeContainer: { marginLeft: 8 },
-  statusBadge: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, borderWidth: 1, backgroundColor: 'rgba(255,255,255,0.02)' },
+  statusBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+    borderWidth: 1,
+    backgroundColor: 'rgba(255,255,255,0.02)',
+  },
   statusBadgeText: { fontSize: 10, fontWeight: 'bold', letterSpacing: 1 },
-  configureBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 6, borderWidth: 1, borderColor: '#7C6FE050', backgroundColor: 'rgba(124, 111, 224, 0.05)' },
+  configureBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#7C6FE050',
+    backgroundColor: 'rgba(124, 111, 224, 0.05)',
+  },
   configureBtnText: { color: '#7C6FE0', fontSize: 10, fontWeight: 'bold', letterSpacing: 1 },
   footerInfo: { color: '#333', fontSize: 11, textAlign: 'center', marginTop: 32, lineHeight: 18 },
 });

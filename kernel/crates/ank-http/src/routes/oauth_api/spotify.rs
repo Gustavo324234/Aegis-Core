@@ -1,7 +1,7 @@
 use super::google::{GoogleCallbackQuery, GoogleClientConfigBody, GoogleStartBody};
 use super::{
-    fetch_provider_email, infer_redirect_uri_for, now_epoch, render_callback_html_for,
-    PendingOAuthFlow, OAUTH_FLOW_TTL_SECS,
+    fetch_provider_email, now_epoch, render_callback_for_flow, render_callback_html_for,
+    resolve_oauth_redirect_and_state, PendingOAuthFlow, OAUTH_FLOW_TTL_SECS,
 };
 use crate::citadel::CitadelAuthenticated;
 use crate::error::AegisHttpError;
@@ -87,8 +87,22 @@ pub async fn start_spotify_oauth(
         })
         .unwrap_or_else(|| DEFAULT_SPOTIFY_CLIENT_ID.to_string());
 
-    let redirect_uri =
-        infer_redirect_uri_for(&headers, creds.redirect_uri, body.redirect_uri, "spotify");
+    let tunnel_url = state.tunnel_url.read().await.clone();
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let (redirect_uri, oauth_state) = resolve_oauth_redirect_and_state(
+        tunnel_url.as_deref(),
+        &headers,
+        creds.redirect_uri,
+        body.redirect_uri,
+        "spotify",
+        &auth.tenant_id,
+        &nonce,
+    );
+    let client_mode = if body.client.as_deref() == Some("mobile") {
+        "mobile".to_string()
+    } else {
+        "web".to_string()
+    };
     let scopes = [
         "user-read-playback-state",
         "user-modify-playback-state",
@@ -106,7 +120,6 @@ pub async fn start_spotify_oauth(
     );
     let challenge_hash = Sha256::digest(code_verifier.as_bytes());
     let code_challenge = URL_SAFE_NO_PAD.encode(challenge_hash);
-    let oauth_state = uuid::Uuid::new_v4().simple().to_string();
 
     let now = now_epoch();
     state
@@ -121,6 +134,7 @@ pub async fn start_spotify_oauth(
             redirect_uri: redirect_uri.clone(),
             client_id: client_id.clone(),
             client_secret: creds.client_secret,
+            client_mode,
             created_at: now,
         },
     );
@@ -327,7 +341,8 @@ pub async fn spotify_oauth_callback(
 
     (
         StatusCode::OK,
-        render_callback_html_for(
+        render_callback_for_flow(
+            &flow.client_mode,
             "spotify",
             true,
             "Spotify conectado",

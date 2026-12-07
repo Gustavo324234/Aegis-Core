@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import type { ChatMessage } from '@/types/chat';
 import {
   View,
@@ -21,6 +21,15 @@ import { useSettingsStore } from '@/stores/settingsStore';
 import * as bffClient from '@/services/bffClient';
 import * as cloudRouter from '@/services/cloudRouter';
 import * as voiceService from '@/services/voiceService';
+import { registerDevicePushIfSupported } from '@/services/notificationService';
+import { fetchProactiveCards } from '@/services/proactiveService';
+import { loadPendingProactiveCardsCache } from '@/services/offlineDb';
+import {
+  drainOutboxAndPullDelta,
+  enqueueOfflineChatMessage,
+  startConnectivityMonitor,
+  useSyncStore,
+} from '@/services/syncEngine';
 import {
   consumeAssistLaunchTrigger,
   consumePendingVoiceCommand,
@@ -38,14 +47,17 @@ const TypedFlatList = FlatList as unknown as React.ComponentType<any>;
 
 export default function ChatScreen() {
   const router = useRouter();
-  const { serverUrl, tenantId, sessionKey, logout, mode, setMode } = useAuthStore();
+  const { serverUrl, tenantId, sessionKey, logout, mode } = useAuthStore();
   const {
     messages,
     isStreaming,
     isProcessingTool,
     isConversationMode,
     error,
+    hydrateFromSqlite,
     addUserMessage,
+    markMessageSyncStatus,
+    mergeServerDeltaMessages,
     startAssistantMessage,
     appendToken,
     finalizeMessage,
@@ -53,12 +65,14 @@ export default function ChatScreen() {
     setError,
     clearError,
   } = useChatStore();
+  const { isOnline, isSyncing, pendingCount } = useSyncStore();
+  const [pendingCardCount, setPendingCardCount] = useState(0);
 
   const { selectedProviderId, selectedModel, language } = useSettingsStore();
   const t = TRANSLATIONS[language];
 
   const [inputText, setInputText] = useState('');
-  const [pendingImages, setPendingImages] = useState<Array<{ mime_type: string; data_base64: string; name?: string }>>([]);
+  const [pendingImages, setPendingImages] = useState<{ mime_type: string; data_base64: string; name?: string }[]>([]);
   const [isListening, setIsListening] = useState(false);
   const [sirenEngine, setSirenEngine] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -102,6 +116,43 @@ export default function ChatScreen() {
     };
   }, [mode, serverUrl, tenantId, sessionKey]);
 
+  const triggerSync = useCallback(() => {
+    void drainOutboxAndPullDelta(
+      { serverUrl, tenantId, sessionKey },
+      {
+        sendWsChat: (prompt, taskType, images, clientMsgId) => {
+          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            bffClient.sendChatMessage(wsRef.current, prompt, taskType, images, clientMsgId);
+            return true;
+          }
+          return false;
+        },
+        onDeltaMessages: (delta) => mergeServerDeltaMessages(delta),
+        onDeltaCards: (cards) => setPendingCardCount(cards.filter((c) => c.status === 'pending').length),
+      },
+    );
+  }, [serverUrl, tenantId, sessionKey, mergeServerDeltaMessages]);
+
+  useEffect(() => {
+    void hydrateFromSqlite();
+    void loadPendingProactiveCardsCache()
+      .then((c) => setPendingCardCount(c.length))
+      .catch(() => {});
+  }, [hydrateFromSqlite]);
+
+  useEffect(() => {
+    return startConnectivityMonitor(triggerSync);
+  }, [triggerSync]);
+
+  useEffect(() => {
+    if (mode !== 'cloud' && serverUrl && tenantId && sessionKey) {
+      void registerDevicePushIfSupported({ serverUrl, tenantId, sessionKey });
+      void fetchProactiveCards(serverUrl, tenantId, sessionKey)
+        .then((c) => setPendingCardCount(c.length))
+        .catch(() => {});
+    }
+  }, [mode, serverUrl, tenantId, sessionKey]);
+
   useEffect(() => {
     if (mode === 'cloud') {
       if (wsRef.current) {
@@ -130,15 +181,20 @@ export default function ChatScreen() {
           });
         }
       },
+      onProactiveCard: () => {
+        setPendingCardCount((n) => n + 1);
+      },
       onError: (msg) => {
         if (!hasReceivedMessage.current) {
-          setMode('cloud');
-          setError('Server unreachable — switched to Cloud Mode');
+          setError(msg);
         } else {
           setError(msg);
         }
       },
     });
+    ws.onopen = () => {
+      triggerSync();
+    };
 
     wsRef.current = ws;
 
@@ -146,7 +202,7 @@ export default function ChatScreen() {
       if (wsRef.current) wsRef.current.close(1000, 'Screen unmounted');
       voiceService.stopSpeaking();
     };
-  }, [serverUrl, tenantId, sessionKey, mode, appendToken, finalizeMessage, router, setError, setMode]);
+  }, [serverUrl, tenantId, sessionKey, mode, appendToken, finalizeMessage, router, setError, triggerSync]);
 
   useEffect(() => {
     if (messages.length > 0) {
@@ -205,12 +261,31 @@ export default function ChatScreen() {
         setError(e.message || 'Cloud stream failed');
       }
     } else {
-      addUserMessage(textToSend);
+      const clientMsgId = nanoid();
+      const wsOpen = wsRef.current && wsRef.current.readyState === WebSocket.OPEN;
+      if (!isOnline || !wsOpen) {
+        addUserMessage(textToSend, { clientMsgId, syncStatus: 'pending' });
+        await enqueueOfflineChatMessage({
+          client_msg_id: clientMsgId,
+          prompt: textToSend,
+          task_type: 'chat',
+          images: imagesToSend,
+        });
+        return;
+      }
+
+      addUserMessage(textToSend, { clientMsgId, syncStatus: 'synced' });
       startAssistantMessage();
       try {
-        bffClient.sendChatMessage(wsRef.current!, textToSend, 'chat', imagesToSend);
-      } catch (e: any) {
-        setError(e.message || 'Failed to send message');
+        bffClient.sendChatMessage(wsRef.current!, textToSend, 'chat', imagesToSend, clientMsgId);
+      } catch {
+        markMessageSyncStatus(clientMsgId, 'pending');
+        await enqueueOfflineChatMessage({
+          client_msg_id: clientMsgId,
+          prompt: textToSend,
+          task_type: 'chat',
+          images: imagesToSend,
+        });
       }
     }
   };
@@ -356,6 +431,17 @@ export default function ChatScreen() {
           </TouchableOpacity>
         </View>
         <View style={styles.headerActions}>
+          <TouchableOpacity
+            onPress={() => router.push('/(main)/proactive-cards')}
+            style={styles.settingsButton}
+          >
+            <Ionicons name="notifications-outline" size={19} color={pendingCardCount > 0 ? '#00E5CC' : '#7C6FE0'} />
+            {pendingCardCount > 0 && (
+              <View style={styles.cardBadge}>
+                <Text style={styles.cardBadgeText}>{pendingCardCount > 9 ? '9+' : pendingCardCount}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
           <TouchableOpacity 
             onPress={toggleConversationMode} 
             style={[styles.settingsButton, isConversationMode && styles.activeHandsFree]}
@@ -370,6 +456,18 @@ export default function ChatScreen() {
           </TouchableOpacity>
         </View>
       </View>
+
+      {(!isOnline || isSyncing || pendingCount > 0) && (
+        <TouchableOpacity onPress={triggerSync} style={styles.syncBanner}>
+          <Text style={styles.syncBannerText}>
+            {!isOnline
+              ? `Sin conexión · ${pendingCount} pendiente${pendingCount === 1 ? '' : 's'} en cola offline`
+              : isSyncing
+                ? 'Sincronizando cola offline...'
+                : `${pendingCount} pendiente${pendingCount === 1 ? '' : 's'} · Tocar para sincronizar`}
+          </Text>
+        </TouchableOpacity>
+      )}
 
       {isProcessingTool && (
         <View style={styles.toolBanner}>
@@ -490,5 +588,9 @@ const styles = StyleSheet.create({
   sendButtonDisabled: { backgroundColor: '#1A1A1A' },
   emptyActions: { flexDirection: 'row', gap: 12, marginTop: 24 },
   miniOauthBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, borderWidth: 1, backgroundColor: 'rgba(255,255,255,0.03)' },
-  miniOauthText: { color: 'rgba(255,255,255,0.4)', fontSize: 10, fontWeight: 'bold' }
+  miniOauthText: { color: 'rgba(255,255,255,0.4)', fontSize: 10, fontWeight: 'bold' },
+  syncBanner: { backgroundColor: 'rgba(245, 158, 11, 0.14)', paddingVertical: 6, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(245, 158, 11, 0.3)' },
+  syncBannerText: { color: '#FCD34D', fontSize: 11, textAlign: 'center', fontWeight: '600' },
+  cardBadge: { position: 'absolute', top: 2, right: 2, backgroundColor: '#10B981', borderRadius: 8, minWidth: 14, height: 14, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 },
+  cardBadgeText: { color: '#000', fontSize: 8, fontWeight: '900' },
 });

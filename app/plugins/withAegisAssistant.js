@@ -43,6 +43,10 @@ function withAegisAssistant(config) {
 
     const application = appPkg.application && appPkg.application[0];
     if (application) {
+      application.$ = application.$ || {};
+      if (isPlayStoreBuild) {
+        application.$['android:usesCleartextTraffic'] = 'false';
+      }
       application.activity = application.activity || [];
       const mainActivity = application.activity.find(
         (act) => act.$ && act.$['android:name'] === '.MainActivity'

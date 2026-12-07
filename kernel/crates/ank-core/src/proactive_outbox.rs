@@ -69,13 +69,81 @@ pub fn decide_dispatch_plan(
     let channels_to_try = preferred_channels
         .iter()
         .map(|c| c.trim().to_lowercase())
-        .filter(|c| c == "telegram" || c == "whatsapp")
+        .filter(|c| c == "telegram" || c == "whatsapp" || c == "mobile_push")
         .collect();
 
     DispatchPlan {
         emit_ws,
         channels_to_try,
     }
+}
+
+/// Builds a strictly zero-knowledge push wake-up payload.
+/// NEVER includes chat text, proposal title, rationale, or PII.
+pub fn build_zero_knowledge_wake_payload(
+    device_tokens: &[String],
+    proposal_id: Option<i64>,
+    priority: &str,
+) -> Value {
+    json!({
+        "device_tokens": device_tokens,
+        "event": "proactive_sync",
+        "proposal_id": proposal_id,
+        "priority": priority,
+    })
+}
+
+fn derive_relay_push_wake_url(relay_url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(relay_url.trim()).ok()?;
+    let http_scheme = match parsed.scheme() {
+        "wss" | "https" => "https",
+        "ws" | "http" => "http",
+        _ => return None,
+    };
+    let host = parsed.host_str()?;
+    let formatted_host = if host.contains(':') && !host.starts_with('[') {
+        format!("[{}]", host)
+    } else {
+        host.to_string()
+    };
+    let authority = match parsed.port() {
+        Some(port) => format!("{}:{}", formatted_host, port),
+        None => formatted_host,
+    };
+    Some(format!("{}://{}/push/wake", http_scheme, authority))
+}
+
+#[derive(Deserialize)]
+struct ConnectFileConfig {
+    token: String,
+    tenant: String,
+    relay_url: Option<String>,
+}
+
+fn load_relay_wake_credentials() -> Option<(String, String, String)> {
+    let data_dir = std::env::var("AEGIS_DATA_DIR").unwrap_or_else(|_| "./data".to_string());
+    let cfg_path = std::path::Path::new(&data_dir).join("aegis_connect.json");
+    if let Ok(raw) = std::fs::read_to_string(&cfg_path) {
+        if let Ok(cfg) = serde_json::from_str::<ConnectFileConfig>(&raw) {
+            let relay = cfg
+                .relay_url
+                .or_else(|| std::env::var("AEGIS_CONNECT_RELAY").ok())?;
+            if !cfg.token.trim().is_empty() && !cfg.tenant.trim().is_empty() {
+                let wake_url = derive_relay_push_wake_url(&relay)?;
+                return Some((wake_url, cfg.tenant, cfg.token));
+            }
+        }
+    }
+
+    let relay = std::env::var("AEGIS_CONNECT_RELAY").ok()?;
+    let token = std::env::var("ORION_ID_TOKEN")
+        .or_else(|_| std::env::var("AEGIS_CONNECT_TOKEN"))
+        .ok()?;
+    let tenant = std::env::var("ORION_ID_TENANT")
+        .or_else(|_| std::env::var("AEGIS_CONNECT_TENANT"))
+        .ok()?;
+    let wake_url = derive_relay_push_wake_url(&relay)?;
+    Some((wake_url, tenant, token))
 }
 
 #[derive(Debug, Clone)]
@@ -269,6 +337,79 @@ impl ProactiveOutboxRouter {
                         }
                     }
                 }
+                "mobile_push" => {
+                    let devices = TenantDB::with_async(tid.clone(), sk.clone(), |db| {
+                        db.list_active_mobile_push_tokens()
+                    })
+                    .await
+                    .unwrap_or_default();
+
+                    if !devices.is_empty() {
+                        if let Some((wake_url, relay_tenant, relay_token)) =
+                            load_relay_wake_credentials()
+                        {
+                            let tokens: Vec<String> =
+                                devices.into_iter().map(|(_, tok)| tok).collect();
+                            let wake_payload =
+                                build_zero_knowledge_wake_payload(&tokens, proposal_id, priority);
+                            if let Ok(client) = reqwest::Client::builder()
+                                .timeout(std::time::Duration::from_secs(8))
+                                .build()
+                            {
+                                match client
+                                    .post(&wake_url)
+                                    .header("Authorization", format!("Bearer {}", relay_token))
+                                    .header("x-citadel-tenant", &relay_tenant)
+                                    .json(&wake_payload)
+                                    .send()
+                                    .await
+                                {
+                                    Ok(resp) if resp.status().is_success() => {
+                                        if let Ok(body) = resp.json::<Value>().await {
+                                            if let Some(unreg) = body
+                                                .get("unregistered_tokens")
+                                                .and_then(|v| v.as_array())
+                                            {
+                                                let stale: Vec<String> = unreg
+                                                    .iter()
+                                                    .filter_map(|v| {
+                                                        v.as_str().map(|s| s.to_string())
+                                                    })
+                                                    .collect();
+                                                if !stale.is_empty() {
+                                                    let _ = TenantDB::with_async(
+                                                        tid.clone(),
+                                                        sk.clone(),
+                                                        move |db| {
+                                                            for t in stale {
+                                                                let _ =
+                                                                    db.revoke_mobile_push_token(&t);
+                                                            }
+                                                            Ok(())
+                                                        },
+                                                    )
+                                                    .await;
+                                                }
+                                            }
+                                        }
+                                        delivered_via = Some("mobile_push".to_string());
+                                        break;
+                                    }
+                                    Ok(resp) => {
+                                        warn!(
+                                            tenant = %tenant_id,
+                                            status = %resp.status(),
+                                            "Outbox mobile_push wake-up rejected"
+                                        );
+                                    }
+                                    Err(e) => {
+                                        warn!(tenant = %tenant_id, error = %e, "Outbox mobile_push wake-up failed");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -402,6 +543,7 @@ mod tests {
             "web".to_string(),
             "telegram".to_string(),
             "whatsapp".to_string(),
+            "mobile_push".to_string(),
         ];
 
         // Normal priority in quiet hours suppresses external channels
@@ -410,11 +552,39 @@ mod tests {
 
         // Critical priority bypasses quiet hours
         let quiet_critical = decide_dispatch_plan(false, true, "critical", &channels);
-        assert_eq!(quiet_critical.channels_to_try, vec!["telegram", "whatsapp"]);
+        assert_eq!(
+            quiet_critical.channels_to_try,
+            vec!["telegram", "whatsapp", "mobile_push"]
+        );
 
         // Empty preferred_channels (queue-only mode) tries no external channels
         let empty_plan = decide_dispatch_plan(true, false, "high", &[]);
         assert!(empty_plan.emit_ws);
         assert!(empty_plan.channels_to_try.is_empty());
+    }
+
+    #[test]
+    fn test_zero_knowledge_wake_payload_contains_no_pii() {
+        let payload =
+            build_zero_knowledge_wake_payload(&["fcm_tok_1".to_string()], Some(42), "high");
+        let obj = payload.as_object();
+        assert!(obj.is_some());
+        if let Some(map) = obj {
+            assert_eq!(map.len(), 4);
+            assert_eq!(
+                map.get("event").and_then(|v| v.as_str()),
+                Some("proactive_sync")
+            );
+            assert_eq!(map.get("proposal_id").and_then(|v| v.as_i64()), Some(42));
+            assert_eq!(map.get("priority").and_then(|v| v.as_str()), Some("high"));
+            assert!(!map.contains_key("message_text"));
+            assert!(!map.contains_key("title"));
+            assert!(!map.contains_key("body"));
+            assert!(!map.contains_key("card_payload"));
+        }
+        assert_eq!(
+            derive_relay_push_wake_url("wss://connect.orioncrea.com/ws/connect").as_deref(),
+            Some("https://connect.orioncrea.com/push/wake")
+        );
     }
 }

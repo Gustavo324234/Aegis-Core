@@ -1063,6 +1063,8 @@ pub(crate) async fn run_server_with_shutdown(
                 token: String,
                 tenant: String,
                 relay_url: Option<String>,
+                #[serde(default)]
+                public_url: Option<String>,
             }
 
             // Sync environment variables to config file if present and file doesn't exist
@@ -1082,6 +1084,7 @@ pub(crate) async fn run_server_with_shutdown(
                         token: tok,
                         tenant: ten,
                         relay_url: Some(default_relay),
+                        public_url: std::env::var("AEGIS_CONNECT_PUBLIC_URL").ok(),
                     };
                     if let Ok(content) = serde_json::to_string_pretty(&cfg) {
                         let _ = std::fs::write(&config_path, content);
@@ -1146,16 +1149,18 @@ pub(crate) async fn run_server_with_shutdown(
                                 client.run().await;
                             });
 
-                            // Parse hostname/scheme to present public URL nicely in settings
-                            let public_url = if relay.contains("aegistest.orioncrea.com") {
-                                format!("https://aegistest.orioncrea.com/u/{}", curr_cfg.tenant)
-                            } else {
-                                format!("http://127.0.0.1:8083/u/{}", curr_cfg.tenant)
-                            };
+                            let env_public = std::env::var("AEGIS_CONNECT_PUBLIC_URL").ok();
+                            let public_override =
+                                curr_cfg.public_url.as_deref().or(env_public.as_deref());
+                            let public_url = ank_core::tunnel::derive_public_tunnel_url(
+                                &relay,
+                                &curr_cfg.tenant,
+                                public_override,
+                            );
 
                             {
                                 let mut lock = tunnel_url_state.write().await;
-                                *lock = Some(public_url);
+                                *lock = public_url;
                             }
 
                             active_task = Some((handle, curr_cfg.clone()));

@@ -4,11 +4,13 @@ use axum::{
     Router,
 };
 
+mod devices;
 mod mobile_ingest;
 mod panels;
 mod people;
 mod proactive;
 mod summary_facts;
+mod sync_delta;
 
 #[cfg(test)]
 mod tests;
@@ -58,6 +60,12 @@ pub fn router() -> Router<AppState> {
             "/mobile-notifications",
             post(mobile_ingest::ingest_mobile_notification),
         )
+        .route("/devices/push-token", post(devices::register_push_token))
+        .route(
+            "/devices/push-token/:device_id",
+            delete(devices::revoke_push_token),
+        )
+        .route("/sync/delta", get(sync_delta::get_sync_delta))
         .route(
             "/panels",
             get(panels::list_panels).post(panels::create_panel),
