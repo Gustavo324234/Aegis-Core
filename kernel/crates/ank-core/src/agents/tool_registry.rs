@@ -126,6 +126,7 @@ impl ToolRegistry {
                 Self::manage_people(),
                 Self::manage_reminder(),
                 Self::manage_google_calendar(),
+                Self::play_music(),
                 Self::manage_whatsapp(),
                 Self::manage_users(),
                 Self::inspect_github_repo(),
@@ -763,6 +764,37 @@ impl ToolRegistry {
         }
     }
 
+    fn play_music() -> ToolDefinition {
+        ToolDefinition {
+            name: "play_music",
+            description: "Busca y reproduce música usando la cuenta conectada de Spotify o YouTube (Google) del usuario, o controla la reproducción actual (pausar, reanudar, detener, volumen).",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["play", "search", "pause", "resume", "stop", "volume"],
+                        "description": "'play' busca y reproduce; 'search' solo busca opciones; 'pause'/'resume'/'stop'/'volume' controlan la reproducción."
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Canción, artista, álbum o género musical (requerido para 'play' y 'search')."
+                    },
+                    "provider": {
+                        "type": "string",
+                        "enum": ["auto", "spotify", "youtube"],
+                        "description": "Proveedor preferido ('auto' prioriza Spotify y hace fallback a YouTube)."
+                    },
+                    "volume": {
+                        "type": "integer",
+                        "description": "Volumen 0-100 (requerido para action='volume')."
+                    }
+                },
+                "required": ["action"]
+            }),
+        }
+    }
+
     fn manage_google_calendar() -> ToolDefinition {
         ToolDefinition {
             name: "manage_google_calendar",
@@ -1292,7 +1324,7 @@ mod tests {
         // personales (CORE-375) y manage_people (CORE-420).
         let role = AgentRole::ChatAgent;
         let tools = ToolRegistry::tools_for(&role, &ProviderKind::Groq);
-        assert_eq!(tools.len(), 21);
+        assert_eq!(tools.len(), 22);
         let names: Vec<&str> = tools
             .iter()
             .map(|t| t["function"]["name"].as_str().unwrap())
@@ -1316,6 +1348,7 @@ mod tests {
         assert!(names.contains(&"manage_people"));
         assert!(names.contains(&"manage_reminder"));
         assert!(names.contains(&"manage_google_calendar"));
+        assert!(names.contains(&"play_music"));
         assert!(names.contains(&"manage_whatsapp"));
         assert!(names.contains(&"manage_users"));
         assert!(

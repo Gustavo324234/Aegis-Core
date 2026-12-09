@@ -131,4 +131,17 @@ fn test_resolve_oauth_redirect_and_mobile_done_html() {
         render_callback_for_flow("mobile", "spotify", true, "Spotify conectado", "OK", None).0;
     assert!(mobile_html.contains("aegis://oauth-done?provider=spotify&status=ok"));
     assert!(!mobile_html.contains("access_token"));
+
+    // Auto-generated per-tenant body_uri does not bypass the active relay bounce
+    let (relay_uri, relay_state) = resolve_oauth_redirect_and_state(
+        Some("https://connect.orioncrea.com/u/Tavo_Dev"),
+        &headers,
+        None,
+        Some("https://connect.orioncrea.com/u/tavo-dev/api/oauth/spotify/callback".into()),
+        "spotify",
+        "Tavo_Dev",
+        "nonce12345678",
+    );
+    assert_eq!(relay_uri, "https://connect.orioncrea.com/oauth/callback/spotify");
+    assert_eq!(relay_state, "tavo-dev.nonce12345678");
 }

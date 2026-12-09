@@ -338,6 +338,8 @@ class AegisAssistantModule(private val reactCtx: ReactApplicationContext) :
     sessionKey: String,
     agentName: String,
     hangoverMs: Int,
+    userGender: String?,
+    personaTone: String?,
     promise: Promise
   ) {
     try {
@@ -348,6 +350,8 @@ class AegisAssistantModule(private val reactCtx: ReactApplicationContext) :
         putExtra("sessionKey", sessionKey)
         putExtra("agentName", agentName)
         putExtra("hangoverMs", hangoverMs)
+        putExtra("userGender", userGender ?: "neutral")
+        putExtra("personaTone", personaTone ?: "cordial")
       }
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         reactCtx.startForegroundService(intent)
@@ -631,15 +635,20 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.Normalizer
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.math.sqrt
@@ -659,12 +668,28 @@ class AegisVoiceForegroundService : Service(), TextToSpeech.OnInitListener {
   private val ttsBusy = AtomicBoolean(false)
   private var tts: TextToSpeech? = null
   private var ttsReady = false
+  @Volatile private var userGender: String = "neutral"
+  @Volatile private var personaTone: String = "cordial"
+  @Volatile private var lastGreeting: String = ""
+  @Volatile private var lastFarewell: String = ""
+  @Volatile private var activeTtsLatch: CountDownLatch? = null
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onCreate() {
     super.onCreate()
-    tts = TextToSpeech(applicationContext, this)
+    tts = TextToSpeech(applicationContext, this).apply {
+      setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+        override fun onStart(utteranceId: String?) {}
+        override fun onDone(utteranceId: String?) {
+          activeTtsLatch?.countDown()
+        }
+        @Deprecated("Deprecated in Java")
+        override fun onError(utteranceId: String?) {
+          activeTtsLatch?.countDown()
+        }
+      })
+    }
   }
 
   override fun onInit(status: Int) {
@@ -688,6 +713,8 @@ class AegisVoiceForegroundService : Service(), TextToSpeech.OnInitListener {
     val sessionKey = intent.getStringExtra("sessionKey") ?: return START_NOT_STICKY
     val agentName = intent.getStringExtra("agentName") ?: "Aegis"
     val hangoverMs = intent.getIntExtra("hangoverMs", 2400)
+    userGender = intent.getStringExtra("userGender") ?: "neutral"
+    personaTone = intent.getStringExtra("personaTone") ?: "cordial"
 
     ensureNotificationChannel()
     val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
@@ -820,13 +847,19 @@ class AegisVoiceForegroundService : Service(), TextToSpeech.OnInitListener {
               val res = postUtterance(baseUrl, tenantId, sessionKey, payload, mode)
               if (res != null && res.optBoolean("accepted", false)) {
                 if (res.optBoolean("wake_only", false)) {
+                  speakBlocking(pickWakeGreeting(userGender, personaTone))
                   followupUntil = System.currentTimeMillis() + 10000L
                 } else {
                   val cmd = res.optString("command", "").trim()
                   if (cmd.isNotEmpty()) {
-                    // Launch main app intent with prompt or notify backend chat
-                    openOrDispatchCommand(baseUrl, tenantId, sessionKey, cmd)
-                    followupUntil = System.currentTimeMillis() + 8000L
+                    if (inFollowup && isFarewellUtterance(cmd)) {
+                      speakBlocking(pickWakeFarewell(userGender, personaTone))
+                      followupUntil = 0L
+                    } else {
+                      // Launch main app intent with prompt or notify backend chat
+                      openOrDispatchCommand(baseUrl, tenantId, sessionKey, cmd)
+                      followupUntil = System.currentTimeMillis() + 8000L
+                    }
                   }
                 }
               }
@@ -875,6 +908,97 @@ class AegisVoiceForegroundService : Service(), TextToSpeech.OnInitListener {
     }
   }
 
+  private fun speakBlocking(text: String) {
+    if (!ttsReady || text.isBlank()) return
+    ttsBusy.set(true)
+    val latch = CountDownLatch(1)
+    activeTtsLatch = latch
+    try {
+      val params = Bundle()
+      val uid = "aegis_\${System.currentTimeMillis()}"
+      tts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, uid)
+      latch.await(4500, TimeUnit.MILLISECONDS)
+    } catch (_: Exception) {
+    } finally {
+      activeTtsLatch = null
+      ttsBusy.set(false)
+    }
+  }
+
+  private fun pickNonRepeating(pool: List<String>, lastValue: String): String {
+    if (pool.isEmpty()) return ""
+    if (pool.size == 1) return pool[0]
+    val candidates = pool.filter { it != lastValue }
+    return candidates.randomOrNull() ?: pool[0]
+  }
+
+  private fun pickWakeGreeting(gender: String, tone: String): String {
+    val pool = when (tone) {
+      "warm" -> when (gender) {
+        "male", "female" -> listOf("¡Sí! ¿Qué necesitás?", "¡Acá estoy! Decime.", "¿En qué te doy una mano?", "Te escucho, decime.", "¡Hola! ¿Qué hacemos hoy?")
+        else -> listOf("¡Sí! ¿Qué necesitás?", "¡Acá estoy! Decime.", "¿En qué te ayudo?", "Te escucho.", "¿Qué tal? Decime.")
+      }
+      "direct" -> when (gender) {
+        "male" -> listOf("¡Sí, señor! Decime.", "Te escucho.", "¿Qué necesitás?", "Adelante, señor.", "Listo, te escucho.")
+        "female" -> listOf("¡Sí, señora! Decime.", "Te escucho.", "¿Qué necesitás?", "Adelante, señora.", "Listo, te escucho.")
+        else -> listOf("¡Sí! Decime.", "Te escucho.", "¿Qué necesitás?", "Adelante.", "Listo, te escucho.")
+      }
+      else -> when (gender) {
+        "male" -> listOf("¡Sí, señor!", "¿En qué le puedo ayudar, señor?", "A sus órdenes, señor.", "Dígame, señor.", "Lo escucho, señor.")
+        "female" -> listOf("¡Sí, señora!", "¿En qué le puedo ayudar, señora?", "A sus órdenes, señora.", "Dígame, señora.", "La escucho, señora.")
+        else -> listOf("¡Sí! ¿En qué le puedo ayudar?", "A sus órdenes.", "Dígame, lo escucho.", "¿Qué necesita?", "Aquí estoy, dígame.")
+      }
+    }
+    val chosen = pickNonRepeating(pool, lastGreeting)
+    lastGreeting = chosen
+    return chosen
+  }
+
+  private fun pickWakeFarewell(gender: String, tone: String): String {
+    val pool = when (tone) {
+      "warm" -> when (gender) {
+        "male", "female" -> listOf("¡De nada!", "¡Un placer!", "¡Cuando quieras!", "¡Para eso estoy!", "¡Nos vemos! Avisame si necesitás algo más.")
+        else -> listOf("¡De nada!", "¡Un placer!", "¡Cuando quieras!", "¡Para eso estoy!", "Avisame cuando necesites algo más.")
+      }
+      "direct" -> when (gender) {
+        "male" -> listOf("¡De nada, señor!", "Listo, señor.", "Un placer.", "Cuando quieras.")
+        "female" -> listOf("¡De nada, señora!", "Listo, señora.", "Un placer.", "Cuando quieras.")
+        else -> listOf("¡De nada!", "Listo.", "Un placer.", "Cuando quieras.")
+      }
+      else -> when (gender) {
+        "male" -> listOf("¡De nada, señor!", "Un placer ayudarle, señor.", "Para servirle, señor.", "Cuando guste, señor.", "A su disposición, señor.")
+        "female" -> listOf("¡De nada, señora!", "Un placer ayudarle, señora.", "Para servirle, señora.", "Cuando guste, señora.", "A su disposición, señora.")
+        else -> listOf("¡De nada!", "Un placer ayudarle.", "Para servirle.", "Cuando guste.", "A su disposición.")
+      }
+    }
+    val chosen = pickNonRepeating(pool, lastFarewell)
+    lastFarewell = chosen
+    return chosen
+  }
+
+  private fun isFarewellUtterance(text: String): Boolean {
+    val exactSet = setOf(
+      "gracias", "muchas gracias", "mil gracias", "muchisimas gracias", "te agradezco",
+      "ok gracias", "dale gracias", "bueno gracias", "perfecto gracias", "genial gracias",
+      "listo gracias", "vale gracias", "listo", "eso es todo", "nada mas", "ya esta",
+      "por ahora nada mas", "chau", "chao", "adios", "hasta luego", "nos vemos",
+      "thanks", "thank you", "thank you very much", "bye", "goodbye"
+    )
+    val nfd = Normalizer.normalize(text.lowercase(), Normalizer.Form.NFD)
+    val normalized = nfd
+      .replace(Regex("[\\\\u0300-\\\\u036f]"), "")
+      .replace(Regex("[^\\\\w\\\\s]"), " ")
+      .replace(Regex("\\\\s+"), " ")
+      .trim()
+    if (normalized.isEmpty()) return false
+    if (exactSet.contains(normalized)) return true
+    val withoutTail = normalized
+      .replace(Regex("\\\\b(por todo|amigo|amiga|aegis|senor|senora)\\\\b"), "")
+      .replace(Regex("\\\\s+"), " ")
+      .trim()
+    return exactSet.contains(withoutTail)
+  }
+
   private fun openOrDispatchCommand(
     baseUrl: String,
     tenantId: String,
@@ -886,12 +1010,7 @@ class AegisVoiceForegroundService : Service(), TextToSpeech.OnInitListener {
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       putExtra("aegis_voice_command", command)
     }
-    if (ttsReady) {
-      ttsBusy.set(true)
-      tts?.speak("Entendido.", TextToSpeech.QUEUE_FLUSH, null, "aegis_ack")
-      Thread.sleep(650)
-      ttsBusy.set(false)
-    }
+    speakBlocking("Entendido.")
     if (launch != null) {
       startActivity(launch)
     }

@@ -159,9 +159,9 @@ export default function ConnectedAccountsScreen() {
       <View style={styles.infoBanner}>
         <Ionicons name="shield-checkmark-outline" size={24} color="#00E5CC" />
         <View style={styles.infoBannerTextContainer}>
-          <Text style={styles.infoBannerTitle}>OAuth Unificado PKCE (Citadel)</Text>
+          <Text style={styles.infoBannerTitle}>OAuth 1-Click Unificado (Orion ID)</Text>
           <Text style={styles.infoBannerDesc}>
-            Autorizá Google o Spotify desde el celular sobre HTTPS real. Los tokens se intercambian y cifran directamente en tu enclave Citadel sin pasar por la app ni por el relay.
+            Conectá Google y Spotify en un clic a través de Orion ID sobre HTTPS real. Los tokens se intercambian y cifran directamente en tu enclave Citadel sin pasar por la app ni por el relay.
           </Text>
         </View>
       </View>

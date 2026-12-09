@@ -16,7 +16,9 @@ import {
     getScoredVoices,
     ScoredVoice,
     VoiceGender,
+    UserGender,
 } from '../../audio/naturalVoice';
+import { detectPersonaTone } from '../../audio/wakePhrases';
 import {
     PersonaData,
     parsePersonaString,
@@ -40,6 +42,7 @@ export const AssistantProfileTab: React.FC<{ tenantId: string; sessionKey: strin
     const [customAvatarUrl, setCustomAvatarUrl] = useState<string>(initialPrefs.customAvatarUrl || '');
     const [voicePreset, setVoicePreset] = useState<string>(initialPrefs.voicePreset || 'female-warm');
     const [voiceGender, setVoiceGender] = useState<VoiceGender>(initialPrefs.voiceGender || 'female');
+    const [userGender, setUserGender] = useState<UserGender>(initialPrefs.userGender || 'neutral');
     const [voiceURI, setVoiceURI] = useState<string>(initialPrefs.voiceURI || '');
     const [availableVoices, setAvailableVoices] = useState<ScoredVoice[]>([]);
     const [isTestingVoice, setIsTestingVoice] = useState(false);
@@ -74,7 +77,11 @@ export const AssistantProfileTab: React.FC<{ tenantId: string; sessionKey: strin
                 const res = await fetch('/api/persona', { headers: getHeaders() });
                 if (res.ok) {
                     const data = await res.json();
-                    setPersona(parsePersonaString(data.persona || ''));
+                    const parsed = parsePersonaString(data.persona || '');
+                    setPersona(parsed);
+                    if (parsed.prompt.trim()) {
+                        saveVoicePrefs({ personaTone: detectPersonaTone(parsed.prompt) });
+                    }
                 }
             } catch (err) {
                 console.error('Fetch persona error:', err);
@@ -166,6 +173,10 @@ export const AssistantProfileTab: React.FC<{ tenantId: string; sessionKey: strin
                 body: JSON.stringify({ persona: composePersonaString(persona) }),
             });
             if (res.ok) {
+                saveVoicePrefs({
+                    userGender,
+                    personaTone: detectPersonaTone(persona.prompt),
+                });
                 await fetchAgentName();
                 setMessage({ type: 'success', text: '¡Personalización del asistente guardada!' });
             } else {
@@ -437,6 +448,38 @@ export const AssistantProfileTab: React.FC<{ tenantId: string; sessionKey: strin
                     rows={4}
                     className="w-full bg-black/50 border border-white/15 rounded-xl py-3 px-4 text-sm text-white focus:border-aegis-cyan/60 focus:outline-none transition-all placeholder:text-white/25 resize-none"
                 />
+
+                <div className="pt-1">
+                    <label className="text-[11px] font-mono text-white/60 uppercase tracking-wider block mb-2">
+                        ¿Cómo querés que te trate en respuestas rápidas por voz?
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                        {([
+                            { id: 'male', label: 'Señor' },
+                            { id: 'female', label: 'Señora' },
+                            { id: 'neutral', label: 'Neutro' },
+                        ] as const).map((opt) => {
+                            const selected = userGender === opt.id;
+                            return (
+                                <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => {
+                                        setUserGender(opt.id);
+                                        saveVoicePrefs({ userGender: opt.id });
+                                    }}
+                                    className={`py-2 px-3 rounded-xl border text-xs font-mono transition-all ${
+                                        selected
+                                            ? 'bg-aegis-cyan/15 border-aegis-cyan text-aegis-cyan font-bold'
+                                            : 'bg-white/[0.02] border-white/10 text-white/70 hover:bg-white/[0.06]'
+                                    }`}
+                                >
+                                    {opt.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
             </div>
 
             {message && (

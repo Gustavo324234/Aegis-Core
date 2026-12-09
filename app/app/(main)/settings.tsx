@@ -6,6 +6,7 @@ import {
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '@/stores/authStore';
 import { useSettingsStore } from '@/stores/settingsStore';
+import type { UserGender } from '@/audio/wakePhrases';
 import * as secureStorage from '@/services/secureStorage';
 import { PROVIDERS } from '@/constants/providers';
 import { TRANSLATIONS, Language } from '@/constants/i18n';
@@ -45,9 +46,12 @@ export default function SettingsScreen() {
     selectedProviderId,
     selectedModel,
     language,
+    userGender,
+    personaTone,
     setProvider,
     setModel,
     setLanguage,
+    setUserGender,
     loadSettings,
     refreshApiKeys,
     apiKeys: hasApiKeys,
@@ -133,7 +137,7 @@ export default function SettingsScreen() {
         Alert.alert('Permiso requerido', 'Habilitá el micrófono para Aegis.');
         return;
       }
-      await startAlwaysOnListening(serverUrl, tenantId, sessionKey, wakeAgentName, 2400);
+      await startAlwaysOnListening(serverUrl, tenantId, sessionKey, wakeAgentName, 2400, userGender, personaTone);
       setAlwaysOnActive(true);
     }
   };
@@ -391,6 +395,28 @@ export default function SettingsScreen() {
         </View>
         <View style={styles.card}>
           <Text style={styles.cardLabel}>ACTIVACIÓN: &ldquo;{wakeAgentName} escuchame&rdquo;</Text>
+
+          <Text style={[styles.cardLabel, { marginTop: 8, marginBottom: 8 }]}>
+            ¿CÓMO QUERÉS QUE TE TRATE EN RESPUESTAS RÁPIDAS POR VOZ?
+          </Text>
+          <View style={[styles.langGrid, { marginBottom: 12 }]}>
+            {([
+              { id: 'male', label: 'Señor' },
+              { id: 'female', label: 'Señora' },
+              { id: 'neutral', label: 'Neutro' },
+            ] as { id: UserGender; label: string }[]).map((opt) => (
+              <TouchableOpacity
+                key={opt.id}
+                style={[styles.langBtn, userGender === opt.id && styles.langBtnActive]}
+                onPress={() => void setUserGender(opt.id)}
+              >
+                <Text style={[styles.langText, userGender === opt.id && styles.langTextActive]}>
+                  {opt.label.toUpperCase()}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
           <TouchableOpacity
             style={styles.relinkBtn}
             onPress={async () => {

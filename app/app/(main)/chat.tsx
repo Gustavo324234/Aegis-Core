@@ -40,6 +40,8 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import ModeSelector from '@/components/ModeSelector';
 import ChatBubble from '@/components/ChatBubble';
 import VoiceButton from '@/components/VoiceButton';
+import MusicPlayer from '@/components/MusicPlayer';
+import { useMusicStore } from '@/stores/musicStore';
 import { nanoid } from 'nanoid/non-secure';
 import { TRANSLATIONS } from '@/constants/i18n';
 
@@ -68,7 +70,7 @@ export default function ChatScreen() {
   const { isOnline, isSyncing, pendingCount } = useSyncStore();
   const [pendingCardCount, setPendingCardCount] = useState(0);
 
-  const { selectedProviderId, selectedModel, language } = useSettingsStore();
+  const { selectedProviderId, selectedModel, language, userGender, personaTone } = useSettingsStore();
   const t = TRANSLATIONS[language];
 
   const [inputText, setInputText] = useState('');
@@ -183,6 +185,45 @@ export default function ChatScreen() {
       },
       onProactiveCard: () => {
         setPendingCardCount((n) => n + 1);
+      },
+      onMusicPlay: (musicData) => {
+        const { playTrack } = useMusicStore.getState();
+        if (musicData.video_id) {
+          playTrack({
+            videoId: musicData.video_id,
+            title: musicData.title || 'Unknown',
+            channel: musicData.channel || 'YouTube',
+            thumbnail: musicData.thumbnail || '',
+            provider: 'youtube',
+          });
+        } else if (musicData.track_id || musicData.track_uri) {
+          playTrack({
+            videoId: musicData.track_id || musicData.track_uri || '',
+            title: musicData.title || 'Unknown',
+            channel: musicData.channel || 'Spotify',
+            thumbnail: musicData.thumbnail || '',
+            provider: 'spotify',
+          });
+        }
+      },
+      onMusicControl: (ctrl) => {
+        const { setPlaying, setVolume, closePlayer } = useMusicStore.getState();
+        switch (ctrl.action) {
+          case 'pause':
+            setPlaying(false);
+            break;
+          case 'resume':
+            setPlaying(true);
+            break;
+          case 'stop':
+            closePlayer();
+            break;
+          case 'volume': {
+            const vol = parseInt(ctrl.value ?? '70', 10);
+            if (!isNaN(vol)) setVolume(Math.min(100, Math.max(0, vol)));
+            break;
+          }
+        }
       },
       onError: (msg) => {
         if (!hasReceivedMessage.current) {
@@ -306,20 +347,30 @@ export default function ChatScreen() {
     setIsListening(true);
     clearError();
     try {
-      const res = await voiceService.captureAndProcessUtterance(serverUrl, tenantId, sessionKey, {
-        hangoverMs: 2400,
-        mode: 'direct',
-        lang: language === 'es' ? 'es-AR' : 'en-US',
-      });
-      if (!res.accepted) {
-        if (res.reason === 'speaker_mismatch') {
-          setError('Voz no reconocida por el filtro biométrico.');
+      const outcome = await voiceService.processInteractiveVoiceTurn(
+        serverUrl,
+        tenantId,
+        sessionKey,
+        {
+          hangoverMs: 2400,
+          mode: isConversationMode ? 'followup' : 'direct',
+          lang: language === 'es' ? 'es-AR' : 'en-US',
+          userGender,
+          personaTone,
+        },
+      );
+      if (outcome.kind === 'rejected') {
+        setError('Voz no reconocida por el filtro biométrico.');
+        return;
+      }
+      if (outcome.kind === 'wake_farewell') {
+        if (isConversationMode) {
+          setConversationMode(false);
         }
         return;
       }
-      const cmd = (res.command || res.transcript || '').trim();
-      if (cmd) {
-        await handleSendMessage(cmd);
+      if (outcome.kind === 'command' && outcome.command) {
+        await handleSendMessage(outcome.command);
       }
     } catch (e: any) {
       setError(e?.message || 'Error procesando audio');
@@ -510,6 +561,8 @@ export default function ChatScreen() {
           <Text style={styles.errorText}>{error}</Text>
         </View>
       )}
+
+      <MusicPlayer />
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}>
         {pendingImages.length > 0 && (

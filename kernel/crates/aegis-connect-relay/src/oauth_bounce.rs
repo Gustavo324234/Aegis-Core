@@ -1,13 +1,18 @@
-use crate::auth::normalize_tenant_slug;
+use crate::auth::{normalize_tenant_slug, verify_token_against_config};
 use crate::{proxy_http_to_tenant, RelayState};
 use axum::{
     body::Bytes,
     extract::{OriginalUri, Path, Query, State},
     http::{HeaderMap, Method, StatusCode},
     response::{Html, IntoResponse, Response},
+    Json,
 };
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+const DEFAULT_GOOGLE_CLIENT_ID: &str =
+    "554832916061-h41pnta5dhtl4o46e0fh7b1kc8srs83m.apps.googleusercontent.com";
 
 /// Parses `state` formatted as `<tenant_slug>.<nonce>`.
 /// Returns `None` if malformed or missing a sufficiently long nonce.
@@ -66,6 +71,185 @@ pub async fn handle_oauth_callback_bounce(
         Bytes::new(),
     )
     .await
+}
+
+#[derive(Deserialize)]
+pub struct OAuthTokenExchangeRequest {
+    pub grant_type: String,
+    #[serde(default)]
+    pub client_id: Option<String>,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub redirect_uri: Option<String>,
+    #[serde(default)]
+    pub code_verifier: Option<String>,
+    #[serde(default)]
+    pub refresh_token: Option<String>,
+}
+
+/// Stateless OAuth token exchange/refresh proxy for Google Web Client credentials.
+/// Keeps `GOOGLE_OAUTH_CLIENT_SECRET` exclusively on the relay host while requiring
+/// a valid Orion ID token (`x-citadel-tenant` + `Authorization: Bearer ...`).
+pub async fn handle_oauth_token_exchange(
+    Path(provider): Path<String>,
+    headers: HeaderMap,
+    State(state): State<Arc<RelayState>>,
+    Json(req): Json<OAuthTokenExchangeRequest>,
+) -> Response {
+    let prov = provider.trim().to_ascii_lowercase();
+    if prov != "google" {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "unsupported_provider" })),
+        )
+            .into_response();
+    }
+
+    let raw_tenant = headers
+        .get("x-citadel-tenant")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    let tenant_id = normalize_tenant_slug(raw_tenant);
+    if tenant_id.is_empty() || tenant_id.len() > 64 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "invalid_tenant" })),
+        )
+            .into_response();
+    }
+
+    let raw_token = headers
+        .get("authorization")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix("Bearer "))
+        .unwrap_or("");
+    let token_tenant = raw_token
+        .strip_prefix("orion_id_tok_live_aegis_")
+        .and_then(|rest| rest.rsplit_once('_').map(|(t, _)| normalize_tenant_slug(t)))
+        .filter(|t| !t.is_empty() && t.len() <= 64);
+    let token_valid = verify_token_against_config(&state.auth, &tenant_id, raw_token)
+        || token_tenant
+            .as_deref()
+            .is_some_and(|tt| verify_token_against_config(&state.auth, tt, raw_token));
+    if !token_valid {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "unauthorized_orion_id_token" })),
+        )
+            .into_response();
+    }
+
+    let Some(client_secret) = std::env::var("GOOGLE_OAUTH_CLIENT_SECRET")
+        .or_else(|_| std::env::var("GOOGLE_CLIENT_SECRET"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({
+                "error": "relay_secret_unconfigured",
+                "error_description": "GOOGLE_OAUTH_CLIENT_SECRET is not configured on the Orion relay."
+            })),
+        )
+            .into_response();
+    };
+
+    let expected_client_id = std::env::var("GOOGLE_OAUTH_CLIENT_ID")
+        .or_else(|_| std::env::var("GOOGLE_CLIENT_ID"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_GOOGLE_CLIENT_ID.to_string());
+
+    if let Some(req_cid) = req.client_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if req_cid != expected_client_id {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error": "client_id_mismatch",
+                    "error_description": "Relay secret only authorizes Aegis OS's registered Google Client ID."
+                })),
+            )
+                .into_response();
+        }
+    }
+
+    let mut form_params: Vec<(&str, &str)> = Vec::new();
+    match req.grant_type.as_str() {
+        "authorization_code" => {
+            let (Some(code), Some(redirect_uri), Some(code_verifier)) = (
+                req.code.as_deref().filter(|s| !s.trim().is_empty()),
+                req.redirect_uri.as_deref().filter(|s| !s.trim().is_empty()),
+                req.code_verifier.as_deref().filter(|s| !s.trim().is_empty()),
+            ) else {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": "missing_authorization_code_params" })),
+                )
+                    .into_response();
+            };
+            form_params.push(("grant_type", "authorization_code"));
+            form_params.push(("code", code));
+            form_params.push(("redirect_uri", redirect_uri));
+            form_params.push(("code_verifier", code_verifier));
+        }
+        "refresh_token" => {
+            let Some(rt) = req
+                .refresh_token
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            else {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": "missing_refresh_token" })),
+                )
+                    .into_response();
+            };
+            form_params.push(("grant_type", "refresh_token"));
+            form_params.push(("refresh_token", rt));
+        }
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": "unsupported_grant_type" })),
+            )
+                .into_response();
+        }
+    }
+
+    form_params.push(("client_id", &expected_client_id));
+    form_params.push(("client_secret", &client_secret));
+
+    let http = reqwest::Client::new();
+    let resp = match http
+        .post("https://oauth2.googleapis.com/token")
+        .form(&form_params)
+        .timeout(std::time::Duration::from_secs(12))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({
+                    "error": "upstream_google_error",
+                    "error_description": e.to_string()
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .unwrap_or_else(|_| serde_json::json!({ "error": "invalid_google_json" }));
+
+    (status, Json(body)).into_response()
 }
 
 #[cfg(test)]
@@ -194,6 +378,35 @@ mod tests {
         assert_eq!(
             forwarded_path,
             "/api/oauth/google/callback?code=secret_code_1&state=tavo.nonce123456"
+        );
+
+        // 4. Token exchange requires valid Orion ID token
+        let unauth_tok = client
+            .post(format!("http://{}/oauth/token/google", relay_addr))
+            .header("x-citadel-tenant", "tavo")
+            .header("Authorization", "Bearer invalid_tok")
+            .json(&serde_json::json!({
+                "grant_type": "refresh_token",
+                "refresh_token": "rt_dummy"
+            }))
+            .send()
+            .await?;
+        assert_eq!(unauth_tok.status(), StatusCode::UNAUTHORIZED);
+
+        // 5. Valid Orion ID token passes auth (503 when GOOGLE_OAUTH_CLIENT_SECRET is unset)
+        let valid_tok_res = client
+            .post(format!("http://{}/oauth/token/google", relay_addr))
+            .header("x-citadel-tenant", "tavo")
+            .header("Authorization", format!("Bearer {}", token))
+            .json(&serde_json::json!({
+                "grant_type": "refresh_token",
+                "refresh_token": "rt_dummy"
+            }))
+            .send()
+            .await?;
+        assert!(
+            valid_tok_res.status() == StatusCode::SERVICE_UNAVAILABLE
+                || valid_tok_res.status() == StatusCode::BAD_REQUEST
         );
         Ok(())
     }

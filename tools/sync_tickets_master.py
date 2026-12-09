@@ -184,7 +184,7 @@ def get_target_section(ticket):
         return "EPIC 62 — Cognitive Efficiency, Adaptive Intelligence & 2026 Model Matrix"
     elif 451 <= num <= 456:
         return "EPIC 68 — Modularización Quirúrgica y Salud del Código"
-    elif 460 <= num <= 466:
+    elif 460 <= num <= 467:
         return "EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)"
     elif num >= 440:
         return "EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos"

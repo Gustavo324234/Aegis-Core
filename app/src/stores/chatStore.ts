@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { nanoid } from 'nanoid/non-secure';
 import type { ChatMessage, SyncDeliveryStatus } from '@/types/chat';
 import * as offlineDb from '@/services/offlineDb';
+import { parseMusicTagsFromText, useMusicStore } from '@/stores/musicStore';
 
 interface ChatState {
   messages: ChatMessage[];
@@ -127,9 +128,33 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const msgs = [...s.messages];
       const last = msgs.findLastIndex((m) => m.role === 'assistant');
       if (last >= 0) {
-        const finalized = { ...msgs[last], isStreaming: false, syncStatus: 'synced' as const };
+        const parsed = parseMusicTagsFromText(msgs[last].content);
+        const finalized = {
+          ...msgs[last],
+          content: parsed.cleanedText,
+          isStreaming: false,
+          syncStatus: 'synced' as const,
+        };
         msgs[last] = finalized;
         void offlineDb.upsertCachedMessage(finalized).catch(() => {});
+
+        const musicStore = useMusicStore.getState();
+        if (parsed.play) {
+          musicStore.playTrack({
+            videoId: parsed.play.trackId,
+            title: parsed.play.title,
+            channel: parsed.play.provider === 'spotify' ? 'Spotify' : 'YouTube',
+            thumbnail: '',
+            provider: parsed.play.provider,
+          });
+        } else if (parsed.control) {
+          if (parsed.control.action === 'pause') musicStore.setPlaying(false);
+          else if (parsed.control.action === 'resume') musicStore.setPlaying(true);
+          else if (parsed.control.action === 'stop') musicStore.closePlayer();
+          else if (parsed.control.action === 'volume' && parsed.control.volume !== undefined) {
+            musicStore.setVolume(parsed.control.volume);
+          }
+        }
       }
       return { messages: msgs, isStreaming: false, isProcessingTool: false };
     }),

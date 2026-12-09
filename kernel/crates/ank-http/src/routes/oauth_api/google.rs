@@ -110,13 +110,9 @@ pub async fn start_google_oauth(
     .await
     .map_err(AegisHttpError::Internal)?;
 
-    let client_id = creds.client_id.ok_or_else(|| {
-        AegisHttpError::BadRequest(
-            "Falta configurar el Client ID de Google (podés usar el Client ID de Orion Creative \
-             y pegarlo en Cuentas Conectadas o en GOOGLE_OAUTH_CLIENT_ID)."
-                .into(),
-        )
-    })?;
+    let client_id = creds
+        .client_id
+        .unwrap_or_else(|| ank_core::oauth::DEFAULT_GOOGLE_CLIENT_ID.to_string());
 
     let tunnel_url = state.tunnel_url.read().await.clone();
     let nonce = uuid::Uuid::new_v4().simple().to_string();
@@ -267,25 +263,77 @@ pub async fn google_oauth_callback(
         );
     };
 
-    let mut form_params: Vec<(&str, &str)> = vec![
-        ("grant_type", "authorization_code"),
-        ("code", code),
-        ("client_id", &flow.client_id),
-        ("redirect_uri", &flow.redirect_uri),
-        ("code_verifier", &flow.code_verifier),
-    ];
-    if let Some(ref secret) = flow.client_secret {
-        form_params.push(("client_secret", secret));
-    }
-
     let client = reqwest::Client::new();
-    let token_res = match client
-        .post("https://oauth2.googleapis.com/token")
-        .form(&form_params)
-        .timeout(std::time::Duration::from_secs(12))
-        .send()
+    let token_resp_res = if flow.client_secret.is_none() {
+        let db_orion_token = TenantDB::with_async(
+            flow.tenant_id.clone(),
+            flow.session_key_hash.clone(),
+            |db| Ok(db.workspace_config_get("orion_id_token").ok().flatten()),
+        )
         .await
-    {
+        .ok()
+        .flatten();
+
+        if let Some((orion_tok, relay_hint)) = ank_core::oauth::resolve_orion_connect_credentials(
+            Some(&state.config.data_dir),
+            db_orion_token.as_deref(),
+        ) {
+            let tunnel_hint = state.tunnel_url.read().await.clone();
+            let relay_origin = ank_core::oauth::resolve_relay_http_origin(
+                tunnel_hint
+                    .as_deref()
+                    .or(relay_hint.as_deref())
+                    .or(Some(flow.redirect_uri.as_str())),
+            );
+            ank_core::oauth::post_google_token_via_relay(
+                &client,
+                &relay_origin,
+                &flow.tenant_id,
+                &orion_tok,
+                json!({
+                    "grant_type": "authorization_code",
+                    "client_id": flow.client_id,
+                    "code": code,
+                    "redirect_uri": flow.redirect_uri,
+                    "code_verifier": flow.code_verifier,
+                }),
+            )
+            .await
+        } else {
+            let form_params: Vec<(&str, &str)> = vec![
+                ("grant_type", "authorization_code"),
+                ("code", code),
+                ("client_id", &flow.client_id),
+                ("redirect_uri", &flow.redirect_uri),
+                ("code_verifier", &flow.code_verifier),
+            ];
+            client
+                .post("https://oauth2.googleapis.com/token")
+                .form(&form_params)
+                .timeout(std::time::Duration::from_secs(12))
+                .send()
+                .await
+        }
+    } else {
+        let mut form_params: Vec<(&str, &str)> = vec![
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("client_id", &flow.client_id),
+            ("redirect_uri", &flow.redirect_uri),
+            ("code_verifier", &flow.code_verifier),
+        ];
+        if let Some(ref secret) = flow.client_secret {
+            form_params.push(("client_secret", secret));
+        }
+        client
+            .post("https://oauth2.googleapis.com/token")
+            .form(&form_params)
+            .timeout(std::time::Duration::from_secs(12))
+            .send()
+            .await
+    };
+
+    let token_res = match token_resp_res {
         Ok(r) => r,
         Err(e) => {
             return (

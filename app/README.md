@@ -45,6 +45,19 @@ npx expo prebuild --platform android
 
 Luego abrí **`app/android`** desde **Android Studio**, esperá Gradle Sync y ejecutá **Build → Build APK(s)** o **Run (`▶`)**.
 
+También podés compilar el APK release directo por CLI y actualizar la copia local lista para transferir al teléfono:
+
+```powershell
+cd app
+npx expo prebuild --platform android
+cd android
+.\gradlew.bat assembleRelease
+Copy-Item app\build\outputs\apk\release\app-release.apk ..\..\tools\agent_sandbox\server_data\aegis-android.apk -Force
+```
+
+- **Salida Gradle:** `app/android/app/build/outputs/apk/release/app-release.apk`
+- **Copia local consolidada (lista para pasar al teléfono):** `tools/agent_sandbox/server_data/aegis-android.apk`
+
 Para preparar un bundle `.aab` destinado a **Google Play Store** (sin `REQUEST_INSTALL_PACKAGES` ni `usesCleartextTraffic`):
 
 ```bash

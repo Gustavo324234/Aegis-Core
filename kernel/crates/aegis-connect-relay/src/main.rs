@@ -124,6 +124,10 @@ fn build_router(state: Arc<RelayState>) -> Router {
             "/oauth/callback/:provider",
             get(oauth_bounce::handle_oauth_callback_bounce),
         )
+        .route(
+            "/oauth/token/:provider",
+            post(oauth_bounce::handle_oauth_token_exchange),
+        )
         .route("/u/:tenant", any(proxy_request))
         .route("/u/:tenant/*path", any(proxy_request))
         .layer(DefaultBodyLimit::max(MAX_TUNNEL_BODY_BYTES))

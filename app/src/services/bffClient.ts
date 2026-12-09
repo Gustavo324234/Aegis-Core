@@ -94,11 +94,28 @@ export async function fetchConnectionInfo(
 
 // --- WebSocket Chat (Aegis-Core ank-server protocol) ---
 
+export interface MusicPlayPayload {
+  provider?: string;
+  video_id?: string;
+  track_uri?: string;
+  track_id?: string;
+  title?: string;
+  channel?: string;
+  thumbnail?: string;
+}
+
+export interface MusicControlPayload {
+  action?: string;
+  value?: string;
+}
+
 export interface ChatCallbacks {
   onToken: (token: string) => void;
   onDone: () => void;
   onError: (message: string) => void;
   onProactiveCard?: (card: Record<string, unknown>) => void;
+  onMusicPlay?: (payload: MusicPlayPayload) => void;
+  onMusicControl?: (payload: MusicControlPayload) => void;
 }
 
 export function connectChat(
@@ -122,6 +139,16 @@ export function connectChat(
         case 'proactive_card':
           if (data && typeof data === 'object') {
             callbacks.onProactiveCard?.(data as Record<string, unknown>);
+          }
+          break;
+        case 'music_play':
+          if (data && typeof data === 'object') {
+            callbacks.onMusicPlay?.(data as MusicPlayPayload);
+          }
+          break;
+        case 'music_control':
+          if (data && typeof data === 'object') {
+            callbacks.onMusicControl?.(data as MusicControlPayload);
           }
           break;
         case 'kernel_event':
@@ -237,6 +264,62 @@ export async function fetchSyncDelta(
     throw new Error(`Sync delta failed (${res.status})`);
   }
   return res.json();
+}
+
+export interface RelatedTrackItem {
+  videoId: string;
+  title: string;
+  channel: string;
+  thumbnail: string;
+  provider: 'spotify' | 'youtube';
+}
+
+export async function fetchRelatedTracks(
+  serverUrl: string,
+  tenantId: string,
+  sessionKey: string,
+  params: { provider: string; query: string; excludeIds: string[] },
+): Promise<RelatedTrackItem[]> {
+  try {
+    const res = await fetch(buildUrl(serverUrl, '/api/music/related'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-citadel-tenant': tenantId,
+        'x-citadel-key': sessionKey,
+      },
+      body: JSON.stringify({
+        provider: params.provider,
+        query: params.query,
+        exclude_ids: params.excludeIds,
+      }),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.tracks) ? data.tracks : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchSpotifyToken(
+  serverUrl: string,
+  tenantId: string,
+  sessionKey: string,
+): Promise<string | null> {
+  try {
+    const res = await fetch(buildUrl(serverUrl, '/api/oauth/spotify/token'), {
+      headers: {
+        'x-citadel-tenant': tenantId,
+        'x-citadel-key': sessionKey,
+      },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return typeof data?.access_token === 'string' ? data.access_token : null;
+  } catch {
+    return null;
+  }
 }
 
 export { buildUrl, buildWsUrl };

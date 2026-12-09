@@ -116,6 +116,34 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         push_unique("manage_google_calendar");
     }
 
+    // 2b. Music & Spotify/YouTube playback
+    let music_kws = [
+        "musica",
+        "música",
+        "cancion",
+        "canción",
+        "spotify",
+        "youtube",
+        "reproduc",
+        "pone ",
+        "poné ",
+        "escuchar",
+        "playlist",
+        "pausa",
+        "volumen",
+        "rock",
+        "jazz",
+        "pop",
+        "tema ",
+        "album",
+        "álbum",
+        "banda ",
+        "artista",
+    ];
+    if has_any(&recent_window, &music_kws) {
+        push_unique("play_music");
+    }
+
     // 3. WhatsApp & contacts
     let whatsapp_kws = [
         "whatsapp",
@@ -366,6 +394,7 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
                         "manage_people" => push_unique("manage_people"),
                         "manage_reminder" => push_unique("manage_reminder"),
                         "manage_google_calendar" => push_unique("manage_google_calendar"),
+                        "play_music" => push_unique("play_music"),
                         "manage_whatsapp" => push_unique("manage_whatsapp"),
                         "manage_users" => push_unique("manage_users"),
                         "inspect_github_repo" => push_unique("inspect_github_repo"),
@@ -592,22 +621,14 @@ impl CognitiveHAL {
             _ => String::new(),
         };
 
-        let has_music_plugin = !casual_turn
-            && self
-                .plugin_manager
-                .read()
-                .await
-                .is_plugin_active("music_search");
+        let has_music_tool = !casual_turn
+            && select_chat_tool_names(&pcb.memory_pointers.l1_instruction, &[]).contains(&"play_music");
 
-        let music_section = if has_music_plugin {
+        let music_section = if has_music_tool {
             "\n\nMÚSICA — INSTRUCCIONES:\
-             \n- Para reproducir: [SYS_CALL_PLUGIN(\"music_search\", {\"query\": \"<artista canción>\", \"max_results\": 1})] y luego [MUSIC_PLAY:youtube:<video_id>] (o [MUSIC_PLAY:spotify:<track_id>] si usas Spotify)\
-             \n- Para pausar: responde brevemente y termina con [MUSIC_PAUSE]\
-             \n- Para continuar: responde brevemente y termina con [MUSIC_RESUME]\
-             \n- Para detener: responde brevemente y termina con [MUSIC_STOP]\
-             \n- Para cambiar volumen: termina con [MUSIC_VOLUME:<0-100>]\
-             \n- Para cambiar canción: haz una nueva búsqueda y usa [MUSIC_PLAY:youtube:<nuevo_video_id>]\
-             \nNunca expliques estos tags al usuario. Solo úsalos.\n"
+             \n- Usá siempre la tool `play_music` (no digas que no tenés reproductor).\
+             \n- Al responder luego de usar `play_music`, incluí al final de tu respuesta el tag exacto devuelto por la tool (por ejemplo `[MUSIC_PLAY:spotify:<track_id>]`, `[MUSIC_PLAY:youtube:<video_id>]`, `[MUSIC_PAUSE]`, `[MUSIC_RESUME]`, `[MUSIC_STOP]` o `[MUSIC_VOLUME:<0-100>]`).\
+             \n- Nunca expliques esos tags al usuario; solo incluilos al final.\n"
         } else {
             ""
         };

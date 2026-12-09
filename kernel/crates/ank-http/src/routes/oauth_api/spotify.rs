@@ -16,9 +16,22 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-/// CORE-437: Client ID público PKCE de Spotify registrado para Aegis OS
-/// (mismo valor usado en `app/src/constants/oauth.ts`).
-const DEFAULT_SPOTIFY_CLIENT_ID: &str = "3b1ff5d1f6d04fb3af5bdb1489062644";
+pub async fn get_spotify_access_token(
+    auth: CitadelAuthenticated,
+) -> Result<Json<serde_json::Value>, AegisHttpError> {
+    let http = std::sync::Arc::new(reqwest::Client::new());
+    let token = ank_core::oauth::get_or_refresh_token_for_tenant(
+        &http,
+        &auth.tenant_id,
+        &auth.session_key_hash,
+        "spotify",
+        false,
+    )
+    .await
+    .map_err(|e| AegisHttpError::BadRequest(e.to_string()))?;
+
+    Ok(Json(json!({ "access_token": token })))
+}
 
 pub async fn save_spotify_config(
     auth: CitadelAuthenticated,
@@ -79,13 +92,7 @@ pub async fn start_spotify_oauth(
 
     let client_id = creds
         .client_id
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            std::env::var("SPOTIFY_OAUTH_CLIENT_ID")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-        })
-        .unwrap_or_else(|| DEFAULT_SPOTIFY_CLIENT_ID.to_string());
+        .unwrap_or_else(|| ank_core::oauth::DEFAULT_SPOTIFY_CLIENT_ID.to_string());
 
     let tunnel_url = state.tunnel_url.read().await.clone();
     let nonce = uuid::Uuid::new_v4().simple().to_string();

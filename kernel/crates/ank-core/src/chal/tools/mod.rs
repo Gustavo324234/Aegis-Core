@@ -207,7 +207,7 @@ impl CognitiveHAL {
                 self.exec_provider_module_tool(tc.function.name.as_str(), args, _pid, pcb)
                     .await
             }
-            "manage_google_calendar" | "manage_whatsapp" | "manage_users" => {
+            "manage_google_calendar" | "play_music" | "manage_whatsapp" | "manage_users" => {
                 self.exec_channel_user_tool(tc.function.name.as_str(), args, _pid, pcb)
                     .await
             }

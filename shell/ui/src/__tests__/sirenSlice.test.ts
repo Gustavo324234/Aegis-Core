@@ -118,4 +118,89 @@ describe('sirenSlice (CORE-431)', () => {
         });
         expect(useAegisStore.getState().isRecording).toBe(false);
     });
+
+    it('speaks zero-token greeting on wake_only and closes without tokens on gratitude during followup', async () => {
+        vi.spyOn(naturalVoice, 'loadVoicePrefs').mockReturnValue({
+            voiceURI: '',
+            voiceGender: 'female',
+            userGender: 'male',
+            personaTone: 'cordial',
+            voicePreset: 'female-warm',
+            rate: 1.02,
+            pitch: 1.0,
+            lang: 'es-AR',
+            autoContinueMic: false,
+            silenceHangoverMs: 2400,
+            followupWindowSecs: 10,
+            avatarId: 'orb-cyan',
+            customAvatarUrl: '',
+        });
+
+        const speakSpy = vi
+            .spyOn(naturalVoice, 'speakNaturalText')
+            .mockImplementation((_text, onDone) => {
+                onDone?.();
+            });
+        const sendSpy = vi.fn().mockResolvedValue(undefined);
+        const originalSend = useAegisStore.getState().sendMessage;
+
+        let capturedOnSegmentReady: ((res: { pcmB64: string }) => Promise<void>) | null = null;
+        vi.spyOn(smartVadRecorder, 'startContinuousWakeMonitor').mockImplementation((opts) => {
+            capturedOnSegmentReady = opts.onSegmentReady as (res: { pcmB64: string }) => Promise<void>;
+            return { stopNow: vi.fn(), cancel: vi.fn() };
+        });
+
+        useAegisStore.setState({
+            inputMode: 'wakeword',
+            sttReady: true,
+            isRecording: false,
+            isWakewordListening: false,
+            wakeFollowupUntil: 0,
+            sendMessage: sendSpy,
+        });
+
+        useAegisStore.getState().startWakewordListener();
+        expect(capturedOnSegmentReady).not.toBeNull();
+
+        // 1. Bare wakeword ("Aegis!") -> wake_only: true -> zero-token greeting + arm followup
+        fetchMock.mockResolvedValueOnce(
+            new Response(
+                JSON.stringify({
+                    accepted: true,
+                    wake_only: true,
+                    command: '',
+                    transcript: 'Aegis',
+                    agent_name: 'Aegis',
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+        );
+
+        await capturedOnSegmentReady!({ pcmB64: 'AAAA' });
+        expect(speakSpy).toHaveBeenCalledTimes(1);
+        expect(speakSpy.mock.calls[0][0].toLowerCase()).toContain('señor');
+        expect(sendSpy).not.toHaveBeenCalled();
+        expect(useAegisStore.getState().wakeFollowupUntil).toBeGreaterThan(Date.now());
+
+        // 2. Gratitude during followup ("Muchas gracias") -> zero-token farewell + disarm followup
+        fetchMock.mockResolvedValueOnce(
+            new Response(
+                JSON.stringify({
+                    accepted: true,
+                    wake_only: false,
+                    command: 'Muchas gracias',
+                    transcript: 'Muchas gracias',
+                    agent_name: 'Aegis',
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+        );
+
+        await capturedOnSegmentReady!({ pcmB64: 'BBBB' });
+        expect(speakSpy).toHaveBeenCalledTimes(2);
+        expect(sendSpy).not.toHaveBeenCalled();
+        expect(useAegisStore.getState().wakeFollowupUntil).toBe(0);
+
+        useAegisStore.setState({ sendMessage: originalSend });
+    });
 });

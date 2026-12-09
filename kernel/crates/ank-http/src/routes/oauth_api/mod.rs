@@ -21,7 +21,9 @@ pub use google::{
     google_oauth_callback, save_google_config, start_google_oauth, GoogleCallbackQuery,
     GoogleClientConfigBody, GoogleStartBody,
 };
-pub use spotify::{save_spotify_config, spotify_oauth_callback, start_spotify_oauth};
+pub use spotify::{
+    get_spotify_access_token, save_spotify_config, spotify_oauth_callback, start_spotify_oauth,
+};
 
 pub(super) const OAUTH_FLOW_TTL_SECS: u64 = 600;
 
@@ -269,12 +271,13 @@ pub(super) fn resolve_oauth_redirect_and_state(
     nonce: &str,
 ) -> (String, String) {
     let has_saved = saved.as_deref().is_some_and(|s| !s.trim().is_empty());
-    let has_body = body_uri
+    let has_explicit_body = body_uri
         .as_deref()
         .map(str::trim)
-        .is_some_and(|s| s.starts_with("http://") || s.starts_with("https://"));
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .is_some_and(|s| !s.contains("/u/") || !s.ends_with(&format!("/api/oauth/{}/callback", provider)));
 
-    if has_saved || has_body {
+    if has_saved || has_explicit_body {
         return (
             infer_redirect_uri_for(headers, saved, body_uri, provider),
             nonce.to_string(),
@@ -552,6 +555,7 @@ pub fn router() -> axum::Router<crate::AppState> {
         )
         .route("/spotify/config", axum::routing::post(save_spotify_config))
         .route("/spotify/start", axum::routing::post(start_spotify_oauth))
+        .route("/spotify/token", axum::routing::get(get_spotify_access_token))
         .route(
             "/spotify/callback",
             axum::routing::get(spotify_oauth_callback),

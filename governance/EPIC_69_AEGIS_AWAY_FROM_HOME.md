@@ -2,7 +2,7 @@
 
 - **Fecha:** 2026-12-06
 - **Autor:** Arquitecto IA
-- **Estado:** 🚧 En Curso (`7/8` Done — `CORE-432` y `CORE-460`..`CORE-465` Done; `CORE-466` en curso pendiente de QA físico restante en 4G/5G y reconciliación de `CORE-424`/`CORE-425`)
+- **Estado:** 🚧 En Curso (`7/9` Done — `CORE-432` y `CORE-460`..`CORE-465` Done; `CORE-466` en curso; `CORE-467` pendiente)
 - **Prerrequisito:** `EPIC 68` cerrada en `main` (`CORE-451`..`CORE-456`) y `CORE-459` (baseline glibc `2.35` en Linux x86_64)
 
 ---
@@ -51,6 +51,7 @@ La auditoría previa del código detectó **cuatro brechas reales** que condicio
 | 1 | [CORE-464](./Tickets/CORE-464.md) | feat | OAuth móvil unificado sobre HTTPS: bounce stateless `/oauth/callback/:provider` en el relay + PKCE `ank-server` | CORE-460 | ✅ Done |
 | 2 | [CORE-465](./Tickets/CORE-465.md) | feat | App móvil offline-first (`expo-sqlite`): cola delta FIFO y sync incremental idempotente en `ank-http` | CORE-461, CORE-463 | ✅ Done |
 | 2 | [CORE-466](./Tickets/CORE-466.md) | test | Suite QA E2E "Fuera de Casa", telemetría de túnel/sync, docs y reconciliación de `CORE-424`/`CORE-425` | CORE-432, CORE-464, CORE-465 | 🚧 In Progress |
+| 2 | [CORE-467](./Tickets/CORE-467.md) | feat | Identificador global único de nodo (`node_id`) en Aegis Connect desacoplado del tenant local | CORE-432, CORE-460, CORE-461 | 📝 Pending |
 
 ```mermaid
 flowchart LR
@@ -64,6 +65,8 @@ flowchart LR
     C432 --> C466["CORE-466: QA E2E 4G/5G + Docs + Reconciliación"]
     C464 --> C466
     C465 --> C466
+    C432 --> C467["CORE-467: node_id único multiusuario"]
+    C461 --> C467
 ```
 
 *(Nota: en Ola 1, `CORE-461`, `CORE-462` y `CORE-464` pueden desarrollarse en paralelo una vez cerrado `CORE-460`.)*
