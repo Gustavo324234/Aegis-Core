@@ -163,7 +163,12 @@ pub async fn handle_oauth_token_exchange(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DEFAULT_GOOGLE_CLIENT_ID.to_string());
 
-    if let Some(req_cid) = req.client_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(req_cid) = req
+        .client_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         if req_cid != expected_client_id {
             return (
                 StatusCode::FORBIDDEN,
@@ -182,7 +187,9 @@ pub async fn handle_oauth_token_exchange(
             let (Some(code), Some(redirect_uri), Some(code_verifier)) = (
                 req.code.as_deref().filter(|s| !s.trim().is_empty()),
                 req.redirect_uri.as_deref().filter(|s| !s.trim().is_empty()),
-                req.code_verifier.as_deref().filter(|s| !s.trim().is_empty()),
+                req.code_verifier
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty()),
             ) else {
                 return (
                     StatusCode::BAD_REQUEST,

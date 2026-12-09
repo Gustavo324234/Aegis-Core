@@ -142,6 +142,9 @@ fn test_resolve_oauth_redirect_and_mobile_done_html() {
         "Tavo_Dev",
         "nonce12345678",
     );
-    assert_eq!(relay_uri, "https://connect.orioncrea.com/oauth/callback/spotify");
+    assert_eq!(
+        relay_uri,
+        "https://connect.orioncrea.com/oauth/callback/spotify"
+    );
     assert_eq!(relay_state, "tavo-dev.nonce12345678");
 }

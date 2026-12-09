@@ -118,27 +118,9 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
 
     // 2b. Music & Spotify/YouTube playback
     let music_kws = [
-        "musica",
-        "música",
-        "cancion",
-        "canción",
-        "spotify",
-        "youtube",
-        "reproduc",
-        "pone ",
-        "poné ",
-        "escuchar",
-        "playlist",
-        "pausa",
-        "volumen",
-        "rock",
-        "jazz",
-        "pop",
-        "tema ",
-        "album",
-        "álbum",
-        "banda ",
-        "artista",
+        "musica", "música", "cancion", "canción", "spotify", "youtube", "reproduc", "pone ",
+        "poné ", "escuchar", "playlist", "pausa", "volumen", "rock", "jazz", "pop", "tema ",
+        "album", "álbum", "banda ", "artista",
     ];
     if has_any(&recent_window, &music_kws) {
         push_unique("play_music");
@@ -622,7 +604,8 @@ impl CognitiveHAL {
         };
 
         let has_music_tool = !casual_turn
-            && select_chat_tool_names(&pcb.memory_pointers.l1_instruction, &[]).contains(&"play_music");
+            && select_chat_tool_names(&pcb.memory_pointers.l1_instruction, &[])
+                .contains(&"play_music");
 
         let music_section = if has_music_tool {
             "\n\nMÚSICA — INSTRUCCIONES:\

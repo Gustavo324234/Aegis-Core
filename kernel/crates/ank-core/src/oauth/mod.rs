@@ -57,9 +57,11 @@ pub fn resolve_orion_connect_credentials(
     data_dir: Option<&std::path::Path>,
     db_token: Option<&str>,
 ) -> Option<(String, Option<String>)> {
-    let dir = data_dir
-        .map(|p| p.to_path_buf())
-        .or_else(|| std::env::var("AEGIS_DATA_DIR").ok().map(std::path::PathBuf::from));
+    let dir = data_dir.map(|p| p.to_path_buf()).or_else(|| {
+        std::env::var("AEGIS_DATA_DIR")
+            .ok()
+            .map(std::path::PathBuf::from)
+    });
 
     if let Some(d) = dir {
         let cfg_path = d.join("aegis_connect.json");
@@ -77,7 +79,8 @@ pub fn resolve_orion_connect_credentials(
         }
     }
 
-    if let Ok(tok) = std::env::var("ORION_ID_TOKEN").or_else(|_| std::env::var("AEGIS_CONNECT_TOKEN"))
+    if let Ok(tok) =
+        std::env::var("ORION_ID_TOKEN").or_else(|_| std::env::var("AEGIS_CONNECT_TOKEN"))
     {
         let trimmed = tok.trim();
         if !trimmed.is_empty() {
@@ -189,9 +192,8 @@ async fn exchange_refresh_token_http(
         if let Some((orion_tok, relay_hint)) =
             resolve_orion_connect_credentials(None, orion_id_token)
         {
-            let relay_origin = resolve_relay_http_origin(
-                relay_hint.as_deref().or(creds.redirect_uri.as_deref()),
-            );
+            let relay_origin =
+                resolve_relay_http_origin(relay_hint.as_deref().or(creds.redirect_uri.as_deref()));
             post_google_token_via_relay(
                 http_client,
                 &relay_origin,

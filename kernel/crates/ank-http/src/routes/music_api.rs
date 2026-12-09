@@ -150,7 +150,9 @@ async fn get_related_tracks(
                 return None;
             }
             let title = item["snippet"]["title"].as_str().unwrap_or("YouTube");
-            let channel = item["snippet"]["channelTitle"].as_str().unwrap_or("YouTube");
+            let channel = item["snippet"]["channelTitle"]
+                .as_str()
+                .unwrap_or("YouTube");
             let thumb = item["snippet"]["thumbnails"]["medium"]["url"]
                 .as_str()
                 .or_else(|| item["snippet"]["thumbnails"]["default"]["url"].as_str())

@@ -275,7 +275,9 @@ pub(super) fn resolve_oauth_redirect_and_state(
         .as_deref()
         .map(str::trim)
         .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
-        .is_some_and(|s| !s.contains("/u/") || !s.ends_with(&format!("/api/oauth/{}/callback", provider)));
+        .is_some_and(|s| {
+            !s.contains("/u/") || !s.ends_with(&format!("/api/oauth/{}/callback", provider))
+        });
 
     if has_saved || has_explicit_body {
         return (
@@ -555,7 +557,10 @@ pub fn router() -> axum::Router<crate::AppState> {
         )
         .route("/spotify/config", axum::routing::post(save_spotify_config))
         .route("/spotify/start", axum::routing::post(start_spotify_oauth))
-        .route("/spotify/token", axum::routing::get(get_spotify_access_token))
+        .route(
+            "/spotify/token",
+            axum::routing::get(get_spotify_access_token),
+        )
         .route(
             "/spotify/callback",
             axum::routing::get(spotify_oauth_callback),

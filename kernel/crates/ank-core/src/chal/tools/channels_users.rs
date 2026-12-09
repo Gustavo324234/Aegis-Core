@@ -337,10 +337,8 @@ impl CognitiveHAL {
                         {
                             if resp.status().is_success() {
                                 if let Ok(data) = resp.json::<serde_json::Value>().await {
-                                    let items = data["items"]
-                                        .as_array()
-                                        .cloned()
-                                        .unwrap_or_default();
+                                    let items =
+                                        data["items"].as_array().cloned().unwrap_or_default();
                                     if let Some(first) = items.first() {
                                         let video_id = first["id"]["videoId"]
                                             .as_str()
