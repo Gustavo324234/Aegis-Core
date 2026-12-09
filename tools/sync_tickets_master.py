@@ -40,6 +40,7 @@ ACTIVE_SECTIONS = [
     "EPIC 67 — Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos",
     "EPIC 68 — Modularización Quirúrgica y Salud del Código",
     "EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)",
+    "EPIC 70 — Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad",
     "Governance & Tooling"
 ]
 
@@ -125,7 +126,9 @@ def get_target_section(ticket):
     epic = ticket.get("Épica", "")
     ticket_id = ticket["ID"]
     
-    if "EPIC 69" in epic or "Fuera de Casa" in epic:
+    if "EPIC 70" in epic or "Inteligencia Anticipatoria" in epic or "Aprendizaje de Utilidad" in epic:
+        return "EPIC 70 — Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad"
+    elif "EPIC 69" in epic or "Fuera de Casa" in epic:
         return "EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)"
     elif "EPIC 49" in epic or "Cognitive Loop" in epic:
         return "EPIC 49 — Cognitive Loop"
@@ -172,6 +175,8 @@ def get_target_section(ticket):
         
     # Clasificación por rangos numéricos si no especifica épica
     num = int(ticket_id.split("-")[1])
+    if num >= 468:
+        return "EPIC 70 — Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad"
     if 372 <= num <= 381:
         return "EPIC 58 — Personal Assistant Experience, Zero-Friction UX & Community Onboarding"
     elif 382 <= num <= 386:
@@ -280,7 +285,7 @@ def generate_markdown_table(tickets):
     # Ordenar tickets por número de ID
     tickets_sorted = sorted(
         tickets, 
-        key=lambda x: (int(x["ID"].split("-")[1]), x["ID"])
+        key=lambda x: (int(x["ID"].split("[")[0].split("-")[1]), x["ID"])
     )
     
     # Decidir si la tabla necesita columna 'Asignado a'

@@ -33,6 +33,7 @@
 | EPIC 67 | Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos | ✅ Completa | 100% (11/11 — PRs #399, #401, #403) |
 | EPIC 68 | Modularización Quirúrgica y Salud del Código | ✅ Completa | 100% (6/6 Done) |
 | EPIC 69 | Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First) | 🚧 En Curso | 78% (7/9) |
+| EPIC 70 | Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad | 🚧 En Curso | 0% (0/4) |
 
 ## EPIC 49 — Cognitive Loop
 
@@ -426,6 +427,15 @@
 | CORE-465 | feat | App móvil offline-first (`expo-sqlite`): cola delta FIFO y sync incremental idempotente en `ank-http` | ✅ Done | Crítica | Shell Engineer + Kernel Engineer |
 | CORE-466 | test | Suite QA E2E "Fuera de Casa", telemetría de túnel/sync, docs y reconciliación de `CORE-424`/`CORE-425` | 🚧 In Progress | Alta | Kernel Engineer + Shell Engineer + DevOps |
 | CORE-467 | feat | Identificador global único de nodo (`node_id`) en Aegis Connect desacoplado del tenant local | 📝 Pending | Alta | Kernel Engineer + Shell Engineer |
+
+## EPIC 70 — Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad
+
+| ID | Tipo | Título | Estado | Prioridad | Asignado a |
+|---|---|---|---|---|---|
+| CORE-468 | fix | Endurecimiento del outbox proactivo: entrega verificable, quiet hours fail-safe y reintentos acotados | 📝 Pending | Crítica | Kernel Engineer |
+| CORE-469 | feat | Modelo persistente de oportunidad anticipatoria, máquina de estados y migración de esquema | 📝 Pending | Alta | Kernel Engineer + AI Architect |
+| CORE-470 | feat | Motor de correlación, predicción y consolidación dentro de `ChronosDaemon` | 📝 Pending | Alta | Kernel Engineer + AI Architect |
+| CORE-471 | feat | Aprendizaje de utilidad, métricas y rollout controlado (modo sombra + flag por tenant) | 📝 Pending | Media | Kernel Engineer + Shell Engineer |
 
 ## Governance & Tooling
 
