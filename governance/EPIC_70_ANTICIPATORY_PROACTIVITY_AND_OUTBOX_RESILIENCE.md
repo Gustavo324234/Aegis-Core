@@ -1,92 +1,132 @@
 # EPIC 70 — Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad
 
-- **Fecha:** 2026-12-09
+- **Fecha:** 2026-12-09 (rediseño definitivo: Trabajo Pre-Hecho, Bus Reactivo, *Open Loops* y *Standing Orders*)
 - **Autor:** Arquitecto IA
-- **Estado:** 🚧 En Curso (`0/4` Done — `CORE-468`..`CORE-471` pendientes)
+- **Estado:** 🚧 En Curso (`0/5` Done — `CORE-468`..`CORE-472` pendientes)
 - **Prerrequisito:** `EPIC 67` cerrada (`CORE-440`..`CORE-450`). De `EPIC 69` sólo se requieren los tickets ya cerrados `CORE-460`/`CORE-462`/`CORE-463`/`CORE-465` (túnel WS, push zero-knowledge y sync offline). **No** se bloquea por `CORE-466` (QA E2E) ni `CORE-467` (`node_id`).
 
 ---
 
-## 1. Decisión Arquitectónica
+## 1. Decisión Arquitectónica: De "Filtro de Alertas" a Agente Ejecutivo Anticipatorio
 
-Aegis debe evolucionar de un sistema que crea propuestas ante eventos aislados a un motor que **anticipa necesidades útiles** correlacionando señales locales y remotas. La proactividad debe funcionar como un ciclo conservador:
+El motor proactivo de `EPIC 67` demostró la viabilidad de operar 24/7, pero aún se comporta de forma **reactiva y fragmentada**: cada sensor crea propuestas aisladas al instante, `ChronosDeepPrep` sólo redacta texto sin herramientas, varias tarjetas al aprobarse devuelven únicamente `{"acknowledged": true}` y `ProactiveOutboxRouter` arrastra defectos reales de entrega.
+
+Si `EPIC 70` se limitara a puntuar y filtrar notificaciones, Aegis sería un *buen clasificador de avisos*, pero el usuario seguiría teniendo que hacer todo el trabajo. La decisión arquitectónica definitiva de `EPIC 70` es transformar a Aegis en un **Asistente Ejecutivo Anticipatorio** que **investiga en lectura, cruza contexto, pre-resuelve el problema y elige el canal menos intrusivo posible**:
 
 ```text
-observar → correlacionar → predecir → evaluar confianza/impacto/fatiga
-→ preparar una acción reversible → escalar si corresponde
-→ ejecutar o pedir aprobación → aprender del resultado
+percibir (bus reactivo + barrido Chronos)
+→ extraer entidades y compromisos abiertos / open-loops (Nivel 0 + IDLE costo 0)
+→ correlacionar señales en ventana temporal
+→ puntuar relevancia / confianza / urgencia / impacto / fatiga
+→ pre-resolver con worker Nivel 2 Read-Only con herramientas (huecos libres, contexto L3, borradores)
+→ escalar entrega en 4 modos:
+    1) Radar Ambiental silencioso (sin interrumpir)
+    2) Piggyback Contextual en el próximo chat afín
+    3) Action Card Compuesta de 1 clic (trabajo pre-hecho listo para ejecutar)
+    4) Auto-Ejecución Nivel 3 con Undo en 1 clic (sólo mutaciones locales reversibles bajo Standing Orders)
+→ verificar entrega real en Outbox con reintentos drenados por Chronos
+→ aprender utilidad local con pisos de seguridad
 ```
 
-El objetivo no es maximizar la cantidad de notificaciones. Es resolver una necesidad futura relevante antes de que el usuario la solicite, sin enviar PII, perder trazabilidad ni actuar fuera del permiso otorgado.
+El objetivo **no** es mandar más notificaciones: es que cuando Aegis te interrumpa ya traiga la solución armada lista para ejecutar en un toque, y que lo rutinario/local lo resuelva en silencio con trazabilidad y botón `[Deshacer]`.
 
-### 1.1. Alcance en cuatro olas
+### 1.1. Alcance en cinco olas quirúrgicas
 
-La épica se divide en cuatro tickets para poder entregar valor incremental y evitar un mega-ticket de varias semanas:
+La épica se divide en cinco tickets cohesivos para entregar valor real desde el día 1 y respetar estrictamente los límites de modularidad (`tools/check_file_sizes.py`, `< 1,200` LOC por archivo):
 
-1. **`CORE-468` (fix, sin dependencias de features):** endurecer el `ProactiveOutboxRouter` existente. Es un bug de correctitud **en producción hoy**, por eso va primero y no se gatea detrás del motor.
-2. **`CORE-469` (feat):** modelo persistente de **Oportunidad** separado de `Proposal`, máquina de estados y migración de esquema.
-3. **`CORE-470` (feat):** motor de **correlación, predicción y consolidación** dentro de `ChronosDaemon`, reutilizando la cascada Nivel 0/1/2 y el `daily_llm_budget` existentes.
-4. **`CORE-471` (feat):** **aprendizaje de utilidad**, métricas y rollout controlado (modo sombra + flag por tenant).
+1. **`CORE-468` (`fix`, prioridad Crítica, sin dependencias de features):** Endurecimiento integral de `ProactiveOutboxRouter` — entrega tipada y verificable, canal propio WhatsApp (`deliver_self_notification`) sin doble propuesta espuria, `ws_live` → `delivered_ui` sin re-inyección duplicada en chat, *quiet hours* fail-safe y drenaje real de reintentos acotados desde `ChronosDaemon`.
+2. **`CORE-469` (`feat`, prioridad Alta):** Dominio anticipatorio persistente en `TenantDB` — bus unificado `proactive_signals`, entidad `Opportunity` con máquina de estados auditable, ejecutor determinístico de **Planes Compuestos (`composite_plan`)** (reemplazando tarjetas mudas por acciones reales) y registro de reversibilidad `proactive_undo_log` (`POST /api/personal/proactive/undo/:id`).
+3. **`CORE-470` (`feat`, prioridad Alta):** Motor híbrido `chronos::anticipatory` (**disparo reactivo con micro-debounce de 20–45s** vía `tokio::sync::Notify` + **barrido periódico de 10–15 min** con guardia *single-flight*), detector de **compromisos y *follow-ups* (*Open Loops*)** a costo `0` extra en `ChronosConsolidator` IDLE, y **`AnticipatoryPrepWorker` Nivel 2 *Read-Only*** con herramientas de consulta para entregar soluciones pre-hechas respetando `daily_llm_budget`.
+4. **`CORE-471` (`feat`, prioridad Alta):** Autonomía delegada Nivel 3 (**Órdenes Permanentes / *Standing Orders*** con frontera dura de seguridad + `Undo`), escalamiento de entrega en 3 niveles (**Radar Ambiental**, **Piggyback Contextual** inteligente en `context_builder` y **Push Activo**), memoria adaptativa de utilidad, métricas sin PII y rollout controlado (`off | shadow | active`).
+5. **`CORE-472` (`feat`, prioridad Media):** Experiencia UI y Móvil **"Radar de Aegis"** (`shell/ui` + `app/`) — tarjetas compuestas de 1 clic con edición rápida de borradores pre-hechos, línea de tiempo *"Resuelto por Aegis"* con `[Deshacer]` instantáneo, vista ambiental de *Open Loops*/briefings y gestión de *Standing Orders*.
 
-## 2. Principios Obligatorios
+---
 
-1. **Oportunidad separada de propuesta:** una oportunidad anticipatoria tiene vigencia, confianza, fuentes y estado propios. Una propuesta sólo puede aprobarse mientras siga vigente y pendiente.
-2. **Fail-safe ante ambigüedad:** si confianza o vigencia no están demostradas, el sistema observa o prepara un borrador; no notifica ni ejecuta irreversible.
-3. **Cero PII en push:** FCM y el relay sólo reciben señales opacas como `proactive_sync`, `proposal_id` y prioridad.
-4. **Minimizar fatiga:** varias señales relacionadas se consolidan en una sola oportunidad, con deduplicación y presupuesto de atención por tenant.
-5. **Aprobación humana para irreversibles:** pagos, borrados, envío externo de acciones sensibles y cambios que no puedan revertirse requieren confirmación explícita.
-6. **Aprendizaje privado:** aceptar, rechazar, posponer o ignorar una propuesta mejora el score local sin exportar contenido privado ni PII innecesaria.
-7. **Outbox verificable:** un canal externo sólo cambia el outbox a entregado tras una respuesta positiva real del canal o persistencia confirmada de una acción pendiente válida.
-8. **Quiet hours fail-safe:** una configuración de horario silencioso ausente es "sin quiet hours"; una configuración **malformada** bloquea canales externos y emite advertencia estructurada. Nunca fail-open.
-9. **Ciclo único y acotado:** el motor vive dentro de `ChronosDaemon` (no un segundo daemon), con guardia *single-flight* para evitar ticks solapados y caps por ciclo/tenant.
-10. **Reutilizar presupuesto LLM:** toda correlación que use LLM pasa por `evaluate_signal_cascade` y `daily_llm_budget`; el Nivel 0 (Rust puro) hace la correlación barata.
+## 2. Principios e Invariantes Obligatorias
 
-## 3. Modelo de Inteligencia Anticipatoria
+1. **Separación Señal → Oportunidad → Plan Ejecutable → Entrega:** Los sensores nunca despachan notificaciones crudas directo al usuario (salvo recordatorios puntuales `reminder_due` del usuario). Emiten señales normalizadas en `proactive_signals` para permitir coalescencia, deduplicación y correlación.
+2. *"Zero-Click Read, One-Click Write":* La investigación preparatoria de Nivel 2 tiene permiso autónomo sobre **herramientas estrictamente de solo lectura** (Calendar libre/ocupado, directorio `people`, memoria L3 `LanceSwapManager`, gastos, snapshot de navegador SSRF-safe), pero **cero herramientas de escritura o envío externo**.
+3. **Frontera dura para Auto-Ejecución Nivel 3 (`REVERSIBLE_LOCAL_ACTIONS`):**
+   - **Permitido auto-ejecutar** (sólo bajo *Standing Order* explícita del usuario y con entrada obligatoria en `proactive_undo_log`): mutaciones locales 100% reversibles en `TenantDB` (`log_expense`, `create_reminder`, `reschedule_reminder`, `track_open_loop`, `prepare_briefing`).
+   - **Prohibido auto-ejecutar jamás** (requiere siempre aprobación humana explícita en 1 clic): envíos externos (`send_whatsapp`, `send_telegram`, correo), modificación/creación de eventos con invitados externos, `web_action` mutante, pagos, transferencias o borrados destructivos.
+4. **Inmunidad ante Prompt Injection Externo:** Texto proveniente de terceros (WhatsApp entrante, cuerpo/asunto de Gmail, páginas de `web_watchers`) viaja encapsulado como dato no confiable y **nunca puede activar por sí solo una Auto-Ejecución Nivel 3** salvo que provenga de un extractor determinístico Nivel 0 con *allowlist* estricta (p. ej. paquete de app financiera verificado en Android) y dentro de los topes de la *Standing Order*.
+5. **Cero PII en push, relay, logs y métricas:** FCM y `aegis-connect-relay` sólo reciben señales opacas (`proactive_sync`, `proposal_id`, `priority`). Prohibido loguear `message_text`, títulos, borradores o PII en `tracing` o métricas.
+6. **Preservar KV-Cache del System Prompt (`CORE-408`):** `messages[0]` (`ChatRole::System`) en `kernel/crates/ank-core/src/chal/context_builder.rs` permanece **100% estático**. El *piggyback* conversacional contextual se inyecta exclusivamente en `dynamic_ctx`.
+7. **Outbox verificable y quiet hours fail-safe:** Un canal externo sólo marca entrega tras confirmación positiva real; una configuración de horario silencioso ausente equivale a "sin quiet hours", pero una configuración **malformada** bloquea canales externos y emite advertencia estructurada (nunca *fail-open*).
+8. **Ciclo único, preemptible y acotado:** Todo el motor vive dentro de `ChronosDaemon` (sin crear un segundo daemon ni un presupuesto paralelo), corre en **Prioridad `1`** (se pausa ante tráfico interactivo del usuario), usa guardia *single-flight* y consume el mismo `daily_llm_budget`.
+9. **Higiene Rust y Modularidad (`EPIC 68`):** Cero `.unwrap()` / `.expect()` en producción, cero crates nuevas no auditadas (`deny.toml`) y ningún archivo por encima de `1,200` líneas (`python tools/check_file_sizes.py --check`).
 
-### 3.1. Oportunidad
+---
 
-Cada oportunidad persistida incluirá como mínimo:
+## 3. Arquitectura del Motor Anticipatorio
 
-- `tenant_id`
-- `kind`, `payload`, `source_signals`
-- `confidence`, `urgency`, `impact`, `relevance`, `fatigue_cost`
-- `not_before`, `expires_at`
-- `dedup_key`, `correlation_id`, `proposal_id`
-- estado: `observing`, `predicted`, `prepared`, `approved`, `dismissed`, `snoozed`, `executed`, `failed`, `expired`
+### 3.1. Bus Unificado de Señales (`proactive_signals`) y Disparo Híbrido
 
-**Máquina de estados y transiciones legales:**
+Todos los productores (webhook inbound de WhatsApp, `mobile_ingest` de Android, sync de Google Calendar/Gmail, `web_watchers`, `lookahead` de cumpleaños/recordatorios y el extractor nocturno de *Open Loops*) registran señales estructuradas en `proactive_signals`:
+
+- `source_sensor`, `signal_kind`, `signal_ref` (ID/hash, sin duplicar secretos crudos),
+- `entities_json` (`person_ids`, `timestamps`, `amounts`, `project_id`, `keywords`),
+- `urgency_hint`, `dedup_key`, `observed_at`, `processed_at`.
+
+**Doble disparador sin latencia muerta (`chronos::anticipatory`):**
+1. **Camino Reactivo (Micro-Debounce 20–45s):** Cuando ingresa una señal en vivo (ej. WhatsApp *"¿Nos vemos mañana a las 10?"* o notificación de pago), el productor notifica a `ChronosDaemon` vía `tokio::sync::Notify`. El motor espera una ventana corta de coalescencia (`25s` por defecto, configurable) para agrupar ráfagas (ej. 3 mensajes seguidos de la misma persona o mail + notificación bancaria del mismo pago) y corre correlación inmediata.
+2. **Camino Periódico (Barrido cada 10–15 min):** Evalúa ventanas temporales que avanzan solas (reuniones a `T-45m`, compromisos *Open Loops* próximos a vencer, recordatorios solapados, *Morning Pulse* enriquecido) y drena reintentos vencidos del outbox en cada *server tick* de 30s.
+
+### 3.2. Detector de Compromisos y *Follow-ups* (*Open Loops*) a Costo Cero Extra
+
+La fuente más valiosa de proactividad personal son las promesas hechas o esperadas en conversación (*"mañana te paso el presupuesto"*, *"el viernes reviso el PR"*, *"Martín quedó en confirmarme hoy"*).
+
+- `ChronosConsolidator` (`chronos/mod.rs`) **ya se ejecuta cuando el kernel está IDLE** para extraer `personal_facts` de conversaciones recientes.
+- En la **misma llamada JSON** (0 llamadas LLM adicionales), extrae `open_loops`:
+  ```json
+  {
+    "kind": "user_promised | waiting_on_person",
+    "person_hint": "Martín",
+    "topic": "Enviar propuesta comercial",
+    "due_at": "2026-12-10 18:00"
+  }
+  ```
+- Al acercarse `due_at` (o cumplirse `48h` sin respuesta en `waiting_on_person`), `chronos::anticipatory` emite la señal correspondiente y prepara el borrador de seguimiento o recordatorio ejecutable.
+
+### 3.3. Entidad `Opportunity` y Máquina de Estados
+
+Cada oportunidad persistida en `proactive_opportunities` incluye:
+- `tenant_id`, `kind`, `title`, `rationale`, `payload_json` (con `composite_plan` opcional),
+- `confidence`, `urgency`, `impact`, `relevance`, `fatigue_cost`, `score`,
+- `delivery_tier`: `ambient_radar` | `contextual_chat` | `active_push` | `auto_execute`,
+- `not_before`, `expires_at`, `dedup_key`, `correlation_id`, `proposal_id`, `undo_id`,
+- `status`: `observing`, `predicted`, `prepared`, `auto_executed`, `approved`, `dismissed`, `snoozed`, `executed`, `undone`, `failed`, `expired`.
 
 | Desde | Hacia permitidos |
 |---|---|
 | `observing` | `predicted`, `expired` |
-| `predicted` | `prepared`, `dismissed`, `expired` |
+| `predicted` | `prepared`, `auto_executed`, `dismissed`, `expired` |
 | `prepared` | `approved`, `snoozed`, `dismissed`, `expired`, `failed` |
 | `snoozed` | `prepared`, `dismissed`, `expired` |
 | `approved` | `executed`, `failed` |
-| `executed` | *(terminal)* |
-| `dismissed` | *(terminal)* |
-| `failed` | *(terminal, salvo reintento explícito configurado)* |
-| `expired` | *(terminal)* |
+| `auto_executed` | `undone` *(dentro de ventana de undo)*, `executed` *(al consolidar)* |
+| `executed`, `undone`, `dismissed`, `failed`, `expired` | *(terminales; `failed` admite reintento explícito si es transitorio)* |
 
 Reglas duras:
-- `expires_at <= now()` fuerza `expired` y **bloquea** `approved`/`executed`.
-- `executed` sólo se alcanza tras acción reversible confirmada o aprobación humana explícita.
-- Toda transición queda auditada (tabla de auditoría o `record_sync_log`) para reconciliación móvil.
+- `expires_at <= now()` fuerza `expired` y **bloquea** `approved`, `auto_executed` y `executed`.
+- Toda transición escribe en `opportunity_transitions` y en `record_sync_log` para sincronización delta móvil (`CORE-465`).
 
-### 3.2. Señales iniciales
+### 3.4. Worker Preparatorio Nivel 2 *Read-Only* y Planes Compuestos (`composite_plan`)
 
-- Calendario y choques de agenda.
-- Gmail y mensajes entrantes.
-- Recordatorios vencidos o próximos.
-- Gastos e inconsistencias financieras.
-- Vigilancias web.
-- Proyectos, Git y tareas bloqueadas.
-- Ubicación y contexto horario, sólo cuando estén habilitados.
-- Feedback previo del usuario.
+Cuando una oportunidad correlacionada merece preparación profunda (`deep_prep`) y hay `daily_llm_budget` disponible, `AnticipatoryPrepWorker` ejecuta un micro-bucle acotado (Prioridad `1`, máx. `3` pasos de herramientas) con un `ReadOnlyToolSet` exclusivo:
 
-### 3.3. Score conservador (operacionalizado)
+- `calendar_free_slots`: consulta huecos libres reales en Google Calendar / agenda local en las próximas 48–72h.
+- `person_context_lookup`: cruza `people`, notas relacionales, últimos compromisos y alias de contacto.
+- `memory_l3_search`: recupera fragmentos relevantes en `LanceSwapManager` y `personal_facts`.
+- `recent_expenses_summary`: compara un gasto detectado contra el promedio/mes anterior de su categoría.
+- `browser_readonly_snapshot`: abre o lee un snapshot de accesibilidad SSRF-safe sin ejecutar clicks mutantes ni envíos.
 
-Los pesos positivos son convexos (suman `1.0`); la fatiga se resta como penalización y el resultado se recorta a `[0, 1]`:
+El resultado alimenta una **Action Card Ejecutable o `composite_plan`** en `routes/personal/proactive.rs`:
+- *Choque de agenda o consulta por WhatsApp:* propone `composite_plan = [reschedule_calendar_event(slot_libre), send_whatsapp(borrador_respuesta)]`. Un solo clic ejecuta ambos pasos determinísticamente en Rust (`0` tokens extra al aprobar).
+- *Factura/vencimiento en Gmail + gasto:* propone `composite_plan = [create_reminder(vencimiento_T-24h), log_expense(monto)]` con comparativa contra el mes previo.
+- *Reunión inminente (`T-30m`):* deposita en el Radar Ambiental una ficha ejecutiva con notas de la persona, *Open Loops* pendientes con ella y botón opcional de aviso `"Entrando en 5 min"`.
+
+### 3.5. Score Conservador y Escalamiento de Entrega en 4 Modos
 
 $$
 base = 0.35 \cdot relevancia + 0.30 \cdot confianza + 0.20 \cdot urgencia + 0.15 \cdot impacto
@@ -96,154 +136,80 @@ $$
 score = \mathrm{clamp01}(base - 0.20 \cdot fatiga)
 $$
 
-Definición operativa de cada factor (todos en `[0, 1]`), versión inicial determinística de Nivel 0:
-
-| Factor | Cómo se calcula (inicial) | Fuente |
+| Modo de Entrega | Condición por defecto (configurable por tenant) | Comportamiento UX |
 |---|---|---|
-| `relevancia` | match de entidades/contactos/proyectos + historial de feedback del `kind` | señales + `proactive_feedback` |
-| `confianza` | nº de fuentes independientes que coinciden dentro de la ventana + calidad de cada fuente | correlación |
-| `urgencia` | cercanía temporal a `not_before`/`expires_at` (decaimiento) | tiempos |
-| `impacto` | severidad declarada del `kind` (recordatorio vencido, conflicto, gasto, etc.) | metadata del sensor |
-| `fatiga` | consumo del presupuesto de atención del tenant en la ventana | contador diario por `kind`/tenant |
+| **0. Observación interna** | `score < 0.45` | Queda en `observing`; cero ruido visual ni push. |
+| **1. Radar Ambiental (`ambient_radar`)** | `0.45 <= score < 0.65` | Sin push ni interrupción; visible en el panel **"Radar de Aegis"** (briefings, seguimiento pasivo). |
+| **2. Piggyback Contextual (`contextual_chat`)** | `0.65 <= score < 0.80` o diferido por *Quiet Hours* | Se inyecta en `[PENDIENTE POR COMENTAR]` **sólo** si el turno del usuario no es una urgencia no relacionada y coincide en entidad/tema o es apertura casual de charla. |
+| **3. Push / Tarjeta Activa (`active_push`)** | `score >= 0.80` o *allowlist* crítica single-source | Despacha Action Card pre-resuelta por WS en vivo, Telegram, WhatsApp propio o `mobile_push` zero-knowledge. |
+| **4. Auto-Ejecución Nivel 3 (`auto_execute`)** | *Standing Order* activa + `kind ∈ REVERSIBLE_LOCAL_ACTIONS` | Ejecuta en silencio en `TenantDB`, crea `proactive_undo_log` y aparece en *"Resuelto por Aegis"* con botón `[Deshacer]`. |
 
-Reglas:
-- `score` **no reemplaza** la configuración del usuario ni permite que una prioridad alta envíe siempre una alerta.
-- Umbrales configurables por tenant (`min_dispatch_score`, `min_channel_score`).
-- Los umbrales sólo se ajustan en escala pequeña a partir del feedback observado y **nunca** por debajo de un piso de seguridad.
-- Una señal única de alto impacto puede superar el umbral con `min_dispatch_score` más alto (ver 3.3.1), sin exigir artificialmente dos fuentes.
+**Excepción controlada de señal única crítica:** `reminder_overdue`, `calendar_conflict_imminent`, `payment_anomaly` y `critical_web_watcher` pueden alcanzar `active_push` sin exigir 2 sensores distintos, con umbral reforzado y tope estricto (máx. `1` push crítico nocturno por tenant).
 
-#### 3.3.1. Excepción de señal única crítica
-
-La regla "correlacionar ≥ 2 señales para elevar confianza" aplica a oportunidades de rutina. Quedan exceptuadas, con umbral reforzado y evidencia documentada:
-
-- recordatorio vencido,
-- conflicto de agenda inminente,
-- fallo de pago/transacción,
-- vigilancia web con cambio crítico configurado.
-
-Cada excepción debe tener un `kind` en allowlist y un tope (p. ej. máximo 1 push crítico nocturno por tenant).
-
-### 3.4. Deduplicación y consolidación
-
-- **Primaria (determinística y testeable):** `dedup_key` = hash estable de `(tenant_id, kind, entidades normalizadas, bucket temporal)`. Es la que exigen los tests.
-- **Secundaria (opcional, detrás de flag):** similitud semántica con umbral explícito y función documentada; nunca es requisito para el AC determinista.
-- **Consolidación:** varias señales de la misma necesidad producen **una** oportunidad (una tarjeta de preparación de reunión, un resumen ordenado de recordatorios vencidos, gastos similares comparados).
-- **Política anti-duplicado UI↔chat:** si hay WebSocket activo y se emite la tarjeta, el ítem de outbox se marca `delivered_ui` para que `context_builder` no lo vuelva a inyectar como `[PENDIENTE POR COMENTAR]`. Queda `queued` sólo cuando no hay canal vivo.
-
-### 3.5. Dónde vive el ciclo
-
-El motor es un **módulo nuevo `chronos::anticipatory`** consumido por `ChronosDaemon`:
-
-- cadencia propia (`last_anticipatory_cycle`, sugerido 10–15 min, configurable),
-- guardia *single-flight* (`AtomicBool`/mutex) para que ticks de 30s solapados no dupliquen,
-- Nivel 0 en Rust puro para observación/correlación barata,
-- Nivel 1/2 vía `cascade::evaluate_signal_cascade` respetando `daily_llm_budget`,
-- caps por ciclo: máx. señales escaneadas, máx. oportunidades creadas, máx. despachos.
-- reloj inyectable (`now`) para tests deterministas.
+---
 
 ## 4. Resiliencia del Outbox (`CORE-468`)
 
-La revisión de `kernel/crates/ank-core/src/proactive_outbox.rs` confirma cinco defectos reales:
+La auditoría de `kernel/crates/ank-core/src/proactive_outbox.rs`, `whatsapp/mod.rs` y `enclave/proactive.rs` identificó seis defectos concretos que `CORE-468` resuelve de raíz:
 
-1. **WhatsApp pendiente = falso entregado.** `send_or_queue_message()` devuelve `Ok({"status":"confirmation_required"})` y `dispatch()` lo toma como `Ok(_)` → `delivered`. Además ese camino ya crea una segunda propuesta `send_whatsapp`, generando doble propuesta y mensaje nunca enviado.
-2. **Persistencia no verificable.** El resultado de `mark_outbox_delivered()` se descarta (`let _ = ...`) y se responde `delivered_channel` aunque la escritura falle.
-3. **Credenciales sin normalizar.** Se valida con `trim()` pero se devuelven `tenant`/`token` originales.
-4. **Quiet hours fail-open.** Config malformada → `is_within_quiet_hours` devuelve `false` y habilita canales externos.
-5. **Sin reintentos acotados.** Un fallo de canal se registra como warning y se pierde.
+1. **WhatsApp a uno mismo (`KV_WA_SELF_JID`) bloqueado y con doble propuesta:** `dispatch()` invocaba `send_or_queue_message()`, que con `require_confirmation = true` creaba una segunda propuesta `send_whatsapp` (`whatsapp/mod.rs:1090`), no enviaba nada y devolvía `Ok({"status":"confirmation_required"})`, marcado falsamente como `delivered`. **Solución:** método dedicado `WhatsAppManager::deliver_self_notification()` restringido a `to_jid == wa_self_jid` que entrega vía `deliver_with_rate_limit` sin crear segunda propuesta ni pedir confirmación para notificarse a sí mismo, más `ChannelOutcome` tipado.
+2. **Persistencia ignorada (`let _ = mark_outbox_delivered`):** Propagar error real, loguear `0 rows` inesperados y añadir `mark_outbox_failed(ids, reason)`.
+3. **Duplicado WebSocket ↔ Chat (`delivered_ui`):** Cuando `has_ws` emite `proactive_card`, marcar `mark_outbox_delivered(&[outbox_id], "ws_live")` y mapear `"ws_live"` → `"delivered_ui"` en `enclave/proactive.rs:289` para que `context_builder` no repita en el próximo chat lo que el usuario ya vio en pantalla.
+4. **Credenciales sin recortar y esquema inseguro en relay público:** Aplicar `.trim()` a `tenant`/`token` y rechazar `http://`/`ws://` hacia hosts fuera de RFC1918/loopback.
+5. **Quiet hours fail-open:** `QuietHoursDecision::{Active, Inactive, Invalid}` donde `Invalid` suprime canales externos y emite `tracing::warn!` estructurado sin PII.
+6. **Reintentos huérfanos:** Columnas `attempts`, `last_error`, `next_retry_at` con backoff exponencial + jitter, circuit breaker por canal y **`ProactiveOutboxRouter::drain_due_retries(now)` invocado desde `ChronosDaemon::run_server_tick()`**.
 
-Endurecimientos obligatorios:
+---
 
-- **Resultado tipado por canal** en lugar de `Ok(Value)`:
-  ```text
-  enum ChannelOutcome {
-      Delivered { channel: String },
-      QueuedForConfirmation { pending_id: String },
-      NotConfigured,
-      Failed { retryable: bool, reason: String },
-  }
-  ```
-- **Definición explícita de "entregado" por canal:**
-  - `telegram`: `send_message` retorna `Ok(())`.
-  - `whatsapp`: ack real del bridge; `confirmation_required` ⇒ `QueuedForConfirmation`, **nunca** `Delivered`.
-  - `mobile_push`: relay responde `2xx` = *dispositivo despertado*, no leído.
-  - `web/ws`: tarjeta emitida ⇒ `delivered_ui`; si no, queda `queued`.
-- **Propagar `mark_outbox_delivered()`**: si la escritura falla, responder `queued`/`failed` y emitir error estructurado; agregar `mark_outbox_failed(id, reason)`.
-- **Normalizar `tenant`/`token`** (`.trim().to_string()`) antes de construir cabeceras; rechazar `http://`/`ws://` para hosts públicos.
-- **`QuietHoursDecision::{Active, Inactive, Invalid}`**: `Invalid` ⇒ suppress externo + warning estructurado; `Inactive` (config ausente) ⇒ sin quiet hours.
-- **Reintentos acotados** por canal con backoff + jitter, idempotencia por `proposal_id`/`outbox_id`, circuit breaker y columnas nuevas `attempts`, `last_error`, `next_retry_at`.
-- **No marcar éxito por reintentos parciales.**
-
-## 5. Privacidad, Aislamiento y Observabilidad
-
-- `payload` y `source_signals` viven cifrados en `TenantDB` (SQLCipher). `source_signals` guarda **IDs/referencias y hashes**, no contenido crudo, para limitar el radio de exposición.
-- Retención: job de purga para oportunidades `expired`/`executed` antiguas (evita crecimiento sin límite).
-- Métricas/logs estructurados sin `message_text`, títulos, rationale ni PII.
-- Aislamiento multi-tenant: el broadcast de `realtime_tx` se filtra por `tenant_id`; tests que garanticen que un tenant nunca recibe la oportunidad de otro.
-
-## 6. Migración y Compatibilidad
-
-- Nuevas tablas: `proactive_opportunities`, `opportunity_signals` (join), `proactive_attention_budget` (por tenant/kind/día) y auditoría de transiciones.
-- `proactive_proposals` se conserva; la oportunidad enlaza `proposal_id`. Backfill idempotente y no destructivo de propuestas existentes a oportunidades `prepared`/`observed` según corresponda.
-- **No romper consumidores:** `context_builder` (`[PENDIENTE POR COMENTAR]`), UI de Action Cards y `GET /api/personal/sync/delta`. El delta debe incluir el nuevo estado de oportunidad.
-- Reconciliar los estados de outbox existentes (`delivered_chat`, `delivered_ui`, `delivered_channel`) al nuevo vocabulario sin perder trazabilidad.
-
-## 7. Rollout Progresivo
-
-1. **Sombra (dry-run):** el ciclo registra oportunidades y decisiones pero **no despacha**; se comparan contra el comportamiento actual.
-2. **Flag por tenant `anticipatory_enabled` (default off).** Activar primero en tenants de prueba.
-3. **Catálogo de acciones reversibles permitidas** explícito; lo irreversible siempre pide aprobación.
-4. Métricas de guardrail antes de ampliar cobertura de `kind`s.
-
-## 8. Non-goals
-
-- No agrega sensores nuevos (usa los de EPIC 67/69).
-- No reemplaza ni ignora los canales ni la configuración del usuario.
-- No ejecuta automáticamente acciones irreversibles.
-- No introduce crates de terceros no auditadas.
-- No sustituye `ChronosDaemon` con un segundo planificador.
-- No expone contenido privado/PII en push, relay, logs o métricas.
-
-## 9. Mapa de Tickets
+## 5. Mapa de Tickets y Dependencias
 
 | Ola | ID | Tipo | Título | Depende de | Estado |
 |---|---|---|---|---|---|
-| 1 | [CORE-468](./Tickets/CORE-468.md) | fix | Endurecimiento del outbox proactivo: entrega verificable, quiet hours fail-safe y reintentos acotados | — | 📝 Pending |
-| 2 | [CORE-469](./Tickets/CORE-469.md) | feat | Modelo persistente de oportunidad anticipatoria, máquina de estados y migración de esquema | CORE-468, CORE-440, CORE-441 | 📝 Pending |
-| 3 | [CORE-470](./Tickets/CORE-470.md) | feat | Motor de correlación, predicción y consolidación dentro de `ChronosDaemon` | CORE-469, CORE-441, CORE-443, CORE-444, CORE-462, CORE-465 | 📝 Pending |
-| 4 | [CORE-471](./Tickets/CORE-471.md) | feat | Aprendizaje de utilidad, métricas y rollout controlado (modo sombra + flag por tenant) | CORE-470 | 📝 Pending |
+| 1 | [CORE-468](./Tickets/CORE-468.md) | fix | Endurecimiento del outbox proactivo: entrega verificable, canal propio WhatsApp, quiet hours fail-safe y drenaje de reintentos | — | 📝 Pending |
+| 2 | [CORE-469](./Tickets/CORE-469.md) | feat | Dominio anticipatorio persistente: bus `proactive_signals`, `Opportunity`, planes compuestos ejecutables y `proactive_undo_log` | CORE-468, CORE-440, CORE-441 | 📝 Pending |
+| 3 | [CORE-470](./Tickets/CORE-470.md) | feat | Motor anticipatorio híbrido (micro-debounce reactivo + Chronos), detector de *Open Loops* y worker Nivel 2 *Read-Only* con herramientas | CORE-469, CORE-441, CORE-444, CORE-447, CORE-462, CORE-465 | 📝 Pending |
+| 4 | [CORE-471](./Tickets/CORE-471.md) | feat | Autonomía delegada (*Standing Orders* Nivel 3 con `Undo`), entrega escalonada (Ambiental / Contextual / Push) y aprendizaje de utilidad | CORE-470 | 📝 Pending |
+| 5 | [CORE-472](./Tickets/CORE-472.md) | feat | Experiencia UI y Móvil "Radar de Aegis": tarjetas compuestas de 1 clic, timeline de auto-ejecuciones con `[Deshacer]` y *Standing Orders* | CORE-469, CORE-471, CORE-443, CORE-463 | 📝 Pending |
 
 ```mermaid
 flowchart LR
-    C468["CORE-468: Outbox hardening (fix)"]
-    C469["CORE-469: Oportunidad + estado + migración"]
-    C470["CORE-470: Motor de correlación en Chronos"]
-    C471["CORE-471: Aprendizaje de utilidad + métricas"]
+    C468["CORE-468: Outbox Hardening + Self-WA + Retry Drain (fix)"]
+    C469["CORE-469: Bus Señales + Opportunity + Composite Plan + Undo"]
+    C470["CORE-470: Motor Híbrido + Open Loops + Worker Nivel 2 Read-Only"]
+    C471["CORE-471: Standing Orders Nivel 3 + Escalamiento 3-Tier + Utilidad"]
+    C472["CORE-472: UI/App Radar de Aegis + Cards Compuestas + Undo"]
 
     C440["CORE-440 Núcleo 24/7"] --> C469
     C441["CORE-441 Chronos v2"] --> C469
     C468 --> C469
     C469 --> C470
-    C441 --> C470
-    C443["CORE-443 Action Cards UI"] --> C470
     C444["CORE-444 Sensores"] --> C470
-    C462["CORE-462 Push zero-knowledge"] --> C470
-    C465["CORE-465 Sync móvil"] --> C470
+    C447["CORE-447 Browser/Watchers"] --> C470
+    C462["CORE-462 Push Zero-Knowledge"] --> C470
+    C465["CORE-465 Sync Móvil Delta"] --> C470
     C470 --> C471
+    C469 --> C472
+    C471 --> C472
+    C443["CORE-443 Action Cards UI"] --> C472
+    C463["CORE-463 Bandeja Android"] --> C472
 ```
 
-## 10. Relación con Epics Previos
+---
 
-- **EPIC 67:** aporta modo 24/7, Chronos, outbox, canales, sensores y Action Cards sobre los cuales opera EPIC 70.
-- **EPIC 69:** aporta push móvil zero-knowledge, túnel remoto y cola offline; sólo sus tickets ya cerrados son prerrequisito. `CORE-466`/`CORE-467` no bloquean.
-- **CORE-468** es un fix independiente y de máxima prioridad: corrige defectos vivos de entrega sin esperar al motor.
+## 6. Migración, Compatibilidad y Rollout Progresivo
 
-## 11. Criterios Globales de Cierre
+- **Compatibilidad total hacia atrás:** `proactive_proposals` se conserva y enlaza mediante `proposal_id`; backfill idempotente de propuestas existentes; `GET /api/personal/sync/delta` expone oportunidades, planes compuestos y entradas de `undo` sin romper clientes previos.
+- **Modo `anticipatory_mode` por tenant (`off | shadow | active`):**
+  1. `shadow`: corre bus de señales, correlación y scoring registrando métricas sin PII, sin auto-ejecutar ni despachar canales nuevos.
+  2. `active`: habilita preparación Nivel 2 con herramientas *read-only*, Radar Ambiental, *Piggyback* contextual y *Standing Orders* configuradas por el usuario.
 
-- **`CORE-468`:** WhatsApp `confirmation_required` deja el outbox `queued`; fallos de `mark_outbox_delivered()` producen estado visible; credenciales recortadas; quiet hours inválidos fail-safe con warning; reintentos acotados con idempotencia; tests unitarios e integración verdes.
-- **`CORE-469`:** existe oportunidad persistente separada de `Proposal`, con vigencia y máquina de estados trazable; backfill idempotente; consumidores sin romperse.
-- **`CORE-470`:** el ciclo (Nivel 0) correlaciona señales, deduplica por `dedup_key`, consolida y respeta caps + `daily_llm_budget`; tick repetido no duplica; aislamiento multi-tenant verificado.
-- **`CORE-471`:** aceptación/descarte/snooze ajustan umbrales dentro de pisos de seguridad; métricas sin PII; flag por tenant y modo sombra operativos.
-- Un `kind` crítico single-source documentado puede elevarse sin dos fuentes.
-- Ninguna oportunidad caducada se aprueba o entrega después de `expires_at`.
-- Tarjeta WS y notificación externa no duplican la misma oportunidad.
-- `cargo fmt --all -- --check`, `cargo test --workspace`, `cargo clippy --workspace -- -D warnings` y `python tools/sync_tickets_master.py --report` pasan con cero discrepancias.
+---
+
+## 7. Criterios Globales de Cierre de EPIC 70
+
+- **`CORE-468`:** Notificación WhatsApp al propio `wa_self_jid` se entrega sin crear doble propuesta `send_whatsapp`; `confirmation_required` hacia terceros jamás marca `delivered`; `ws_live` marca `delivered_ui` evitando repetición en chat; *quiet hours* malformados son *fail-safe*; `ChronosDaemon` drena `next_retry_at` con backoff e idempotencia.
+- **`CORE-469`:** Sensores escriben en `proactive_signals`; máquina de estados de `Opportunity` audita transiciones y bloquea expiradas; `execute_claimed_proposal` ejecuta `composite_plan` y `reschedule_calendar_event` reales (`0` tokens al aprobar); `POST /api/personal/proactive/undo/:id` revierte mutaciones locales determinísticamente.
+- **`CORE-470`:** Estímulos en tiempo real se correlacionan en `~20–45s` vía micro-debounce reactivo sin esperar 15 min; `ChronosConsolidator` extrae *Open Loops* en IDLE sin llamadas LLM extra; `AnticipatoryPrepWorker` usa sólo herramientas *read-only* bajo `daily_llm_budget` y produce propuestas pre-resueltas.
+- **`CORE-471`:** *Standing Orders* auto-ejecutan únicamente `REVERSIBLE_LOCAL_ACTIONS` con `Undo` obligatorio e inmunidad frente a *prompt injection* externo; `context_builder` aplica *piggyback* contextual preservando `messages[0]` estático; aprendizaje de utilidad ajusta umbrales dentro de pisos de seguridad y emite métricas sin PII.
+- **`CORE-472`:** `shell/ui` y `app/` presentan el **Radar de Aegis** (tarjetas compuestas editables en 1 clic, historial *"Resuelto por Aegis"* con `[Deshacer]` y control de *Standing Orders*) con tests unitarios y typecheck limpios.
+- `cargo fmt --all -- --check`, `cargo test --workspace`, `cargo clippy --workspace -- -D warnings`, `cd shell/ui && npx tsc --noEmit && npm test`, `cd app && npx tsc --noEmit`, `python tools/check_file_sizes.py --check` y `python tools/sync_tickets_master.py --report` en verde con `0` discrepancias.
