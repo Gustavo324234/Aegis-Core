@@ -433,7 +433,7 @@
 | ID | Tipo | Título | Estado | Prioridad | Asignado a |
 |---|---|---|---|---|---|
 | CORE-468 | fix | Endurecimiento del outbox proactivo: entrega verificable, canal propio WhatsApp, quiet hours fail-safe y drenaje de reintentos | ✅ Done | Crítica | Kernel Engineer |
-| CORE-469 | feat | Dominio anticipatorio persistente: bus `proactive_signals`, `Opportunity`, planes compuestos ejecutables y `proactive_undo_log` | 📝 Pending | Alta | Kernel Engineer + AI Architect |
+| CORE-469 | feat | Dominio anticipatorio persistente: bus `proactive_signals`, `Opportunity`, planes compuestos ejecutables y `proactive_undo_log` | ✅ Done | Alta | Kernel Engineer + AI Architect |
 | CORE-470 | feat | Motor anticipatorio híbrido (micro-debounce reactivo + Chronos), detector de *Open Loops* y worker Nivel 2 *Read-Only* con herramientas | 📝 Pending | Alta | Kernel Engineer + AI Architect |
 | CORE-471 | feat | Autonomía delegada (*Standing Orders* Nivel 3 con `Undo`), entrega escalonada (Ambiental / Contextual / Push) y aprendizaje de utilidad | 📝 Pending | Alta | Kernel Engineer + AI Architect |
 | CORE-472 | feat | Experiencia UI y Móvil "Radar de Aegis": tarjetas compuestas de 1 clic, timeline de auto-ejecuciones con `[Deshacer]` y *Standing Orders* | 📝 Pending | Media | Shell Engineer + Kernel Engineer |

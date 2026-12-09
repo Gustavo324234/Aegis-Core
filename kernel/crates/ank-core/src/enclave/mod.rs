@@ -5,6 +5,8 @@ use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tracing::info;
 
+mod anticipatory;
+mod anticipatory_support;
 mod finance_reminders;
 mod kv_oauth;
 pub mod master;
@@ -18,10 +20,18 @@ mod proactive;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_anticipatory;
+#[cfg(test)]
 mod tests_proactive_people;
 mod vault;
 mod voice_workspace;
 
+pub use anticipatory::{
+    can_transition, compute_opportunity_score, format_db_date, format_db_datetime,
+    is_terminal_status, parse_db_datetime, NewOpportunity, NewProactiveSignal, NewUndoEntry,
+    OpportunityTransitionError, PurgeStats, OPPORTUNITY_DELIVERY_TIERS, OPPORTUNITY_TRANSITIONS,
+    TERMINAL_OPPORTUNITY_STATUSES, UNDO_STATUSES,
+};
 pub use finance_reminders::{
     compute_next_occurrence, normalize_expense_category, normalize_recurrence, normalize_remind_at,
     parse_reminder_datetime,
@@ -43,6 +53,9 @@ pub struct TenantDB {
     pub(super) connection: ManuallyDrop<Connection>,
     pub(super) pool_key: Option<pool::PoolCacheKey>,
     pub(super) generation: u64,
+    /// CORE-469: identificador del tenant dueño de esta conexión (necesario
+    /// para tablas que particionan por `tenant_id` aunque el archivo ya lo haga).
+    pub(super) tenant_id: String,
     /// CORE-440: llave maestra de la bóveda de sitios, derivada de la
     /// `session_key` con dominio separado (`::aegis_site_vault`). Nunca sale
     /// de este struct ni se serializa hacia prompts/logs.
@@ -94,6 +107,7 @@ impl TenantDB {
                     connection: ManuallyDrop::new(conn),
                     pool_key: Some(cache_key),
                     generation,
+                    tenant_id: tenant_id.to_string(),
                     vault_key,
                 });
             } else {
@@ -121,6 +135,7 @@ impl TenantDB {
             connection: ManuallyDrop::new(conn),
             pool_key: Some(cache_key),
             generation,
+            tenant_id: tenant_id.to_string(),
             vault_key,
         };
 
@@ -555,6 +570,14 @@ impl TenantDB {
                     ));
                 }
             }
+        }
+
+        // CORE-469: bus anticipatorio, oportunidades, auditoría y undo log.
+        self.init_anticipatory_schema()?;
+        // CORE-469: backfill idempotente de propuestas existentes. Un fallo no
+        // debe impedir operar: el esquema queda listo y se reintenta al abrir.
+        if let Err(err) = self.backfill_opportunities_from_proposals() {
+            tracing::warn!(error = %err, "CORE-469: anticipatory backfill deferred/failed");
         }
 
         // CORE-420: backfill no destructivo (idempotente por marca en kv_store).

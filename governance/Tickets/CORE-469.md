@@ -1,7 +1,7 @@
 # CORE-469: Dominio anticipatorio persistente: bus `proactive_signals`, `Opportunity`, planes compuestos ejecutables y `proactive_undo_log`
 
 - **Tipo:** feat
-- **Estado:** 📝 Pending
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 70 — Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad
 - **Asignado a:** Kernel Engineer + AI Architect

@@ -3,12 +3,14 @@ use anyhow::Result;
 
 impl TenantDB {
     // --- LEDGER METHODS ---
+    /// CORE-469: devuelve el id insertado para poder registrar su reversibilidad
+    /// en `proactive_undo_log`.
     pub fn add_expense(
         &self,
         amount: f64,
         description: &str,
         category: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<i64> {
         use anyhow::Context;
         self.connection
             .execute(
@@ -30,7 +32,7 @@ impl TenantDB {
             Some(&data.to_string()),
         );
 
-        Ok(())
+        Ok(row_id)
     }
 
     pub fn get_expenses(&self, limit: u32) -> Result<Vec<serde_json::Value>> {
@@ -101,6 +103,73 @@ impl TenantDB {
         );
 
         Ok(row_id)
+    }
+
+    /// CORE-469: snapshot previo de un recordatorio para poder restaurarlo
+    /// determinísticamente desde `proactive_undo_log`.
+    pub fn get_reminder_snapshot(&self, id: i64) -> Result<Option<serde_json::Value>> {
+        let mut stmt = self.connection.prepare(
+            "SELECT id, remind_at, description, status, COALESCE(recurrence, ''), created_at
+             FROM reminders WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query([id])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(serde_json::json!({
+                "id": row.get::<_, i64>(0)?,
+                "remind_at": row.get::<_, String>(1)?,
+                "description": row.get::<_, String>(2)?,
+                "status": row.get::<_, String>(3)?,
+                "recurrence": row.get::<_, String>(4)?,
+                "created_at": row.get::<_, String>(5)?,
+            })))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// CORE-469: restaura un recordatorio a un snapshot previo tras un Undo.
+    pub fn restore_reminder_snapshot(
+        &self,
+        id: i64,
+        remind_at: &str,
+        description: &str,
+        status: &str,
+        recurrence: &str,
+    ) -> Result<bool> {
+        let updated = self.connection.execute(
+            "UPDATE reminders
+             SET remind_at = ?2, description = ?3, status = ?4, recurrence = ?5
+             WHERE id = ?1",
+            rusqlite::params![id, remind_at, description, status, recurrence],
+        )?;
+        if updated > 0 {
+            let data = serde_json::json!({
+                "id": id,
+                "remind_at": remind_at,
+                "description": description,
+                "status": status,
+                "recurrence": recurrence,
+                "restored_by": "proactive_undo",
+            });
+            let _ = self.record_sync_log(
+                "reminders",
+                &id.to_string(),
+                "UPDATE",
+                Some(&data.to_string()),
+            );
+        }
+        Ok(updated > 0)
+    }
+
+    /// CORE-469: borra un recordatorio por id exacto (Undo de `create_reminder`).
+    pub fn delete_reminder_by_id(&self, id: i64) -> Result<bool> {
+        let deleted = self
+            .connection
+            .execute("DELETE FROM reminders WHERE id = ?1", [id])?;
+        if deleted > 0 {
+            let _ = self.record_sync_log("reminders", &id.to_string(), "DELETE", None);
+        }
+        Ok(deleted > 0)
     }
 
     pub fn get_reminders(&self, limit: u32) -> Result<Vec<serde_json::Value>> {

@@ -74,11 +74,15 @@ pub(super) async fn get_sync_delta(
     let parsed_msgs = parse_all_chat_history(&raw_log);
     let messages = filter_messages_since(parsed_msgs, since_ms, limit);
 
-    let proactive_cards = TenantDB::with_async(auth.tenant_id, auth.session_key_hash, move |db| {
-        db.list_proposals_since(since_ms, limit as u32)
-    })
-    .await
-    .map_err(|e| AegisHttpError::Kernel(e.to_string()))?;
+    let (proactive_cards, opportunities, proactive_undo_log) =
+        TenantDB::with_async(auth.tenant_id, auth.session_key_hash, move |db| {
+            let cards = db.list_proposals_since(since_ms, limit as u32)?;
+            let opportunities = db.list_opportunities_since(since_ms, limit as u32)?;
+            let undo_log = db.list_undo_since(since_ms, limit as u32)?;
+            Ok((cards, opportunities, undo_log))
+        })
+        .await
+        .map_err(|e| AegisHttpError::Kernel(e.to_string()))?;
 
     let server_cursor_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -89,6 +93,10 @@ pub(super) async fn get_sync_delta(
         "server_cursor_ms": server_cursor_ms,
         "messages": messages,
         "proactive_cards": proactive_cards,
+        // CORE-469: dominio anticipatorio para la app móvil. Claves nuevas y
+        // aditivas: los clientes existentes siguen leyendo `proactive_cards`.
+        "opportunities": opportunities,
+        "proactive_undo_log": proactive_undo_log,
     })))
 }
 

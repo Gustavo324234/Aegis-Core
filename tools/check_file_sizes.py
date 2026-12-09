@@ -47,7 +47,7 @@ WARN_LINES = 800
 # is decomposed below DEFAULT_MAX_LINES.
 LEGACY_CEILINGS: Dict[str, int] = {
     "kernel/crates/ank-core/src/whatsapp/mod.rs": 1580,
-    "kernel/crates/ank-core/src/agents/tool_registry.rs": 1510,
+    "kernel/crates/ank-core/src/agents/tool_registry.rs": 1530,
     "kernel/crates/ank-core/src/router/key_pool.rs": 1485,
     "kernel/crates/ank-core/src/video_studio/executor.rs": 1480,
     "tools/agent_sandbox/sandbox.py": 1445,

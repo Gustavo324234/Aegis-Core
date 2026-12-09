@@ -9,6 +9,8 @@ mod mobile_ingest;
 mod panels;
 mod people;
 mod proactive;
+mod proactive_exec;
+mod proactive_undo;
 mod summary_facts;
 mod sync_delta;
 
@@ -18,8 +20,8 @@ mod tests;
 pub use mobile_ingest::MobileNotificationRequest;
 pub use panels::{ChecklistToggleRequest, PanelUpsertRequest};
 pub use people::{PersonDeleteQuery, PersonWriteRequest};
-pub(crate) use proactive::execute_claimed_proposal;
-pub use proactive::{ProactiveSettingsRequest, SnoozeRequest};
+pub use proactive::{ApproveRequest, ProactiveSettingsRequest, SnoozeRequest};
+pub(crate) use proactive_exec::execute_claimed_proposal;
 pub use summary_facts::{get_chronos_events, ChronosEventsQuery, UpdateFactRequest};
 
 pub fn router() -> Router<AppState> {
@@ -55,6 +57,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/proactive/:id/dismiss",
             post(proactive::dismiss_proactive_card),
+        )
+        .route(
+            "/proactive/undo/:undo_id",
+            post(proactive_undo::undo_proactive_action),
         )
         .route(
             "/mobile-notifications",

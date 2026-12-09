@@ -75,6 +75,26 @@ impl TenantDB {
             "INSERT",
             Some(&data.to_string()),
         );
+
+        // CORE-469 (EPIC 70): puente transitorio Señal → Oportunidad. Mientras
+        // CORE-470 invierte el flujo en los sensores, toda propuesta emitida
+        // queda registrada en el bus unificado con un `dedup_key` estable.
+        // `signal_ref` referencia la propuesta sin duplicar su payload crudo.
+        let signal = crate::enclave::NewProactiveSignal {
+            source_sensor: source_sensor.to_string(),
+            signal_kind: kind.to_string(),
+            signal_ref: format!("proposal:{}", id),
+            entities: serde_json::json!({ "proposal_id": id }),
+            summary_sandboxed: title.to_string(),
+            urgency_hint: "normal".to_string(),
+            trusted_level0: source_sensor == "android_notification",
+            dedup_key: format!("proposal:{}", id),
+            observed_at: None,
+        };
+        if let Err(err) = self.record_proactive_signal(&signal) {
+            tracing::warn!(error = %err, proposal_id = id, "CORE-469: signal bridge failed");
+        }
+
         Ok(id)
     }
 
