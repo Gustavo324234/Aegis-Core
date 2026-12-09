@@ -537,6 +537,26 @@ impl TenantDB {
             )
             .context("Failed to initialize EPIC 67 proactive tables")?;
 
+        // CORE-468: columnas de entrega verificable y reintentos acotados del outbox.
+        // Migración idempotente y no destructiva para bases existentes.
+        for stmt in [
+            "ALTER TABLE proactive_outbox ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE proactive_outbox ADD COLUMN last_error TEXT",
+            "ALTER TABLE proactive_outbox ADD COLUMN next_retry_at DATETIME",
+            "ALTER TABLE proactive_outbox ADD COLUMN card_payload_json TEXT",
+        ] {
+            if let Err(e) = self.connection.execute(stmt, []) {
+                let msg = e.to_string().to_lowercase();
+                if !msg.contains("duplicate column") {
+                    return Err(anyhow::anyhow!(
+                        "Failed to migrate proactive_outbox columns ({}): {}",
+                        stmt,
+                        e
+                    ));
+                }
+            }
+        }
+
         // CORE-420: backfill no destructivo (idempotente por marca en kv_store).
         // Si falla, el esquema queda operativo: degradation graceful.
         if let Err(err) = self.backfill_people_from_existing_data() {

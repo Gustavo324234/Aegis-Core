@@ -10,6 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
+mod outbox_delivery;
+
 const KV_REQUIRE_CONFIRMATION: &str = "wa_require_confirmation";
 const KV_RATE_CONFIG: &str = "wa_rate_config";
 const KV_PENDING_MESSAGES: &str = "wa_pending_messages";

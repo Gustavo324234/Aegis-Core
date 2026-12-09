@@ -216,6 +216,12 @@ impl ChronosDaemon {
                 }
             }
 
+            // CORE-468: drenar reintentos vencidos del outbox proactivo.
+            let _ = rt
+                .outbox_router
+                .drain_due_retries(tenant_id, session_key, Utc::now())
+                .await;
+
             // Watchers vencidos: Nivel 0 SHA-256 diff, solo escala a Nivel 1/2 si hubo cambios.
             if let Ok(signals) =
                 lookahead::check_due_web_watchers(tenant_id, session_key, &rt.http_client).await
