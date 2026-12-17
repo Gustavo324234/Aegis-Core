@@ -10,6 +10,7 @@ mod panels;
 mod people;
 mod proactive;
 mod proactive_exec;
+mod proactive_standing_orders;
 mod proactive_undo;
 mod summary_facts;
 mod sync_delta;
@@ -61,6 +62,25 @@ pub fn router() -> Router<AppState> {
         .route(
             "/proactive/undo/:undo_id",
             post(proactive_undo::undo_proactive_action),
+        )
+        .route(
+            "/proactive/standing-orders",
+            get(proactive_standing_orders::list_standing_orders)
+                .post(proactive_standing_orders::create_standing_order),
+        )
+        .route(
+            "/proactive/standing-orders/:id",
+            put(proactive_standing_orders::set_standing_order_enabled)
+                .delete(proactive_standing_orders::delete_standing_order),
+        )
+        .route(
+            "/proactive/radar",
+            get(proactive_standing_orders::get_anticipatory_radar),
+        )
+        .route(
+            "/proactive/anticipatory-settings",
+            get(proactive_standing_orders::get_anticipatory_settings)
+                .put(proactive_standing_orders::update_anticipatory_settings),
         )
         .route(
             "/mobile-notifications",

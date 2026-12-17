@@ -497,9 +497,13 @@ fn build_opportunity(
                 "source_sensor": s.source_sensor,
                 "signal_kind": s.signal_kind,
                 "signal_ref": s.signal_ref,
+                // CORE-471: la inmunidad anti-prompt-injection necesita saber
+                // si TODAS las señales del grupo provienen de extractor Nivel 0.
+                "trusted_level0": s.trusted_level0,
             })
         })
         .collect();
+    let all_trusted = !group.is_empty() && group.iter().all(|s| s.trusted_level0);
     let payload = json!({
         "composite_plan": composite_plan,
         "signal_ids": group.iter().map(|s| s.id).collect::<Vec<i64>>(),
@@ -507,6 +511,7 @@ fn build_opportunity(
         "correlation_id": correlation_id,
         "kind": kind,
         "single_critical": single_critical,
+        "trusted_level0": all_trusted,
     });
 
     CorrelatedOpportunity {

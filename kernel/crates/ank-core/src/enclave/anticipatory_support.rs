@@ -80,6 +80,14 @@ impl TenantDB {
         Ok(id)
     }
 
+    /// CORE-471: borra una clave de `kv_store` (Undo de `prepare_briefing`).
+    pub fn delete_kv_key(&self, key: &str) -> Result<bool> {
+        let changed = self
+            .connection
+            .execute("DELETE FROM kv_store WHERE key = ?1", [key.trim()])?;
+        Ok(changed > 0)
+    }
+
     /// Enlaza la última entrada de undo con la oportunidad que la originó.
     pub fn attach_undo_to_opportunity(&self, opportunity_id: i64, undo_id: i64) -> Result<bool> {
         let changed = self.connection.execute(

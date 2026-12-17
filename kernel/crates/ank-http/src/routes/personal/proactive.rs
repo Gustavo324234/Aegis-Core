@@ -282,7 +282,14 @@ pub(super) async fn snooze_proactive_card(
 
     let until_for_db = until.clone();
     let resolved = TenantDB::with_async(auth.tenant_id, auth.session_key_hash, move |db| {
-        db.resolve_proposal(id, "pending", Some(&until_for_db))
+        let resolved = db.resolve_proposal(id, "pending", Some(&until_for_db))?;
+        if let Some(proposal) = resolved.as_ref() {
+            // CORE-471: evento de utilidad `snoozed` sin PII.
+            if let Some(kind) = proposal.get("kind").and_then(|v| v.as_str()) {
+                let _ = db.record_feedback_event(kind, "snoozed", chrono::Utc::now());
+            }
+        }
+        Ok(resolved)
     })
     .await
     .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("Failed to snooze proposal: {}", e)))?

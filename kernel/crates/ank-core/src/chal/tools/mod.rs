@@ -199,7 +199,8 @@ impl CognitiveHAL {
             | "query_ledger"
             | "remember_fact"
             | "manage_people"
-            | "manage_reminder" => {
+            | "manage_reminder"
+            | "manage_standing_order" => {
                 self.exec_personal_tool(tc.function.name.as_str(), args, _pid, pcb)
                     .await
             }

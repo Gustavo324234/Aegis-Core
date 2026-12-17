@@ -207,8 +207,15 @@ impl TenantDB {
                      ON CONFLICT(kind, source_sensor) DO UPDATE SET
                         approved_count = proactive_feedback.approved_count + excluded.approved_count,
                         dismissed_count = proactive_feedback.dismissed_count + excluded.dismissed_count",
-                    rusqlite::params![kind, sensor, approved, dismissed],
+                    rusqlite::params![&kind, &sensor, approved, dismissed],
                 );
+                // CORE-471: evento de utilidad sin PII para guardrails y métricas.
+                let event = if status == "approved" {
+                    "approved"
+                } else {
+                    "dismissed"
+                };
+                let _ = self.record_feedback_event(&kind, event, chrono::Utc::now());
             }
             let data = serde_json::json!({ "id": id, "status": status });
             let _ = self.record_sync_log(

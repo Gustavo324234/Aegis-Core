@@ -1,13 +1,18 @@
 pub mod correlation;
+pub mod metrics;
 pub mod open_loops;
 pub mod readonly_tools;
+pub mod standing_orders;
 #[cfg(test)]
 mod tests;
 pub mod worker;
 
 use crate::chal::CognitiveHAL;
 use crate::chronos::lookahead::sha256_hex;
-use crate::enclave::{format_db_datetime, NewOpportunity, NewProactiveSignal, TenantDB};
+use crate::enclave::{
+    format_db_datetime, AnticipatoryMode, AnticipatorySettings, AnticipatoryThresholds,
+    FeedbackTotals, NewOpportunity, NewProactiveSignal, TenantDB,
+};
 use crate::proactive_outbox::ProactiveOutboxRouter;
 use anyhow::Result;
 use chrono::{DateTime, Local, Timelike, Utc};
@@ -160,6 +165,8 @@ pub struct NewOppRecord {
     pub confidence: f64,
     pub delivery_tier: String,
     pub single_critical: bool,
+    /// CORE-471: la oportunidad se auto-ejecutó Nivel 3 con Undo obligatorio.
+    pub auto_executed: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -168,6 +175,7 @@ pub struct CycleSummary {
     pub open_loop_signals: usize,
     pub signals_scanned: usize,
     pub opportunities_created: usize,
+    pub auto_executed: usize,
     pub dispatches: usize,
 }
 
@@ -181,10 +189,40 @@ impl CycleSummary {
 }
 
 struct DbCycleResult {
+    settings: AnticipatorySettings,
     open_loop_signals: usize,
     signals_scanned: usize,
     opportunities_created: usize,
+    auto_executed: usize,
+    feedback_totals: FeedbackTotals,
     new_opportunities: Vec<NewOppRecord>,
+}
+
+fn tier_for_score(
+    score: f64,
+    confidence: f64,
+    single_critical: bool,
+    thresholds: &AnticipatoryThresholds,
+) -> &'static str {
+    if single_critical {
+        if score >= thresholds.min_push_score && confidence >= 0.85 {
+            "active_push"
+        } else if score >= thresholds.min_contextual_score {
+            "contextual_chat"
+        } else if score >= thresholds.min_ambient_score {
+            "ambient_radar"
+        } else {
+            "observing"
+        }
+    } else if score >= thresholds.min_push_score {
+        "active_push"
+    } else if score >= thresholds.min_contextual_score {
+        "contextual_chat"
+    } else if score >= thresholds.min_ambient_score {
+        "ambient_radar"
+    } else {
+        "observing"
+    }
 }
 
 fn sensor_for_opportunity(payload: &Value) -> String {
@@ -206,6 +244,19 @@ fn create_opportunities_from_signals(
     now: DateTime<Utc>,
     cfg: &AnticipatoryConfig,
 ) -> Result<DbCycleResult> {
+    let settings = db.get_anticipatory_settings()?;
+    if settings.mode == AnticipatoryMode::Off {
+        return Ok(DbCycleResult {
+            settings,
+            open_loop_signals: 0,
+            signals_scanned: 0,
+            opportunities_created: 0,
+            auto_executed: 0,
+            feedback_totals: db.feedback_event_totals()?,
+            new_opportunities: Vec::new(),
+        });
+    }
+    let _expired = db.expire_overdue_opportunities(now)?;
     let open_loop_signals = open_loops::scan_due_open_loops(db, now)?;
     let raw_signals = db.list_unprocessed_signals(cfg.max_signals_scanned)?;
     let signals_scanned = raw_signals.len();
@@ -216,9 +267,10 @@ fn create_opportunities_from_signals(
     let correlated = correlate(tenant_id, &records, now);
 
     let mut opportunities_created = 0usize;
+    let mut auto_executed_count = 0usize;
     let mut new_opportunities: Vec<NewOppRecord> = Vec::new();
 
-    for opp in correlated {
+    for mut opp in correlated {
         if opportunities_created >= cfg.max_opportunities_created as usize {
             break;
         }
@@ -228,6 +280,19 @@ fn create_opportunities_from_signals(
             }
             continue;
         }
+        // CORE-471: umbrales por tenant + guardrail de utilidad por `kind`.
+        let effective_thresholds = if db.kind_needs_raised_threshold(&opp.kind, 14)? {
+            settings.thresholds.raised_for_guardrail()
+        } else {
+            settings.thresholds
+        };
+        opp.delivery_tier = tier_for_score(
+            opp.score,
+            opp.confidence,
+            opp.single_critical,
+            &effective_thresholds,
+        )
+        .to_string();
         let sensor = sensor_for_opportunity(&opp.payload);
         let proposal_id = db.create_proactive_proposal(
             &opp.kind,
@@ -258,10 +323,92 @@ fn create_opportunities_from_signals(
             proposal_id: Some(proposal_id),
         };
         let (opportunity_id, created) = db.create_opportunity(&new_opp, now)?;
+        let mut auto_executed = false;
         if created {
             let _ = db.transition_opportunity(opportunity_id, "predicted", "correlated", now);
-            let _ = db.transition_opportunity(opportunity_id, "prepared", "prep_ready", now);
+            let mut degrade_reason = "prep_ready";
+            if settings.mode == AnticipatoryMode::Active {
+                if let Some((action, trigger_kind, params)) =
+                    standing_orders::action_for_opportunity(&opp.kind, &opp.payload, now)
+                {
+                    let order = db.find_enabled_standing_order(trigger_kind)?;
+                    let trusted = opp
+                        .payload
+                        .get("trusted_level0")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    match standing_orders::evaluate_auto_execution(
+                        order.as_ref(),
+                        action.as_str(),
+                        trusted,
+                        &opp.payload,
+                        &params,
+                    ) {
+                        standing_orders::AutoExecDecision::AutoExecute { order_id, .. } => {
+                            match standing_orders::execute_reversible_action(
+                                db,
+                                Some(opportunity_id),
+                                action,
+                                &params,
+                                now,
+                            ) {
+                                Ok(undo_id) => {
+                                    let mut next_payload = opp.payload.clone();
+                                    if let Some(obj) = next_payload.as_object_mut() {
+                                        obj.insert(
+                                            "standing_order_id".to_string(),
+                                            json!(order_id),
+                                        );
+                                        obj.insert(
+                                            "auto_action".to_string(),
+                                            json!(action.as_str()),
+                                        );
+                                        obj.insert("undo_id".to_string(), json!(undo_id));
+                                    }
+                                    let payload_str = next_payload.to_string();
+                                    let _ = db.update_opportunity_payload(
+                                        opportunity_id,
+                                        &payload_str,
+                                        now,
+                                    );
+                                    if db
+                                        .transition_opportunity(
+                                            opportunity_id,
+                                            "auto_executed",
+                                            "standing_order",
+                                            now,
+                                        )
+                                        .is_ok()
+                                    {
+                                        let _ = db.mark_proposal_auto_executed(proposal_id);
+                                        auto_executed = true;
+                                        opp.payload = next_payload;
+                                    }
+                                }
+                                Err(err) => {
+                                    degrade_reason = "auto_exec_failed";
+                                    tracing::warn!(
+                                        opportunity_id,
+                                        action = action.as_str(),
+                                        error = %err,
+                                        "CORE-471: reversible auto-action failed; degrading to prepared"
+                                    );
+                                }
+                            }
+                        }
+                        standing_orders::AutoExecDecision::DegradeToPrepared { reason } => {
+                            degrade_reason = reason;
+                        }
+                    }
+                }
+            }
+            if !auto_executed {
+                let _ = db.transition_opportunity(opportunity_id, "prepared", degrade_reason, now);
+            }
             opportunities_created += 1;
+            if auto_executed {
+                auto_executed_count += 1;
+            }
             new_opportunities.push(NewOppRecord {
                 opportunity_id,
                 proposal_id: Some(proposal_id),
@@ -272,6 +419,7 @@ fn create_opportunities_from_signals(
                 confidence: opp.confidence,
                 delivery_tier: opp.delivery_tier,
                 single_critical: opp.single_critical,
+                auto_executed,
             });
         }
         for sig_id in &opp.signal_ids {
@@ -280,9 +428,12 @@ fn create_opportunities_from_signals(
     }
 
     Ok(DbCycleResult {
+        settings,
         open_loop_signals,
         signals_scanned,
         opportunities_created,
+        auto_executed: auto_executed_count,
+        feedback_totals: db.feedback_event_totals()?,
         new_opportunities,
     })
 }
@@ -332,11 +483,20 @@ pub async fn run_anticipatory_cycle(
         open_loop_signals: db_result.open_loop_signals,
         signals_scanned: db_result.signals_scanned,
         opportunities_created: db_result.opportunities_created,
+        auto_executed: db_result.auto_executed,
         dispatches: 0,
     };
+    let mode = db_result.settings.mode;
+    if mode == AnticipatoryMode::Off {
+        return Ok(summary);
+    }
 
     let mut prepared = db_result.new_opportunities;
     for rec in &mut prepared {
+        // CORE-471: Nivel 3 ya ejecutado, o modo shadow sin preparación LLM.
+        if rec.auto_executed || mode != AnticipatoryMode::Active {
+            continue;
+        }
         let opp_value = json!({
             "id": rec.opportunity_id,
             "kind": rec.kind,
@@ -390,78 +550,109 @@ pub async fn run_anticipatory_cycle(
         }
     }
 
-    if let Some(outbox) = outbox {
-        let now_local: DateTime<Local> = now.with_timezone(&Local);
-        let night = is_night_local(now_local);
-        let night_day = night_bucket_day(now_local);
-        for rec in &prepared {
-            if summary.dispatches >= cfg.max_dispatches as usize {
-                break;
-            }
-            if !matches!(
-                rec.delivery_tier.as_str(),
-                "active_push" | "contextual_chat"
-            ) {
-                continue;
-            }
-            if rec.single_critical && night {
-                let check_tid = tid.clone();
-                let check_sk = sk.clone();
-                let day = night_day.clone();
-                let used = TenantDB::with_async(check_tid, check_sk, move |db| {
-                    db.get_attention_usage("critical_night_push", &day)
-                })
-                .await
-                .unwrap_or(0);
-                if used >= 1 {
-                    info!(
-                        tenant = %tenant_id,
-                        opportunity_id = rec.opportunity_id,
-                        "Critical night push cap reached; opportunity stays prepared"
-                    );
+    if mode == AnticipatoryMode::Active {
+        if let Some(outbox) = outbox {
+            let now_local: DateTime<Local> = now.with_timezone(&Local);
+            let night = is_night_local(now_local);
+            let night_day = night_bucket_day(now_local);
+            for rec in &prepared {
+                if summary.dispatches >= cfg.max_dispatches as usize {
+                    break;
+                }
+                // CORE-471: sólo `active_push` despacha. `ambient_radar` vive en el
+                // Radar y `contextual_chat` se inyecta por piggyback en el chat.
+                if rec.auto_executed || rec.delivery_tier != "active_push" {
                     continue;
                 }
-            }
-            let priority = if rec.delivery_tier == "active_push" {
-                "high"
-            } else {
-                "normal"
-            };
-            let msg = format!("{}: {}", rec.title, rec.rationale);
-            let card = json!({
-                "opportunity_id": rec.opportunity_id,
-                "proposal_id": rec.proposal_id,
-                "kind": rec.kind,
-                "title": rec.title,
-                "rationale": rec.rationale,
-                "delivery_tier": rec.delivery_tier,
-                "composite_plan": rec.payload.get("composite_plan").cloned().unwrap_or(Value::Null),
-            });
-            if outbox
-                .dispatch(
-                    tenant_id,
-                    session_key,
-                    rec.proposal_id,
-                    &msg,
-                    priority,
-                    Some(card),
-                )
-                .await
-                .is_ok()
-            {
-                summary.dispatches += 1;
                 if rec.single_critical && night {
-                    let bump_tid = tid.clone();
-                    let bump_sk = sk.clone();
+                    let check_tid = tid.clone();
+                    let check_sk = sk.clone();
                     let day = night_day.clone();
-                    let _ = TenantDB::with_async(bump_tid, bump_sk, move |db| {
-                        db.bump_attention_budget("critical_night_push", &day, 1)
+                    let used = TenantDB::with_async(check_tid, check_sk, move |db| {
+                        db.get_attention_usage("critical_night_push", &day)
                     })
-                    .await;
+                    .await
+                    .unwrap_or(0);
+                    if used >= 1 {
+                        info!(
+                            tenant = %tenant_id,
+                            opportunity_id = rec.opportunity_id,
+                            "Critical night push cap reached; opportunity stays prepared"
+                        );
+                        continue;
+                    }
+                }
+                let priority = if rec.delivery_tier == "active_push" {
+                    "high"
+                } else {
+                    "normal"
+                };
+                let msg = format!("{}: {}", rec.title, rec.rationale);
+                let card = json!({
+                    "opportunity_id": rec.opportunity_id,
+                    "proposal_id": rec.proposal_id,
+                    "kind": rec.kind,
+                    "title": rec.title,
+                    "rationale": rec.rationale,
+                    "delivery_tier": rec.delivery_tier,
+                    "composite_plan": rec.payload.get("composite_plan").cloned().unwrap_or(Value::Null),
+                });
+                if outbox
+                    .dispatch(
+                        tenant_id,
+                        session_key,
+                        rec.proposal_id,
+                        &msg,
+                        priority,
+                        Some(card),
+                    )
+                    .await
+                    .is_ok()
+                {
+                    summary.dispatches += 1;
+                    if rec.single_critical && night {
+                        let bump_tid = tid.clone();
+                        let bump_sk = sk.clone();
+                        let day = night_day.clone();
+                        let _ = TenantDB::with_async(bump_tid, bump_sk, move |db| {
+                            db.bump_attention_budget("critical_night_push", &day, 1)
+                        })
+                        .await;
+                    }
                 }
             }
         }
     }
+
+    // CORE-471: métricas estructuradas sin PII (sólo contadores fijos).
+    let active = mode == AnticipatoryMode::Active;
+    let delivered_ambient = if active {
+        prepared
+            .iter()
+            .filter(|r| !r.auto_executed && r.delivery_tier == "ambient_radar")
+            .count() as u64
+    } else {
+        0
+    };
+    let delivered_contextual = if active {
+        prepared
+            .iter()
+            .filter(|r| !r.auto_executed && r.delivery_tier == "contextual_chat")
+            .count() as u64
+    } else {
+        0
+    };
+    let metrics = metrics::AnticipatoryMetrics {
+        evaluated: summary.signals_scanned as u64,
+        prepared: summary.opportunities_created as u64,
+        auto_executed: summary.auto_executed as u64,
+        delivered_ambient,
+        delivered_contextual,
+        delivered_push: summary.dispatches as u64,
+        ..Default::default()
+    }
+    .with_feedback_totals(&db_result.feedback_totals);
+    metrics.emit();
 
     Ok(summary)
 }

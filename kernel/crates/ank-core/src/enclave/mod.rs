@@ -7,6 +7,7 @@ use tracing::info;
 
 mod anticipatory;
 mod anticipatory_open_loops;
+mod anticipatory_standing_orders;
 mod anticipatory_support;
 mod finance_reminders;
 mod kv_oauth;
@@ -32,6 +33,11 @@ pub use anticipatory::{
     is_terminal_status, parse_db_datetime, NewOpportunity, NewProactiveSignal, NewUndoEntry,
     OpportunityTransitionError, PurgeStats, OPPORTUNITY_DELIVERY_TIERS, OPPORTUNITY_TRANSITIONS,
     TERMINAL_OPPORTUNITY_STATUSES, UNDO_STATUSES,
+};
+pub use anticipatory_standing_orders::{
+    AnticipatoryMode, AnticipatorySettings, AnticipatoryThresholds, FeedbackTotals,
+    FEEDBACK_EVENTS, KV_ANTICIPATORY_MODE, KV_ANTICIPATORY_THRESHOLDS, MIN_AMBIENT_FLOOR,
+    MIN_CONTEXTUAL_FLOOR, MIN_PUSH_FLOOR, STANDING_ORDER_MODES,
 };
 pub use finance_reminders::{
     compute_next_occurrence, normalize_expense_category, normalize_recurrence, normalize_remind_at,
@@ -577,6 +583,8 @@ impl TenantDB {
         self.init_anticipatory_schema()?;
         // CORE-470: open loops extraídos en IDLE.
         self.init_open_loops_schema()?;
+        // CORE-471: Standing Orders, eventos de utilidad y entrega contextual.
+        self.init_standing_orders_schema()?;
         // CORE-469: backfill idempotente de propuestas existentes. Un fallo no
         // debe impedir operar: el esquema queda listo y se reintenta al abrir.
         if let Err(err) = self.backfill_opportunities_from_proposals() {

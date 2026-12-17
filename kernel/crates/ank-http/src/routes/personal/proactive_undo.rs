@@ -163,6 +163,23 @@ fn apply_undo(
                 return Ok(UndoOutcome::TargetMissing("reminders"));
             }
         }
+        "delete_open_loop" => {
+            let Some(open_loop_id) = reverse_i64(&reverse_op, "open_loop_id") else {
+                return Ok(UndoOutcome::Unsupported(op));
+            };
+            if !db.delete_open_loop(open_loop_id)? {
+                return Ok(UndoOutcome::TargetMissing("open_loops"));
+            }
+        }
+        "delete_briefing" => {
+            let Some(key) = reverse_op.get("key").and_then(|v| v.as_str()) else {
+                return Ok(UndoOutcome::Unsupported(op));
+            };
+            if key.trim().is_empty() {
+                return Ok(UndoOutcome::Unsupported(op));
+            }
+            let _ = db.delete_kv_key(key)?;
+        }
         _ => return Ok(UndoOutcome::Unsupported(op)),
     }
 
@@ -195,6 +212,23 @@ fn apply_undo(
                 .unwrap_or_default();
             let _ = db.bump_proactive_feedback(kind, "anticipatory_undo", 0, 1);
         }
+        // CORE-471: dos Undo consecutivos pausan la Standing Order y el evento
+        // de utilidad queda registrado sin PII.
+        if let Ok(Some(paused_order)) =
+            db.record_standing_order_undo_for_opportunity(opportunity_id, now)
+        {
+            tracing::info!(
+                standing_order_id = paused_order,
+                "CORE-471: standing order auto-paused after consecutive undos"
+            );
+        }
+    } else {
+        // Sin oportunidad asociada, igual queda el evento agregado por kind.
+        let kind = entry
+            .get("action_kind")
+            .and_then(|v| v.as_str())
+            .unwrap_or("generic");
+        let _ = db.record_feedback_event(kind, "undone", now);
     }
 
     Ok(UndoOutcome::Done(json!({

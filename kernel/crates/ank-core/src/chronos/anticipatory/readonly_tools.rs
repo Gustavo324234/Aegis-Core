@@ -24,6 +24,7 @@ pub const FORBIDDEN_MUTATING_TOOLS: &[&str] = &[
     "delete_expense",
     "log_expense",
     "manage_reminder",
+    "manage_standing_order",
     "manage_people",
     "manage_whatsapp",
     "manage_google_calendar",

@@ -2,7 +2,7 @@
 
 - **Fecha:** 2026-12-09 (rediseño definitivo: Trabajo Pre-Hecho, Bus Reactivo, *Open Loops* y *Standing Orders*)
 - **Autor:** Arquitecto IA
-- **Estado:** 🚧 En Curso (`3/5` Done — `CORE-468`/`CORE-469`/`CORE-470` cerrados, `CORE-471`/`CORE-472` pendientes)
+- **Estado:** 🚧 En Curso (`4/5` Done — `CORE-468`/`CORE-469`/`CORE-470`/`CORE-471` cerrados, `CORE-472` pendiente)
 - **Prerrequisito:** `EPIC 67` cerrada (`CORE-440`..`CORE-450`). De `EPIC 69` sólo se requieren los tickets ya cerrados `CORE-460`/`CORE-462`/`CORE-463`/`CORE-465` (túnel WS, push zero-knowledge y sync offline). **No** se bloquea por `CORE-466` (QA E2E) ni `CORE-467` (`node_id`).
 
 ---
@@ -168,7 +168,7 @@ La auditoría de `kernel/crates/ank-core/src/proactive_outbox.rs`, `whatsapp/mod
 | 1 | [CORE-468](./Tickets/CORE-468.md) | fix | Endurecimiento del outbox proactivo: entrega verificable, canal propio WhatsApp, quiet hours fail-safe y drenaje de reintentos | — | ✅ Done |
 | 2 | [CORE-469](./Tickets/CORE-469.md) | feat | Dominio anticipatorio persistente: bus `proactive_signals`, `Opportunity`, planes compuestos ejecutables y `proactive_undo_log` | CORE-468, CORE-440, CORE-441 | ✅ Done |
 | 3 | [CORE-470](./Tickets/CORE-470.md) | feat | Motor anticipatorio híbrido (micro-debounce reactivo + Chronos), detector de *Open Loops* y worker Nivel 2 *Read-Only* con herramientas | CORE-469, CORE-441, CORE-444, CORE-447, CORE-462, CORE-465 | ✅ Done |
-| 4 | [CORE-471](./Tickets/CORE-471.md) | feat | Autonomía delegada (*Standing Orders* Nivel 3 con `Undo`), entrega escalonada (Ambiental / Contextual / Push) y aprendizaje de utilidad | CORE-470 | 📝 Pending |
+| 4 | [CORE-471](./Tickets/CORE-471.md) | feat | Autonomía delegada (*Standing Orders* Nivel 3 con `Undo`), entrega escalonada (Ambiental / Contextual / Push) y aprendizaje de utilidad | CORE-470 | ✅ Done |
 | 5 | [CORE-472](./Tickets/CORE-472.md) | feat | Experiencia UI y Móvil "Radar de Aegis": tarjetas compuestas de 1 clic, timeline de auto-ejecuciones con `[Deshacer]` y *Standing Orders* | CORE-469, CORE-471, CORE-443, CORE-463 | 📝 Pending |
 
 ```mermaid

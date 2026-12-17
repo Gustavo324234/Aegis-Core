@@ -118,6 +118,14 @@ impl TenantDB {
         Ok((id, inserted > 0))
     }
 
+    /// CORE-471: revierte la creación de un Open Loop (Undo Nivel 3).
+    pub fn delete_open_loop(&self, id: i64) -> Result<bool> {
+        let changed = self
+            .connection
+            .execute("DELETE FROM open_loops WHERE id = ?1", [id])?;
+        Ok(changed > 0)
+    }
+
     pub fn list_open_loops(&self, limit: u32) -> Result<Vec<Value>> {
         let mut stmt = self.connection.prepare(
             "SELECT id, kind, person_hint, topic, due_at, status, dedup_key,

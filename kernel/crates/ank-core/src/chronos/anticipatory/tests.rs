@@ -353,3 +353,282 @@ async fn test_chronos_anticipatory_multi_tenant_isolation_and_idempotency() -> a
     assert!(db_b.list_unprocessed_signals(10)?.is_empty());
     Ok(())
 }
+
+#[test]
+fn test_standing_orders_hard_boundary_and_prompt_injection_guard() {
+    use crate::chronos::anticipatory::standing_orders::{
+        evaluate_auto_execution, AutoExecDecision, REVERSIBLE_LOCAL_ACTIONS,
+    };
+    assert_eq!(REVERSIBLE_LOCAL_ACTIONS.len(), 5);
+    for forbidden in [
+        "send_whatsapp",
+        "send_telegram",
+        "create_calendar_event",
+        "reschedule_calendar_event",
+        "web_action",
+        "delete_expense",
+    ] {
+        assert!(
+            crate::chronos::anticipatory::standing_orders::ReversibleLocalAction::from_kind(
+                forbidden
+            )
+            .is_none(),
+            "{} must never be Level 3",
+            forbidden
+        );
+    }
+
+    let order = json!({
+        "id": 7,
+        "name": "Gastos chicos",
+        "trigger_kind": "log_expense",
+        "mode": "auto_execute_with_undo",
+        "enabled": true,
+        "conditions": { "max_amount": 50000.0 }
+    });
+    let payload = json!({ "amount": 4500.0, "category": "comida" });
+    let params = json!({ "amount": 4500.0 });
+
+    assert!(matches!(
+        evaluate_auto_execution(Some(&order), "log_expense", true, &payload, &params),
+        AutoExecDecision::AutoExecute { order_id: 7, .. }
+    ));
+    // Acción externa/irreversible rechazada aunque exista orden y señal confiable.
+    assert_eq!(
+        evaluate_auto_execution(Some(&order), "send_whatsapp", true, &payload, &params),
+        AutoExecDecision::DegradeToPrepared {
+            reason: "irreversible_or_unknown_action"
+        }
+    );
+    // Texto externo no confiable (prompt injection) jamás auto-ejecuta.
+    assert_eq!(
+        evaluate_auto_execution(Some(&order), "log_expense", false, &payload, &params),
+        AutoExecDecision::DegradeToPrepared {
+            reason: "untrusted_external_signal"
+        }
+    );
+    // Condición de monto excedida -> confirmación manual.
+    let big = json!({ "amount": 90000.0 });
+    assert_eq!(
+        evaluate_auto_execution(Some(&order), "log_expense", true, &payload, &big),
+        AutoExecDecision::DegradeToPrepared {
+            reason: "conditions_not_met"
+        }
+    );
+    // Orden en modo always_prepare no auto-ejecuta.
+    let mut prepare_only = order.clone();
+    prepare_only["mode"] = json!("always_prepare");
+    assert_eq!(
+        evaluate_auto_execution(Some(&prepare_only), "log_expense", true, &payload, &params),
+        AutoExecDecision::DegradeToPrepared {
+            reason: "standing_order_requires_confirmation"
+        }
+    );
+    // Sin orden explícita -> prepared.
+    assert_eq!(
+        evaluate_auto_execution(None, "log_expense", true, &payload, &params),
+        AutoExecDecision::DegradeToPrepared {
+            reason: "no_standing_order"
+        }
+    );
+}
+
+#[test]
+fn test_thresholds_with_safety_floors_and_guardrail_raise() {
+    let raw = AnticipatoryThresholds {
+        min_ambient_score: 0.0,
+        min_contextual_score: 0.0,
+        min_push_score: 0.0,
+    };
+    let safe = raw.with_safety_floors();
+    assert!((safe.min_ambient_score - crate::enclave::MIN_AMBIENT_FLOOR).abs() < 1e-9);
+    assert!((safe.min_contextual_score - crate::enclave::MIN_CONTEXTUAL_FLOOR).abs() < 1e-9);
+    assert!((safe.min_push_score - crate::enclave::MIN_PUSH_FLOOR).abs() < 1e-9);
+
+    let defaults = AnticipatoryThresholds::default().with_safety_floors();
+    let raised = defaults.raised_for_guardrail();
+    assert!(raised.min_contextual_score >= defaults.min_push_score);
+    assert!(raised.min_ambient_score > defaults.min_ambient_score);
+    assert!(raised.min_push_score >= defaults.min_push_score);
+}
+
+#[tokio::test]
+async fn test_standing_order_auto_executes_reversible_with_undo_and_pauses() -> anyhow::Result<()> {
+    let _env = ScopedTestDataDir::new()?;
+    let tenant = "t_standing_active";
+    let key = "key_standing_active_123";
+    let now = chrono::Utc::now();
+    {
+        let db = TenantDB::open(tenant, key)?;
+        db.create_standing_order(
+            "Gastos chicos",
+            "log_expense",
+            &json!({ "max_amount": 50000.0 }),
+            "auto_execute_with_undo",
+            true,
+            now,
+        )?;
+        let mut sig = test_signal_input(
+            "standing:a:1",
+            "payment_detected",
+            json!({ "amount": 4500.0, "person_ids": [7], "category": "comida" }),
+            now,
+        );
+        sig.source_sensor = "android_notification".to_string();
+        sig.trusted_level0 = true;
+        db.record_proactive_signal(&sig)?;
+    }
+    let cfg = AnticipatoryConfig::default();
+    let inflight = SingleFlight::default();
+    let summary = run_anticipatory_cycle(tenant, key, 0, now, &cfg, &inflight, None, None).await?;
+    assert_eq!(summary.auto_executed, 1);
+
+    let db = TenantDB::open(tenant, key)?;
+    let expense_count: i64 =
+        db.connection()
+            .query_row("SELECT COUNT(*) FROM expenses", [], |row| row.get(0))?;
+    assert_eq!(expense_count, 1, "reversible action executed in TenantDB");
+    let undo_count: i64 = db.connection().query_row(
+        "SELECT COUNT(*) FROM proactive_undo_log WHERE action_kind = 'log_expense'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(undo_count, 1, "undo entry is mandatory");
+
+    let opp = db
+        .list_opportunities_since(0, 10)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("opportunity expected"))?;
+    assert_eq!(
+        opp.get("status").and_then(|v| v.as_str()),
+        Some("auto_executed")
+    );
+    let opp_id = opp
+        .get("id")
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| anyhow::anyhow!("opportunity id"))?;
+
+    // Dos undo consecutivos pausan automáticamente la Standing Order.
+    assert!(db
+        .record_standing_order_undo_for_opportunity(opp_id, now)?
+        .is_none());
+    let paused = db.record_standing_order_undo_for_opportunity(opp_id, now)?;
+    assert!(paused.is_some(), "second undo must pause the order");
+    let orders = db.list_standing_orders(true)?;
+    assert_eq!(
+        orders[0].get("enabled").and_then(|v| v.as_bool()),
+        Some(false)
+    );
+    assert_eq!(
+        orders[0].get("paused_reason").and_then(|v| v.as_str()),
+        Some("consecutive_undos")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_anticipatory_mode_shadow_and_off_do_not_execute() -> anyhow::Result<()> {
+    let _env = ScopedTestDataDir::new()?;
+    let now = chrono::Utc::now();
+    let cfg = AnticipatoryConfig::default();
+    let inflight = SingleFlight::default();
+
+    // Shadow: correlaciona y registra, pero no auto-ejecuta ni despacha.
+    let tenant_s = "t_mode_shadow";
+    let key_s = "key_mode_shadow_123";
+    {
+        let db = TenantDB::open(tenant_s, key_s)?;
+        db.set_anticipatory_settings(AnticipatoryMode::Shadow, &AnticipatoryThresholds::default())?;
+        db.create_standing_order(
+            "Gastos chicos",
+            "log_expense",
+            &json!({}),
+            "auto_execute_with_undo",
+            true,
+            now,
+        )?;
+        let mut sig = test_signal_input(
+            "shadow:a:1",
+            "payment_detected",
+            json!({ "amount": 4500.0 }),
+            now,
+        );
+        sig.source_sensor = "android_notification".to_string();
+        sig.trusted_level0 = true;
+        db.record_proactive_signal(&sig)?;
+    }
+    let summary_s =
+        run_anticipatory_cycle(tenant_s, key_s, 0, now, &cfg, &inflight, None, None).await?;
+    assert_eq!(summary_s.opportunities_created, 1);
+    assert_eq!(summary_s.auto_executed, 0);
+    assert_eq!(summary_s.dispatches, 0);
+    let db_s = TenantDB::open(tenant_s, key_s)?;
+    let expenses_s: i64 =
+        db_s.connection()
+            .query_row("SELECT COUNT(*) FROM expenses", [], |row| row.get(0))?;
+    assert_eq!(expenses_s, 0);
+
+    // Off: no corre el motor; la señal queda sin procesar.
+    let tenant_o = "t_mode_off";
+    let key_o = "key_mode_off_123";
+    {
+        let db = TenantDB::open(tenant_o, key_o)?;
+        db.set_anticipatory_settings(AnticipatoryMode::Off, &AnticipatoryThresholds::default())?;
+        db.record_proactive_signal(&test_signal_input(
+            "off:a:1",
+            "payment_detected",
+            json!({ "amount": 100.0 }),
+            now,
+        ))?;
+    }
+    let summary_o =
+        run_anticipatory_cycle(tenant_o, key_o, 0, now, &cfg, &inflight, None, None).await?;
+    assert_eq!(summary_o.opportunities_created, 0);
+    let db_o = TenantDB::open(tenant_o, key_o)?;
+    assert_eq!(db_o.list_unprocessed_signals(10)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn test_utility_guardrail_and_contextual_delivery_tracking() -> anyhow::Result<()> {
+    let _env = ScopedTestDataDir::new()?;
+    let db = TenantDB::open("t_guardrail", "key_guardrail_123")?;
+    let now = chrono::Utc::now();
+
+    // Alta tasa de descarte en un kind eleva el umbral.
+    assert!(!db.kind_needs_raised_threshold("payment_reconciliation", 14)?);
+    for _ in 0..5 {
+        db.record_feedback_event("payment_reconciliation", "dismissed", now)?;
+    }
+    assert!(db.kind_needs_raised_threshold("payment_reconciliation", 14)?);
+
+    // Entrega contextual: se lista una vez y se marca `delivered_chat`.
+    let opp = NewOpportunity {
+        kind: "open_loop_followup".to_string(),
+        title: "Seguimiento de presupuesto".to_string(),
+        rationale: "Pasar presupuesto a Martín".to_string(),
+        payload: json!({}),
+        confidence: 0.9,
+        urgency: 0.5,
+        impact: 0.5,
+        relevance: 0.8,
+        fatigue_cost: 0.1,
+        score: Some(0.72),
+        delivery_tier: "contextual_chat".to_string(),
+        not_before: None,
+        expires_at: None,
+        dedup_key: "ctx:1".to_string(),
+        correlation_id: None,
+        proposal_id: None,
+    };
+    let (opp_id, created) = db.create_opportunity(&opp, now)?;
+    assert!(created);
+    db.transition_opportunity(opp_id, "predicted", "correlated", now)?;
+    db.transition_opportunity(opp_id, "prepared", "prep_ready", now)?;
+    let pending = db.list_undelivered_contextual_opportunities(10)?;
+    assert_eq!(pending.len(), 1);
+    assert!(db.mark_opportunity_delivered_via(opp_id, "delivered_chat", now)?);
+    assert!(db.list_undelivered_contextual_opportunities(10)?.is_empty());
+    Ok(())
+}

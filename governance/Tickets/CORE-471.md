@@ -1,7 +1,7 @@
 # CORE-471: Autonomía delegada (*Standing Orders* Nivel 3 con `Undo`), entrega escalonada (Ambiental / Contextual / Push) y aprendizaje de utilidad
 
 - **Tipo:** feat
-- **Estado:** 📝 Pending
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 70 — Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad
 - **Asignado a:** Kernel Engineer + AI Architect
@@ -57,12 +57,12 @@ Clasificar cada oportunidad `prepared` según `score`, urgencia y configuración
 
 ## Acceptance Criteria
 
-- [ ] *Standing Orders* permiten crear/listar/pausar/eliminar órdenes permanentes por REST y mediante tool de chat `manage_standing_order`.
-- [ ] Auto-ejecución Nivel 3 funciona **únicamente** para `REVERSIBLE_LOCAL_ACTIONS` con señales `trusted_level0 == 1`, genera siempre entrada en `proactive_undo_log` y **rechaza** cualquier intento de auto-ejecutar envíos externos o señales de texto externo no confiable (*prompt injection guard*).
-- [ ] `context_builder` respeta la invariante `CORE-408` (`messages[0]` 100% estático entre turnos) y filtra el *piggyback* conversacional para no interrumpir turnos técnicos no relacionados.
-- [ ] Dos `undo` seguidos sobre una *Standing Order* o alta tasa de descarte en un `kind` activan el guardrail automático degradando a confirmación manual / umbral más alto.
-- [ ] Umbrales por tenant configurables con pisos de seguridad; cero valores mágicos hardcodeados sin respaldo de config.
-- [ ] Métricas estructuradas cubren todo el embudo sin filtrar PII (verificado con test dedicado) y `anticipatory_mode = off | shadow | active` opera sin romper `sync/delta` ni Action Cards.
+- [x] *Standing Orders* permiten crear/listar/pausar/eliminar órdenes permanentes por REST y mediante tool de chat `manage_standing_order`.
+- [x] Auto-ejecución Nivel 3 funciona **únicamente** para `REVERSIBLE_LOCAL_ACTIONS` con señales `trusted_level0 == 1`, genera siempre entrada en `proactive_undo_log` y **rechaza** cualquier intento de auto-ejecutar envíos externos o señales de texto externo no confiable (*prompt injection guard*).
+- [x] `context_builder` respeta la invariante `CORE-408` (`messages[0]` 100% estático entre turnos) y filtra el *piggyback* conversacional para no interrumpir turnos técnicos no relacionados.
+- [x] Dos `undo` seguidos sobre una *Standing Order* o alta tasa de descarte en un `kind` activan el guardrail automático degradando a confirmación manual / umbral más alto.
+- [x] Umbrales por tenant configurables con pisos de seguridad; cero valores mágicos hardcodeados sin respaldo de config.
+- [x] Métricas estructuradas cubren todo el embudo sin filtrar PII (verificado con test dedicado) y `anticipatory_mode = off | shadow | active` opera sin romper `sync/delta` ni Action Cards.
 
 ---
 

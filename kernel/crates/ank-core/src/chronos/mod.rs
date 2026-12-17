@@ -666,9 +666,9 @@ mod tests {
 
     #[test]
     fn test_chronos_budget_and_level0_dedup() -> anyhow::Result<()> {
-        let dir = std::env::temp_dir().join(format!("aegis_chronos_test_{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        std::env::set_var("AEGIS_DATA_DIR", &dir);
+        // CORE-471: aislamiento con lock para no pisar AEGIS_DATA_DIR de
+        // tests concurrentes que también abren TenantDB.
+        let _env = crate::enclave::ScopedTestDataDir::new()?;
         let db = TenantDB::open("test_chronos_v2", "test_key_chronos")?;
 
         // Daily LLM budget enforcement
@@ -709,7 +709,6 @@ mod tests {
             "Ofertas de verano"
         ));
 
-        let _ = std::fs::remove_dir_all(dir);
         Ok(())
     }
 }

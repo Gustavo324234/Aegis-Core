@@ -74,12 +74,15 @@ pub(super) async fn get_sync_delta(
     let parsed_msgs = parse_all_chat_history(&raw_log);
     let messages = filter_messages_since(parsed_msgs, since_ms, limit);
 
-    let (proactive_cards, opportunities, proactive_undo_log) =
+    let (proactive_cards, opportunities, proactive_undo_log, standing_orders, settings) =
         TenantDB::with_async(auth.tenant_id, auth.session_key_hash, move |db| {
             let cards = db.list_proposals_since(since_ms, limit as u32)?;
             let opportunities = db.list_opportunities_since(since_ms, limit as u32)?;
             let undo_log = db.list_undo_since(since_ms, limit as u32)?;
-            Ok((cards, opportunities, undo_log))
+            // CORE-471: claves aditivas para la app móvil.
+            let standing_orders = db.list_standing_orders(true)?;
+            let settings = db.get_anticipatory_settings()?;
+            Ok((cards, opportunities, undo_log, standing_orders, settings))
         })
         .await
         .map_err(|e| AegisHttpError::Kernel(e.to_string()))?;
@@ -97,6 +100,8 @@ pub(super) async fn get_sync_delta(
         // aditivas: los clientes existentes siguen leyendo `proactive_cards`.
         "opportunities": opportunities,
         "proactive_undo_log": proactive_undo_log,
+        "standing_orders": standing_orders,
+        "anticipatory_mode": settings.mode.as_str(),
     })))
 }
 
