@@ -1,7 +1,7 @@
 # CORE-470: Motor anticipatorio híbrido (micro-debounce reactivo + Chronos), detector de *Open Loops* y worker Nivel 2 *Read-Only* con herramientas
 
 - **Tipo:** feat
-- **Estado:** 📝 Pending
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 70 — Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad
 - **Asignado a:** Kernel Engineer + AI Architect
@@ -60,13 +60,13 @@ Para que el usuario sienta un cambio radical respecto a un asistente común, el 
 
 ## Acceptance Criteria
 
-- [ ] Una señal entrante en `proactive_signals` despierta el camino reactivo con micro-debounce y se correlaciona sin esperar al barrido de 15 minutos; ráfagas del mismo remitente/evento en la ventana se coalescen en una sola oportunidad.
-- [ ] `ChronosConsolidator` extrae `open_loops` (`user_promised` / `waiting_on_person`) en la misma pasada IDLE sin llamadas LLM adicionales y el motor genera oportunidades de preparación/seguimiento al acercarse `due_at`.
-- [ ] `AnticipatoryPrepWorker` tiene acceso únicamente al `ReadOnlyToolSet` (test que verifica ausencia total de herramientas de escritura/envío/borrado en su registro) y produce `composite_plan` ejecutable (ej. hueco libre real + borrador de respuesta ante choque de agenda).
-- [ ] Todo consumo LLM respeta `daily_llm_budget`; si el presupuesto diario llega a `0`, el Nivel 0 determinístico sigue funcionando sin fallar.
-- [ ] Idempotencia garantizada: ejecutar el mismo ciclo dos veces con reloj inyectado `now` no duplica oportunidades (`dedup_key`) y la guardia *single-flight* evita ejecuciones concurrentes por tenant.
-- [ ] Test explícito de aislamiento multi-tenant: señales, contexto L3 y eventos `realtime_tx` del Tenant A jamás se cruzan con el Tenant B.
-- [ ] Cero `.unwrap()` / `.expect()` en producción y todos los módulos bajo el límite de `tools/check_file_sizes.py`.
+- [x] Una señal entrante en `proactive_signals` despierta el camino reactivo con micro-debounce y se correlaciona sin esperar al barrido de 15 minutos; ráfagas del mismo remitente/evento en la ventana se coalescen en una sola oportunidad.
+- [x] `ChronosConsolidator` extrae `open_loops` (`user_promised` / `waiting_on_person`) en la misma pasada IDLE sin llamadas LLM adicionales y el motor genera oportunidades de preparación/seguimiento al acercarse `due_at`.
+- [x] `AnticipatoryPrepWorker` tiene acceso únicamente al `ReadOnlyToolSet` (test que verifica ausencia total de herramientas de escritura/envío/borrado en su registro) y produce `composite_plan` ejecutable (ej. hueco libre real + borrador de respuesta ante choque de agenda).
+- [x] Todo consumo LLM respeta `daily_llm_budget`; si el presupuesto diario llega a `0`, el Nivel 0 determinístico sigue funcionando sin fallar.
+- [x] Idempotencia garantizada: ejecutar el mismo ciclo dos veces con reloj inyectado `now` no duplica oportunidades (`dedup_key`) y la guardia *single-flight* evita ejecuciones concurrentes por tenant.
+- [x] Test explícito de aislamiento multi-tenant: señales, contexto L3 y eventos `realtime_tx` del Tenant A jamás se cruzan con el Tenant B.
+- [x] Cero `.unwrap()` / `.expect()` en producción y todos los módulos bajo el límite de `tools/check_file_sizes.py`.
 
 ---
 

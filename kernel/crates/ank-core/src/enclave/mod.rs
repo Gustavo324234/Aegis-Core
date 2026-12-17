@@ -6,6 +6,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tracing::info;
 
 mod anticipatory;
+mod anticipatory_open_loops;
 mod anticipatory_support;
 mod finance_reminders;
 mod kv_oauth;
@@ -574,6 +575,8 @@ impl TenantDB {
 
         // CORE-469: bus anticipatorio, oportunidades, auditoría y undo log.
         self.init_anticipatory_schema()?;
+        // CORE-470: open loops extraídos en IDLE.
+        self.init_open_loops_schema()?;
         // CORE-469: backfill idempotente de propuestas existentes. Un fallo no
         // debe impedir operar: el esquema queda listo y se reintenta al abrir.
         if let Err(err) = self.backfill_opportunities_from_proposals() {

@@ -105,6 +105,14 @@ pub(super) fn process_mobile_notification_db(
         0.88,
         "android_notification",
     )?;
+    // CORE-470: señal estructurada + wake reactivo del motor anticipatorio.
+    let _ = db.enrich_proactive_signal_entities(
+        prop_id,
+        json!({"amount": amount, "category": category, "package_name": req.package_name}),
+        "high",
+        true,
+    );
+    ank_core::chronos::anticipatory::notify_signal(db.tenant_id());
     Ok(Some((prop_id, title)))
 }
 

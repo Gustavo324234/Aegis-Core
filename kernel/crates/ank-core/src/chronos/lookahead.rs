@@ -82,6 +82,9 @@ pub fn scan_upcoming_birthdays(db: &TenantDB, today: NaiveDate) -> Result<Vec<(i
         db.set_kv(&kv_key, "1")?;
         created.push((prop_id, title));
     }
+    if !created.is_empty() {
+        crate::chronos::anticipatory::notify_signal(db.tenant_id());
+    }
 
     Ok(created)
 }
@@ -161,6 +164,9 @@ pub fn scan_reminder_overlaps(db: &TenantDB, today: NaiveDate) -> Result<Vec<(i6
         )?;
         db.set_kv(&kv_key, "1")?;
         created.push((prop_id, title));
+    }
+    if !created.is_empty() {
+        crate::chronos::anticipatory::notify_signal(db.tenant_id());
     }
 
     Ok(created)

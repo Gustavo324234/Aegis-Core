@@ -218,23 +218,39 @@ pub fn persist_consolidated_facts(db: &TenantDB, raw_llm_output: &str) -> Result
     let Ok(parsed) = serde_json::from_str::<Value>(&raw_llm_output[start..=end]) else {
         return Ok(0);
     };
-    let Some(facts) = parsed.get("facts").and_then(|v| v.as_array()) else {
-        return Ok(0);
-    };
     let mut saved = 0usize;
-    for item in facts {
-        let cat = item
-            .get("category")
-            .and_then(|v| v.as_str())
-            .unwrap_or("general")
-            .trim();
-        let fact = item
-            .get("fact")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim();
-        if !fact.is_empty() && db.add_personal_fact(cat, fact, "chronos")? {
-            saved += 1;
+    if let Some(facts) = parsed.get("facts").and_then(|v| v.as_array()) {
+        for item in facts {
+            let cat = item
+                .get("category")
+                .and_then(|v| v.as_str())
+                .unwrap_or("general")
+                .trim();
+            let fact = item
+                .get("fact")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if !fact.is_empty() && db.add_personal_fact(cat, fact, "chronos")? {
+                saved += 1;
+            }
+        }
+    }
+    // CORE-470: Open Loops en la misma pasada IDLE (0 llamadas LLM extra).
+    if let Some(loops) = parsed.get("open_loops").and_then(|v| v.as_array()) {
+        let now = chrono::Utc::now();
+        for item in loops {
+            let kind = item
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("user_promised");
+            let person = item
+                .get("person_hint")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let topic = item.get("topic").and_then(|v| v.as_str()).unwrap_or("");
+            let due_at = item.get("due_at").and_then(|v| v.as_str());
+            let _ = db.upsert_open_loop(kind, person, topic, due_at, now);
         }
     }
     Ok(saved)

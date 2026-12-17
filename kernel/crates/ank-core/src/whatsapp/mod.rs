@@ -1393,6 +1393,12 @@ pub fn classify_inbound_whatsapp(
         if priority == "high" { 0.85 } else { 0.72 },
         "whatsapp_inbound",
     )?;
+    let pid_hint = match db.resolve_person(sender_name) {
+        Ok(crate::enclave::PersonResolution::Found(id)) => vec![id],
+        _ => Vec::new(),
+    };
+    let _ = db.enrich_proactive_signal_entities(prop_id, json!({"person_ids": pid_hint, "sender_phone": sender_phone, "chat_jid": chat_jid, "sender_name": sender_name}), priority, false);
+    crate::chronos::anticipatory::notify_signal(db.tenant_id());
 
     Ok(InboundWhatsappOutcome::ProposalCreated {
         proposal_id: prop_id,
