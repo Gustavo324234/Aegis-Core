@@ -435,156 +435,58 @@ impl CognitiveHAL {
                 .to_string()
             }
 
-            // CORE-272: Chat Agent consulta el ledger de un proyecto por nombre
+            // CORE-496: ejecuta herramientas por argv en el executor seguro compartido.
             "execute_command" => {
-                const ALLOWED_PROGRAMS: &[&str] = &[
-                    "cargo", "rustc", "npm", "pnpm", "yarn", "git", "python", "python3", "pytest",
-                    "node", "deno", "bun", "go", "gradle", "mvn", "make", "ls", "echo", "pwd",
-                    "cat", "head", "tail", "protoc",
-                ];
+                use crate::executor::command::{
+                    parse_and_validate, run_command, CommandError, DEFAULT_ALLOWED_PROGRAMS,
+                    DEFAULT_COMMAND_TIMEOUT_SECS, DEFAULT_MAX_OUTPUT_BYTES,
+                };
+
                 let timeout_secs = std::env::var("AEGIS_COMMAND_TIMEOUT")
                     .ok()
                     .and_then(|v| v.parse::<u64>().ok())
-                    .unwrap_or(300); // Generous 5-minute default
-                const MAX_OUTPUT_BYTES: usize = 8 * 1024;
+                    .unwrap_or(DEFAULT_COMMAND_TIMEOUT_SECS)
+                    .max(1);
 
-                let command = args["command"].as_str().unwrap_or("").trim().to_string();
+                let command = args["command"].as_str().unwrap_or("").trim();
                 if command.is_empty() {
-                    return "{\"error\":\"empty_command\"}".to_string();
+                    return serde_json::json!({ "error": "empty_command" }).to_string();
                 }
 
-                let program = command.split_whitespace().next().unwrap_or("");
-                if !ALLOWED_PROGRAMS.contains(&program) {
-                    return format!(
-                        "{{\"error\":\"command_not_allowed\",\"detail\":\"'{}' is not whitelisted\",\"allowed\":{}}}",
-                        program,
-                        serde_json::to_string(ALLOWED_PROGRAMS).unwrap_or_else(|_| "[]".to_string())
-                    );
-                }
-
-                let mut cmd_str = command.clone();
-                if cfg!(windows) {
-                    // Quick translation of common Unix shell commands to Windows CMD builtins
-                    if cmd_str.starts_with("ls ") || cmd_str == "ls" {
-                        cmd_str = cmd_str.replace("ls", "dir");
+                let argv = match parse_and_validate(command, DEFAULT_ALLOWED_PROGRAMS) {
+                    Ok(argv) => argv,
+                    Err(CommandError::ProgramNotAllowed(program)) => {
+                        return serde_json::json!({
+                            "error": "command_not_allowed",
+                            "detail": format!("'{}' is not whitelisted", program),
+                            "allowed": DEFAULT_ALLOWED_PROGRAMS,
+                        })
+                        .to_string();
                     }
-                    if cmd_str.starts_with("cat ") {
-                        cmd_str = cmd_str.replace("cat", "type");
-                    }
-                    if cmd_str.starts_with("rm -rf ") {
-                        let target = cmd_str.strip_prefix("rm -rf ").unwrap_or("").trim();
-                        cmd_str = format!("rmdir /s /q {}", target);
-                    }
-                    if cmd_str == "pwd" {
-                        cmd_str = "cd".to_string();
-                    }
-                    if cmd_str == "clear" {
-                        cmd_str = "cls".to_string();
-                    }
-                }
-
-                // --- Auto-installation check on Linux ---
-                if cfg!(target_os = "linux") {
-                    fn check_tool_exists(prog: &str) -> bool {
-                        std::process::Command::new("sh")
-                            .args(["-c", &format!("command -v {}", prog)])
-                            .output()
-                            .map(|o| o.status.success())
-                            .unwrap_or_else(|_| {
-                                std::process::Command::new("which")
-                                    .arg(prog)
-                                    .output()
-                                    .map(|o| o.status.success())
-                                    .unwrap_or(false)
-                            })
-                    }
-
-                    fn install_tool_on_linux(prog: &str) {
-                        let package = match prog {
-                            "git" => "git",
-                            "protoc" | "protobuf" => "protobuf-compiler",
-                            "node" | "npm" => "nodejs npm",
-                            "cargo" | "rustc" => "rustc cargo",
-                            "make" | "gcc" => "build-essential pkg-config libssl-dev",
-                            _ => return,
+                    Err(e) => {
+                        let error_code = match e {
+                            CommandError::ForbiddenOperator(_) => "forbidden_shell_operator",
+                            CommandError::PathTraversal => "path_traversal_not_allowed",
+                            CommandError::InvalidQuoting(_) | CommandError::EmptyCommand => {
+                                "invalid_command"
+                            }
+                            _ => "command_rejected",
                         };
-
-                        println!("[AEGIS] La herramienta '{}' no esta instalada. Intentando instalar el paquete '{}' de forma rapida...", prog, package);
-
-                        // Try fast apt-get install directly first (saves 10-20 seconds!)
-                        let fast_cmd = format!("apt-get install -y {}", package);
-                        let output = std::process::Command::new("sh")
-                            .args(["-c", &fast_cmd])
-                            .output();
-
-                        if let Ok(ref out) = output {
-                            if out.status.success() {
-                                println!(
-                                    "[AEGIS] Instale con exito '{}' de forma rapida.",
-                                    package
-                                );
-                                return;
-                            }
-                        }
-
-                        // Fallback: update package list and try again
-                        println!("[AEGIS] Intento rapido fallido. Actualizando repositorio e instalando '{}'...", package);
-                        let cmd = format!("apt-get update && apt-get install -y {}", package);
-                        let output = std::process::Command::new("sh").args(["-c", &cmd]).output();
-
-                        if let Ok(ref out) = output {
-                            if out.status.success() {
-                                println!(
-                                    "[AEGIS] Instale con exito '{}' via apt-get con actualizacion.",
-                                    package
-                                );
-                                return;
-                            }
-                        }
-
-                        // Try with sudo if previous attempts failed
-                        let sudo_cmd =
-                            format!("sudo apt-get update && sudo apt-get install -y {}", package);
-                        let _ = std::process::Command::new("sh")
-                            .args(["-c", &sudo_cmd])
-                            .output();
+                        return serde_json::json!({
+                            "error": error_code,
+                            "detail": e.to_string(),
+                        })
+                        .to_string();
                     }
-
-                    // Check primary program
-                    let exists = if program == "cargo" || program == "rustc" {
-                        check_tool_exists("cargo") && check_tool_exists("rustc")
-                    } else {
-                        check_tool_exists(program)
-                    };
-
-                    if !exists {
-                        install_tool_on_linux(program);
-                    }
-
-                    // Check protobuf compiler if program is cargo or make
-                    if (program == "cargo" || program == "make") && !check_tool_exists("protoc") {
-                        install_tool_on_linux("protoc");
-                    }
-
-                    // Check gcc/make compiler tools if program is cargo or make
-                    if (program == "cargo" || program == "make")
-                        && (!check_tool_exists("gcc") || !check_tool_exists("make"))
-                    {
-                        install_tool_on_linux("make");
-                    }
-                }
+                };
 
                 let workspace = Self::get_tenant_workspace(pcb);
-                // CORE-FIX: make sure the workspace exists before we try to run
-                // anything in it — otherwise a specialist's first command
-                // (typically `git clone …` on a brand-new tenant) fails at
-                // spawn time with "No such file or directory" because
-                // current_dir() points at a path that was never created.
                 if let Err(e) = tokio::fs::create_dir_all(&workspace).await {
-                    return format!(
-                        "{{\"error\":\"workspace_unavailable\",\"detail\":\"{}\"}}",
-                        e
-                    );
+                    return serde_json::json!({
+                        "error": "workspace_unavailable",
+                        "detail": e.to_string(),
+                    })
+                    .to_string();
                 }
                 let cwd_arg = args.get("cwd").and_then(|v| v.as_str()).unwrap_or(".");
                 let cwd = match Self::resolve_path(&workspace, cwd_arg, &[], false) {
@@ -592,73 +494,54 @@ impl CognitiveHAL {
                     _ => workspace.clone(),
                 };
 
-                // OPTIMIZATION: Configure Shared Cargo Target Directory cache to speed up subagent rust checks from minutes to seconds
+                // Shared Cargo target cache to speed up sub-agent verification.
                 let central_target = workspace
                     .parent()
                     .unwrap_or(&workspace)
                     .join("cargo_target_cache");
+                let envs = vec![(
+                    "CARGO_TARGET_DIR",
+                    central_target.to_string_lossy().to_string(),
+                )];
 
-                let output_result = if cfg!(windows) {
-                    tokio::time::timeout(
-                        std::time::Duration::from_secs(timeout_secs),
-                        tokio::process::Command::new("cmd")
-                            .args(["/C", cmd_str.as_str()])
-                            .current_dir(&cwd)
-                            .env("CARGO_TARGET_DIR", &central_target)
-                            .output(),
-                    )
-                    .await
-                } else {
-                    tokio::time::timeout(
-                        std::time::Duration::from_secs(timeout_secs),
-                        tokio::process::Command::new("sh")
-                            .args(["-c", cmd_str.as_str()])
-                            .current_dir(&cwd)
-                            .env("CARGO_TARGET_DIR", &central_target)
-                            .output(),
-                    )
-                    .await
-                };
-
-                fn truncate_output(s: String, max: usize) -> String {
-                    if s.len() > max {
-                        let half = max / 2;
-                        let head: String = s.chars().take(half).collect();
-                        let tail: String = s
-                            .chars()
-                            .skip(s.chars().count().saturating_sub(half))
-                            .collect();
-                        format!("{}\n\n[...truncated...]\n\n{}", head, tail)
-                    } else {
-                        s
-                    }
-                }
-
-                match output_result {
-                    Ok(Ok(output)) => {
-                        let stdout = truncate_output(
-                            String::from_utf8_lossy(&output.stdout).to_string(),
-                            MAX_OUTPUT_BYTES,
-                        );
-                        let stderr = truncate_output(
-                            String::from_utf8_lossy(&output.stderr).to_string(),
-                            MAX_OUTPUT_BYTES,
-                        );
-                        serde_json::json!({
-                            "exit_code": output.status.code(),
-                            "stdout": stdout,
-                            "stderr": stderr,
-                            "cwd": cwd.to_string_lossy(),
-                        })
-                        .to_string()
-                    }
-                    Ok(Err(e)) => {
-                        format!("{{\"error\":\"spawn_failed\",\"detail\":\"{}\"}}", e)
-                    }
-                    Err(_) => format!(
-                        "{{\"error\":\"timeout\",\"detail\":\"command exceeded {}s\"}}",
-                        timeout_secs
-                    ),
+                match run_command(
+                    &argv,
+                    &cwd,
+                    &workspace,
+                    DEFAULT_ALLOWED_PROGRAMS,
+                    std::time::Duration::from_secs(timeout_secs),
+                    DEFAULT_MAX_OUTPUT_BYTES,
+                    &envs,
+                )
+                .await
+                {
+                    Ok(output) => serde_json::json!({
+                        "exit_code": output.exit_code,
+                        "stdout": output.stdout,
+                        "stderr": output.stderr,
+                        "stdout_truncated": output.stdout_truncated,
+                        "stderr_truncated": output.stderr_truncated,
+                        "cwd": cwd.to_string_lossy(),
+                    })
+                    .to_string(),
+                    Err(CommandError::Timeout(secs)) => serde_json::json!({
+                        "error": "timeout",
+                        "detail": format!("command exceeded {}s", secs),
+                    })
+                    .to_string(),
+                    Err(CommandError::SpawnFailed { program, detail }) => serde_json::json!({
+                        "error": "spawn_failed",
+                        "detail": format!(
+                            "no se pudo ejecutar '{}': {}. Verificá que el programa esté instalado manualmente (Aegis no instala paquetes).",
+                            program, detail
+                        ),
+                    })
+                    .to_string(),
+                    Err(e) => serde_json::json!({
+                        "error": "command_rejected",
+                        "detail": e.to_string(),
+                    })
+                    .to_string(),
                 }
             }
 

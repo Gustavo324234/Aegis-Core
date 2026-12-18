@@ -138,14 +138,16 @@ impl ToolRegistry {
     pub(crate) fn execute_command() -> ToolDefinition {
         ToolDefinition {
             name: "execute_command",
-            description:
-                "Run a shell command for VERIFICATION (build, test, lint, status checks). \
+            description: "Run a command for VERIFICATION (build, test, lint, status checks). \
+                          Commands run without a shell (argv only); shell chaining/redirection \
+                          operators (;, &&, ||, |, >, <, $, backticks, newlines) are rejected. \
                           Only whitelisted programs are allowed: cargo, rustc, npm, pnpm, yarn, \
                           git, python, python3, pytest, node, deno, bun, go, gradle, mvn, make, \
-                          ls, echo, pwd, cat, head, tail. \
-                          60s timeout. Output truncated to 8KB per stream. \
-                          Use this to confirm your work compiles/passes tests, not to install \
-                          packages or modify external state.",
+                          ls, echo, pwd, cat, head, tail, protoc. \
+                          Default timeout 300s (configurable with AEGIS_COMMAND_TIMEOUT). \
+                          Output is truncated to 8KB per stream (stdout/stderr). \
+                          Aegis does not auto-install packages; install missing tools manually \
+                          and use this tool only to verify your work inside the workspace.",
             parameters: json!({
                 "type": "object",
                 "properties": {

@@ -117,7 +117,7 @@ for the URL or for permission; it's in your scope.
    `execute_command(command="cargo check", cwd="repo")`,
    `execute_command(command="npm test --silent", cwd="repo")`, etc.
    Pick the command that matches the stack you found in step 2.
-   *NOTE:* Core compiler dependencies like `protoc` (protobuf compiler) and compilation libraries (`gcc`, `make`, `ssl-dev`) are automatically installed on the fly by the Aegis kernel in Linux VPS environments, so cargo checks and compilations will run successfully.
+   *NOTE:* Aegis does not auto-install system packages from tool calls. `protoc` (protobuf compiler), `gcc`, `make` and development libraries must already be installed on the host; if a tool is missing, report it with `status="error"` and an actionable message instead of trying to install packages.
 4. Report concrete findings: which file/line, what's wrong, and the
    build/test output that proves it.
 

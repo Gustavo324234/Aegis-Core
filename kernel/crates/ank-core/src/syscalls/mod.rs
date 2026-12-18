@@ -572,16 +572,70 @@ impl SyscallExecutor {
                 ))
             }
 
-            // CORE-169 (Epic 44): SYS_EXEC — terminal execution for agents
+            // CORE-169 / CORE-496: SYS_EXEC usa el executor seguro compartido (argv, sin shell).
             Syscall::Exec {
                 command,
                 args,
                 blocking: _,
-            } => Ok(format!(
-                "[SYSTEM_RESULT: SYS_EXEC acknowledged. command={} args={:?}. \
-                     TerminalExecutor requires runtime context — integrate via AgentOrchestrator.]",
-                command, args
-            )),
+            } => {
+                use crate::executor::command::{
+                    run_command, validate_argv, CommandError, DEFAULT_ALLOWED_PROGRAMS,
+                    DEFAULT_COMMAND_TIMEOUT_SECS, DEFAULT_MAX_OUTPUT_BYTES,
+                };
+
+                let mut argv = vec![command];
+                argv.extend(args);
+                validate_argv(&argv, DEFAULT_ALLOWED_PROGRAMS).map_err(|e| match e {
+                    CommandError::ProgramNotAllowed(_)
+                    | CommandError::ForbiddenOperator(_)
+                    | CommandError::PathTraversal
+                    | CommandError::InvalidCwd => SyscallError::AccessDenied(e.to_string()),
+                    _ => SyscallError::IOError(e.to_string()),
+                })?;
+
+                let base_dir = std::env::var("AEGIS_DATA_DIR").unwrap_or_else(|_| ".".to_string());
+                let workspace = std::path::PathBuf::from(&base_dir)
+                    .join("users")
+                    .join(tenant_id)
+                    .join("workspace");
+                tokio::fs::create_dir_all(&workspace)
+                    .await
+                    .map_err(|e| SyscallError::IOError(e.to_string()))?;
+
+                let timeout_secs = std::env::var("AEGIS_COMMAND_TIMEOUT")
+                    .ok()
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or(DEFAULT_COMMAND_TIMEOUT_SECS)
+                    .max(1);
+                let output = run_command(
+                    &argv,
+                    &workspace,
+                    &workspace,
+                    DEFAULT_ALLOWED_PROGRAMS,
+                    std::time::Duration::from_secs(timeout_secs),
+                    DEFAULT_MAX_OUTPUT_BYTES,
+                    &[],
+                )
+                .await
+                .map_err(|e| match e {
+                    CommandError::ProgramNotAllowed(_)
+                    | CommandError::ForbiddenOperator(_)
+                    | CommandError::PathTraversal
+                    | CommandError::InvalidCwd => SyscallError::AccessDenied(e.to_string()),
+                    _ => SyscallError::IOError(e.to_string()),
+                })?;
+
+                Ok(format!(
+                    "[SYSTEM_RESULT: {}]",
+                    serde_json::json!({
+                        "exit_code": output.exit_code,
+                        "stdout": output.stdout,
+                        "stderr": output.stderr,
+                        "stdout_truncated": output.stdout_truncated,
+                        "stderr_truncated": output.stderr_truncated,
+                    })
+                ))
+            }
 
             // CORE-172 (Epic 44): SYS_GIT_BRANCH
             Syscall::GitBranch { branch_name, from } => Ok(format!(
@@ -1059,6 +1113,60 @@ mod tests {
             let _ = db.set_kv("module_active:aegis.domain.business", "false");
         }
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_syscall_exec_uses_safe_executor() -> anyhow::Result<()> {
+        let _env = crate::enclave::ScopedTestDataDir::new()?;
+        let manager = Arc::new(tokio::sync::RwLock::new(PluginManager::new()?));
+        let vcm = Arc::new(VirtualContextManager::new());
+        let scribe = Arc::new(ScribeManager::new("./users_test"));
+        let swap = Arc::new(LanceSwapManager::new("./swap_test"));
+        let mcp_registry = Arc::new(ank_mcp::registry::McpToolRegistry::new());
+        let http_client = Arc::new(reqwest::Client::new());
+        let (tx, _) = tokio::sync::mpsc::channel(1);
+        let executor =
+            SyscallExecutor::new(manager, vcm, scribe, swap, mcp_registry, http_client, tx);
+
+        let mut pcb = crate::pcb::PCB::new("test".into(), 5, "test".into());
+        pcb.tenant_id = Some("syscall_exec_tenant".to_string());
+
+        let res = executor
+            .execute(
+                &pcb,
+                Syscall::Exec {
+                    command: "echo".to_string(),
+                    args: vec!["syscall_ok".to_string()],
+                    blocking: true,
+                },
+            )
+            .await?;
+        assert!(res.contains("syscall_ok"), "res was: {}", res);
+
+        let rejected = executor
+            .execute(
+                &pcb,
+                Syscall::Exec {
+                    command: "echo".to_string(),
+                    args: vec!["ok;whoami".to_string()],
+                    blocking: true,
+                },
+            )
+            .await;
+        assert!(matches!(rejected, Err(SyscallError::AccessDenied(_))));
+
+        let not_allowed = executor
+            .execute(
+                &pcb,
+                Syscall::Exec {
+                    command: "sudo".to_string(),
+                    args: vec!["id".to_string()],
+                    blocking: true,
+                },
+            )
+            .await;
+        assert!(matches!(not_allowed, Err(SyscallError::AccessDenied(_))));
         Ok(())
     }
 
