@@ -21,50 +21,13 @@ use tokio::sync::{mpsc, Mutex, RwLock};
 use tonic::transport::Server;
 use tracing::{error, info, warn};
 
+mod env;
 mod server;
+mod tunnel;
+#[cfg(windows)]
+mod windows_service;
+use env::{load_env_file, resolve_data_dir};
 use server::{auth_interceptor, AnkRpcServer};
-/// Carga las variables de entorno desde un archivo `.env` o la ruta por defecto del sistema.
-/// Nota: En entornos NixOS usando la configuración Kiosk o de entrenamiento local,
-/// asegúrese de que las variables de entorno requeridas estén correctamente inicializadas.
-fn load_env_file() {
-    let mut candidates: Vec<std::path::PathBuf> = vec![];
-
-    // 1. Override explícito via variable de entorno
-    if let Ok(explicit) = std::env::var("AEGIS_ENV_FILE") {
-        candidates.push(std::path::PathBuf::from(explicit));
-    }
-
-    // 2. Path por defecto según plataforma
-    #[cfg(windows)]
-    candidates.push(std::path::PathBuf::from(r"C:\ProgramData\Aegis\aegis.env"));
-
-    #[cfg(not(windows))]
-    candidates.push(std::path::PathBuf::from("/etc/aegis/aegis.env"));
-
-    // 3. .env en el directorio de trabajo actual (dev convenience)
-    candidates.push(std::path::PathBuf::from(".env"));
-
-    for path in &candidates {
-        if path.exists() {
-            match dotenvy::from_path_override(path) {
-                Ok(_) => return, // tracing no está inicializado aún, no logueamos
-                Err(e) => eprintln!("[WARN] Failed to load env file {:?}: {}", path, e),
-            }
-        }
-    }
-    // Si no se encontró ningún env file, continuar normalmente.
-    // Linux/Docker: las vars vienen del entorno del proceso vía systemd EnvironmentFile=
-}
-
-fn resolve_data_dir() -> std::path::PathBuf {
-    if let Ok(dir) = std::env::var("AEGIS_DATA_DIR") {
-        return std::path::PathBuf::from(dir);
-    }
-    let base = dirs::data_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
-    let data_dir = base.join("aegis");
-    std::fs::create_dir_all(&data_dir).ok();
-    data_dir
-}
 
 pub(crate) async fn run_server() -> Result<()> {
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
@@ -992,205 +955,19 @@ pub(crate) async fn run_server_with_shutdown(
     info!("Starting Axum on port {}", http_port);
 
     // CORE-146: Cloudflare Tunnel Manager
-    {
-        let tunnel_url_state = Arc::clone(&state.tunnel_url);
-        let mut cf_shutdown_rx = shutdown_tx.subscribe();
-        tokio::spawn(async move {
-            // CORE-257: verificar que cloudflared está instalado antes de entrar al loop.
-            // Si no está, logear una sola vez y salir sin reintentar.
-            let cloudflared_present = std::process::Command::new("cloudflared")
-                .arg("--version")
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false);
-
-            if !cloudflared_present {
-                info!("TunnelManager: cloudflared not installed — tunnel disabled");
-                return;
-            }
-
-            loop {
-                if *cf_shutdown_rx.borrow() {
-                    break;
-                }
-                info!("Tunnel Manager: Starting cloudflared...");
-                tokio::select! {
-                    res = run_tunnel_and_monitor(http_port, Arc::clone(&tunnel_url_state)) => {
-                        match res {
-                            Ok(_) => warn!("Tunnel Manager: cloudflared exited normally."),
-                            Err(e) => warn!("Tunnel Manager: cloudflared error: {}", e),
-                        }
-                    }
-                    _ = cf_shutdown_rx.changed() => {
-                        if *cf_shutdown_rx.borrow() {
-                            break;
-                        }
-                    }
-                }
-
-                {
-                    let mut lock = tunnel_url_state.write().await;
-                    *lock = None;
-                }
-
-                if *cf_shutdown_rx.borrow() {
-                    break;
-                }
-
-                info!("Tunnel Manager: Restarting in 10 seconds...");
-                tokio::select! {
-                    _ = tokio::time::sleep(std::time::Duration::from_secs(10)) => {}
-                    _ = cf_shutdown_rx.changed() => {
-                        if *cf_shutdown_rx.borrow() {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-    }
+    tunnel::spawn_cloudflare_tunnel_manager(
+        http_port,
+        Arc::clone(&state.tunnel_url),
+        shutdown_tx.clone(),
+    );
 
     // Aegis Connect (Epic 54) Persistent WebSocket Tunnel Manager via Orion ID
-    {
-        let tunnel_url_state = Arc::clone(&state.tunnel_url);
-        let data_dir_clone = data_dir.clone();
-        let mut connect_shutdown_rx = shutdown_tx.subscribe();
-        tokio::spawn(async move {
-            use serde::{Deserialize, Serialize};
-
-            #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-            struct ConnectConfig {
-                token: String,
-                tenant: String,
-                node_id: Option<String>,
-                relay_url: Option<String>,
-                #[serde(default)]
-                public_url: Option<String>,
-            }
-
-            // Sync environment variables to config file if present and file doesn't exist
-            let env_token = std::env::var("ORION_ID_TOKEN")
-                .or_else(|_| std::env::var("AEGIS_CONNECT_TOKEN"))
-                .ok();
-            let env_tenant = std::env::var("ORION_ID_TENANT")
-                .or_else(|_| std::env::var("AEGIS_CONNECT_TENANT"))
-                .ok();
-            let config_path = data_dir_clone.join("aegis_connect.json");
-
-            if let (Some(tok), Some(ten)) = (env_token, env_tenant) {
-                if !config_path.exists() {
-                    let default_relay = std::env::var("AEGIS_CONNECT_RELAY")
-                        .unwrap_or_else(|_| "ws://127.0.0.1:8083/ws/connect".to_string());
-                    let cfg = ConnectConfig {
-                        token: tok,
-                        tenant: ten,
-                        node_id: None,
-                        relay_url: Some(default_relay),
-                        public_url: std::env::var("AEGIS_CONNECT_PUBLIC_URL").ok(),
-                    };
-                    if let Ok(content) = serde_json::to_string_pretty(&cfg) {
-                        let _ = std::fs::write(&config_path, content);
-                    }
-                }
-            }
-
-            let mut active_task: Option<(tokio::task::JoinHandle<()>, ConnectConfig)> = None;
-
-            loop {
-                if *connect_shutdown_rx.borrow() {
-                    if let Some((handle, _)) = active_task.take() {
-                        handle.abort();
-                    }
-                    break;
-                }
-
-                // Read configuration
-                let current_config: Option<ConnectConfig> = if config_path.exists() {
-                    if let Ok(content) = std::fs::read_to_string(&config_path) {
-                        serde_json::from_str::<ConnectConfig>(&content).ok()
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-
-                match (&active_task, &current_config) {
-                    (Some((_, active_cfg)), Some(curr_cfg)) if active_cfg == curr_cfg => {
-                        // Already running the correct tunnel. Do nothing.
-                    }
-                    (Some(_), _) => {
-                        // Configuration changed or removed, stop current tunnel
-                        info!("Aegis Connect: Configuration changed or removed. Stopping active tunnel.");
-                        if let Some((handle, _)) = active_task.take() {
-                            handle.abort();
-                        }
-                        let mut lock = tunnel_url_state.write().await;
-                        *lock = None;
-                    }
-                    (None, Some(curr_cfg)) => {
-                        if !curr_cfg.token.is_empty() && !curr_cfg.tenant.is_empty() {
-                            info!(
-                                "Aegis Connect: Spawning new tunnel for tenant '{}'",
-                                curr_cfg.tenant
-                            );
-                            let relay = curr_cfg.relay_url.clone().unwrap_or_else(|| {
-                                std::env::var("AEGIS_CONNECT_RELAY").unwrap_or_else(|_| {
-                                    "ws://127.0.0.1:8083/ws/connect".to_string()
-                                })
-                            });
-
-                            let client = ank_core::tunnel::TunnelClient::new(
-                                relay.clone(),
-                                curr_cfg.tenant.clone(),
-                                curr_cfg.token.clone(),
-                                format!("http://127.0.0.1:{}", http_port),
-                            )
-                            .with_node_id(curr_cfg.node_id.clone());
-
-                            let handle = tokio::spawn(async move {
-                                client.run().await;
-                            });
-                            let env_public = std::env::var("AEGIS_CONNECT_PUBLIC_URL").ok();
-                            let public_override =
-                                curr_cfg.public_url.as_deref().or(env_public.as_deref());
-                            let relay_identity = curr_cfg
-                                .node_id
-                                .as_deref()
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty());
-                            let public_url = ank_core::tunnel::derive_public_tunnel_url(
-                                &relay,
-                                relay_identity.unwrap_or(curr_cfg.tenant.as_str()),
-                                public_override,
-                            );
-                            {
-                                let mut lock = tunnel_url_state.write().await;
-                                *lock = public_url;
-                            }
-
-                            active_task = Some((handle, curr_cfg.clone()));
-                        }
-                    }
-                    (None, None) => {
-                        // No config and no tunnel running.
-                    }
-                }
-
-                tokio::select! {
-                    _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {}
-                    _ = connect_shutdown_rx.changed() => {
-                        if *connect_shutdown_rx.borrow() {
-                            if let Some((handle, _)) = active_task.take() {
-                                handle.abort();
-                            }
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-    }
+    tunnel::spawn_aegis_connect_manager(
+        data_dir.clone(),
+        http_port,
+        Arc::clone(&state.tunnel_url),
+        shutdown_tx.clone(),
+    );
 
     let http_server = AegisHttpServer::new(state);
     let serve_res = http_server.serve().await;
@@ -1234,7 +1011,7 @@ fn main() -> Result<()> {
     #[cfg(windows)]
     {
         if args.contains(&"--service".to_string()) {
-            if let Err(e) = windows_service_impl::run() {
+            if let Err(e) = windows_service::run() {
                 eprintln!("[ERROR] Failed to start Windows service: {}", e);
                 std::process::exit(1);
             }
@@ -1247,7 +1024,7 @@ fn main() -> Result<()> {
         // launched us it succeeds (and blocks until service stop); from a
         // real console it fails instantly with
         // ERROR_FAILED_SERVICE_CONTROLLER_CONNECT and we fall through.
-        if std::env::var("AEGIS_DATA_DIR").is_err() && windows_service_impl::try_dispatch_legacy() {
+        if std::env::var("AEGIS_DATA_DIR").is_err() && windows_service::try_dispatch_legacy() {
             return Ok(());
         }
     }
@@ -1257,164 +1034,4 @@ fn main() -> Result<()> {
         .build()?;
 
     rt.block_on(async { run_server().await })
-}
-
-#[cfg(windows)]
-mod windows_service_impl {
-    use super::*;
-    use std::time::Duration;
-    use windows_service::{
-        define_windows_service,
-        service::{
-            ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus,
-            ServiceType,
-        },
-        service_control_handler::{self, ServiceControlHandlerResult},
-        service_dispatcher,
-    };
-
-    define_windows_service!(ffi_service_main, service_main);
-
-    pub fn run() -> Result<()> {
-        service_dispatcher::start("AegisOS", ffi_service_main)
-            .map_err(|e| anyhow::anyhow!("SCM dispatcher error: {}", e))
-    }
-
-    /// CORE-326: opportunistic dispatch for legacy service registrations
-    /// whose ImagePath lacks `--service`. Returns true when the process ran
-    /// as a Windows service (the dispatcher blocks until service stop);
-    /// false when not launched by the SCM, in which case the caller should
-    /// proceed with console mode. Any dispatcher error is treated as "not
-    /// under the SCM" — the failure mode is identical to the old behavior.
-    pub fn try_dispatch_legacy() -> bool {
-        service_dispatcher::start("AegisOS", ffi_service_main).is_ok()
-    }
-
-    fn service_main(_args: Vec<std::ffi::OsString>) {
-        if let Err(e) = run_service() {
-            eprintln!("[ERROR] Windows service failed: {}", e);
-            std::process::exit(1);
-        }
-    }
-
-    fn run_service() -> Result<()> {
-        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
-        let scm_shutdown_tx = shutdown_tx.clone();
-        let event_handler = move |control_event| match control_event {
-            ServiceControl::Stop | ServiceControl::Shutdown => {
-                let _ = scm_shutdown_tx.send(true);
-                ServiceControlHandlerResult::NoError
-            }
-            _ => ServiceControlHandlerResult::NotImplemented,
-        };
-
-        let status_handle = service_control_handler::register("AegisOS", event_handler)?;
-
-        status_handle.set_service_status(ServiceStatus {
-            service_type: ServiceType::OWN_PROCESS,
-            current_state: ServiceState::StartPending,
-            controls_accepted: ServiceControlAccept::empty(),
-            exit_code: ServiceExitCode::Win32(0),
-            checkpoint: 0,
-            wait_hint: Duration::from_secs(30),
-            process_id: None,
-        })?;
-
-        let rt = tokio::runtime::Runtime::new()?;
-        let res = rt.block_on(async {
-            status_handle.set_service_status(ServiceStatus {
-                service_type: ServiceType::OWN_PROCESS,
-                current_state: ServiceState::Running,
-                controls_accepted: ServiceControlAccept::STOP,
-                exit_code: ServiceExitCode::Win32(0),
-                checkpoint: 0,
-                wait_hint: Duration::from_secs(0),
-                process_id: None,
-            })?;
-
-            super::run_server_with_shutdown(shutdown_tx).await
-        });
-
-        let _ = status_handle.set_service_status(ServiceStatus {
-            service_type: ServiceType::OWN_PROCESS,
-            current_state: ServiceState::Stopped,
-            controls_accepted: ServiceControlAccept::empty(),
-            exit_code: ServiceExitCode::Win32(if res.is_ok() { 0 } else { 1 }),
-            checkpoint: 0,
-            wait_hint: Duration::from_secs(0),
-            process_id: None,
-        });
-
-        res
-    }
-}
-
-async fn run_tunnel_and_monitor(
-    port: u16,
-    tunnel_url_state: Arc<RwLock<Option<String>>>,
-) -> Result<()> {
-    use std::process::Stdio;
-    use tokio::io::{AsyncBufReadExt, BufReader};
-    use tokio::process::Command;
-
-    // CORE-147: Support both Linux and Windows binary paths
-    let bin = if cfg!(windows) {
-        "cloudflared.exe"
-    } else if std::path::Path::new("/usr/bin/cloudflared").exists() {
-        "/usr/bin/cloudflared"
-    } else if std::path::Path::new("/usr/local/bin/cloudflared").exists() {
-        "/usr/local/bin/cloudflared"
-    } else {
-        "cloudflared"
-    };
-
-    let mut child = Command::new(bin)
-        .args(["tunnel", "--url", &format!("http://localhost:{}", port)])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| anyhow::anyhow!("Failed to spawn {}: {}. Is it installed?", bin, e))?;
-
-    let stderr = child
-        .stderr
-        .take()
-        .context("Failed to capture cloudflared stderr")?;
-
-    let mut lines = BufReader::new(stderr).lines();
-    let mut url_found = false;
-
-    // Monitor stderr for the URL and keeps reading to prevent buffer fill
-    while let Ok(Some(line)) = lines.next_line().await {
-        if !url_found {
-            if let Some(url) = extract_tunnel_url(&line) {
-                info!("Cloudflare tunnel active: {}", url);
-                {
-                    let mut lock = tunnel_url_state.write().await;
-                    *lock = Some(url);
-                }
-                url_found = true;
-            }
-        }
-        // Log tunnel output for debugging (optional, keep it quiet for now)
-        // tracing::debug!("cloudflared: {}", line);
-    }
-
-    let status = child.wait().await?;
-    if !status.success() {
-        anyhow::bail!("cloudflared exited with status: {}", status);
-    }
-
-    Ok(())
-}
-
-fn extract_tunnel_url(line: &str) -> Option<String> {
-    if line.contains("trycloudflare.com") {
-        line.split_whitespace()
-            .find(|s| s.starts_with("https://") && s.contains("trycloudflare.com"))
-            .map(|s| s.to_string())
-    } else {
-        None
-    }
 }
