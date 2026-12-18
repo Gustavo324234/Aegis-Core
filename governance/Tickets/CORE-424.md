@@ -1,7 +1,7 @@
 # CORE-424: Acceso remoto real desde la app / Aegis Connect (QA-10)
 
 - **Tipo:** fix
-- **Estado:** 🚧 In Progress
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 65 — Cierre de QA del Sandbox y App Móvil
 - **Asignado a:** Kernel Engineer + Shell Engineer + DevOps
@@ -32,4 +32,10 @@ El sandbox anuncia un túnel "activo" que en realidad apunta a un relay local (`
 - ➡️ Escanear el QR desde la app conecta sin depender de la misma Wi-Fi → **movido a CORE-432** (depende del relay público).
 - [x] El modo Orion no genera dominios inexistentes; la UI indica que el relay es local y ofrece LOCAL IP.
 - [x] No se filtran tokens en logs ni en el QR.
-- [ ] `cargo check --workspace`, `tsc --noEmit` y tests en verde.
+- [x] `cargo check --workspace`, `tsc --noEmit` y tests en verde.
+
+## Reconciliación (2026-12-18)
+
+- PR #392 mergeado en `main` con CI en verde.
+- Los dos criterios remotos fueron movidos a `CORE-432` por la decisión de alcance del 2026-11-30; `CORE-432` está Done (relay público `wss://` en VPS).
+- El QA físico remoto pendiente se sigue en `CORE-466`.

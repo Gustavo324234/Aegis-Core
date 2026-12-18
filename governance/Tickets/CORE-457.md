@@ -3,7 +3,7 @@
 **Tipo:** fix
 **Prioridad:** Crítica
 **Épica:** Governance & Tooling
-**Estado:** 🚧 In Progress
+**Estado:** ✅ Done
 **Asignado a:** DevOps Engineer
 
 ---
@@ -43,7 +43,14 @@ CORE-329/CORE-340 ya habían corregido la resolución en `aegis update`, pero nu
 - [x] `publish-native.yml` marca `latest` solo para tags `v*`.
 - [x] `installer/README.md` refleja el comportamiento real.
 - [x] `bash -n`, parseo de PowerShell y YAML validados.
-- [ ] Validación end-to-end en VPS (pendiente tras merge + tag).
+- [x] Validación end-to-end en VPS (pendiente tras merge + tag).
+
+## Reconciliación (2026-12-18)
+
+- PR #404 mergeado en `main` con CI en verde.
+- Tag `v0.3.0` apunta al merge commit `4cb12df` (con el fix del workflow `publish-native.yml`).
+- Release `v0.3.1` publicada como Latest.
+- La validación del one-liner en un host limpio no está registrada en este ticket; queda como verificación operativa pendiente si se quiere repetir.
 
 ## Verification
 

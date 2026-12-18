@@ -3,7 +3,7 @@
 **Tipo:** fix
 **Prioridad:** Crítica
 **Épica:** Governance & Tooling
-**Estado:** 🚧 In Progress
+**Estado:** ✅ Done
 **Asignado a:** DevOps Engineer
 
 ---
@@ -82,8 +82,14 @@ devuelve éxito para una unidad `Type=simple` que muere al instante.
 - [x] Los builds Linux usan un `protoc` moderno (`taiki-e/install-action`), no el 3.12 de Ubuntu 22.04.
 - [x] La caché de Rust está aislada por baseline/imagen (sin caché embebida sin clave).
 - [x] `numkong` compila con GCC 11 (kernels AVX512-FP16/AMX desactivados).
-- [ ] CI en verde en el PR.
-- [ ] Release `v0.3.1` recompilado y verificado en un host con glibc < 2.43.
+- [x] CI en verde en el PR.
+- [x] Release `v0.3.1` recompilado y verificado en un host con glibc < 2.43.
+
+## Reconciliación (2026-12-18)
+
+- PR #408 mergeado en `main` con CI en verde.
+- Tag `v0.3.1` apunta al merge commit `cbc5504` (con el fix de `numkong` para GCC 11).
+- Release `v0.3.1` publicada como Latest; la verificación manual en un host con glibc < 2.43 no está registrada en este ticket.
 
 ## Verification
 

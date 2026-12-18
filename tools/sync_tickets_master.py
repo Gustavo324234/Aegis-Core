@@ -114,6 +114,8 @@ def parse_ticket_file(filepath):
                     metadata["Estado"] = "❌ Blocked"
                 elif "verificar" in val_lower or "revisar" in val_lower or "⚠️ revisar" in val_lower or "⚠️ verificar" in val_lower:
                     metadata["Estado"] = "⚠️ Revisar"
+                elif "pending" in val_lower:
+                    metadata["Estado"] = "📥 Todo"
                 else:
                     metadata["Estado"] = val
             elif key in ["asignado a", "asignado", "assignee"]:
@@ -277,6 +279,48 @@ def parse_master_file(master_path):
             
     return sections
 
+def parse_epics_table(master_content):
+    """Parsea la tabla de epics del encabezado del master (ID -> fila)."""
+    epics = {}
+    in_epics = False
+    for line in master_content.splitlines():
+        s = line.strip()
+        if s.startswith("## "):
+            in_epics = "Epics" in s or "🚀" in s
+            continue
+        if not in_epics or not s.startswith("|"):
+            continue
+        cols = [c.strip() for c in s.split("|")[1:-1]]
+        if len(cols) < 4:
+            continue
+        m = re.match(r"^EPIC\s*(\d+)$", cols[0])
+        if not m:
+            continue
+        epics[int(m.group(1))] = {
+            "id": f"EPIC {m.group(1)}",
+            "titulo": cols[1],
+            "estado": cols[2],
+            "progreso": cols[3],
+        }
+    return epics
+
+
+def compute_epic_progress(disk_tickets):
+    """Devuelve {num_epic: (total, done)} según los tickets en disco."""
+    progress = {}
+    for tdisk in disk_tickets.values():
+        epic_field = tdisk.get("Épica", "")
+        m_num = re.search(r"EPIC\s*(\d+)", epic_field)
+        if not m_num:
+            m_num = re.search(r"EPIC\s*(\d+)", get_target_section(tdisk))
+        if not m_num:
+            continue
+        num = int(m_num.group(1))
+        total, done = progress.get(num, (0, 0))
+        progress[num] = (total + 1, done + (1 if tdisk["Estado"] == "✅ Done" else 0))
+    return progress
+
+
 def generate_markdown_table(tickets):
     """Genera una tabla de tickets formateada en markdown."""
     if not tickets:
@@ -388,14 +432,14 @@ def run_report():
     with open(MASTER_PATH, 'r', encoding='utf-8') as f:
         master_content = f.read()
         
-    epics_table = []
+    declared_complete_epics = []
     # Parsea la tabla principal de Epics
     for line in master_content.splitlines():
         if "EPIC " in line and "✅" in line:
             # Encontrar el ID del epic
             m_epic = re.search(r"EPIC\s*(\d+)", line)
             if m_epic:
-                epics_table.append(f"EPIC {m_epic.group(1)}")
+                declared_complete_epics.append(f"EPIC {m_epic.group(1)}")
                 
     for tid, tdisk in disk_tickets.items():
         epic_field = tdisk.get("Épica", "")
@@ -403,11 +447,63 @@ def run_report():
         m_num = re.search(r"EPIC\s*(\d+)", epic_field)
         if m_num:
             epic_id = f"EPIC {m_num.group(1)}"
-            if epic_id in epics_table and tdisk["Estado"] != "✅ Done":
+            if epic_id in declared_complete_epics and tdisk["Estado"] != "✅ Done":
                 discrepancies.append({
                     "tipo": "ticket_activo_bajo_epic_completo",
                     "mensaje": f"⚠️ ALERTA DE CREDIBILIDAD: El ticket {tid} está en estado '{tdisk['Estado']}' (NO Done) pero pertenece al epic '{epic_id}' que está declarado como '✅ Completa' en el master principal."
                 })
+
+    # 6. Validar la tabla de epics contra el estado real de los tickets en disco
+    epics_table = parse_epics_table(master_content)
+    epic_progress = compute_epic_progress(disk_tickets)
+
+    for num, (total, done) in sorted(epic_progress.items()):
+        epic_id = f"EPIC {num}"
+        if num not in epics_table:
+            discrepancies.append({
+                "tipo": "epic_faltante_en_tabla",
+                "mensaje": f"El epic '{epic_id}' tiene {total} ticket(s) en disco pero no está en la tabla de Epics del Master."
+            })
+            continue
+
+        row = epics_table[num]
+        estado = row["estado"]
+        progreso = row["progreso"]
+        is_complete = done == total
+
+        if is_complete and "✅" not in estado:
+            discrepancies.append({
+                "tipo": "epic_estado_desactualizado",
+                "mensaje": f"El epic '{epic_id}' tiene todos sus tickets Done ({done}/{total}) pero la tabla de Epics dice '{estado}'."
+            })
+        if not is_complete and ("✅" in estado or "Completa" in estado):
+            discrepancies.append({
+                "tipo": "epic_estado_desactualizado",
+                "mensaje": f"El epic '{epic_id}' está declarado como '{estado}' en la tabla de Epics pero solo tiene {done}/{total} tickets Done."
+            })
+
+        m_count = re.search(r"\((\d+)\s*/\s*(\d+)\)", progreso)
+        if m_count:
+            decl_done, decl_total = int(m_count.group(1)), int(m_count.group(2))
+            if (decl_done, decl_total) != (done, total):
+                discrepancies.append({
+                    "tipo": "epic_progreso_desactualizado",
+                    "mensaje": f"El epic '{epic_id}' declara ({decl_done}/{decl_total}) Done en la tabla de Epics pero en disco hay ({done}/{total})."
+                })
+
+        m_pct = re.search(r"(\d+)\s*%", progreso)
+        if m_pct:
+            expected_pct = round(done * 100 / total) if total else 0
+            if int(m_pct.group(1)) != expected_pct:
+                discrepancies.append({
+                    "tipo": "epic_porcentaje_desactualizado",
+                    "mensaje": f"El epic '{epic_id}' declara {m_pct.group(1)}% en la tabla de Epics pero en disco corresponde {expected_pct}% ({done}/{total})."
+                })
+        elif not m_count:
+            discrepancies.append({
+                "tipo": "epic_progreso_sin_formato",
+                "mensaje": f"El epic '{epic_id}' no declara un progreso verificable (porcentaje o done/total) en la tabla de Epics."
+            })
                 
     # Mostrar resultados
     print("\n" + "=" * 60)
