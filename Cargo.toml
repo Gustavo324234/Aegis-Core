@@ -121,4 +121,9 @@ strip         = true
 
 [profile.dev]
 opt-level = 0
-debug     = true
+debug     = "line-tables-only"
+
+# Dependencias externas sin debuginfo: reduce tamaño de enlazado y tiempo de build.
+[profile.dev.package."*"]
+opt-level = 0
+debug     = false
