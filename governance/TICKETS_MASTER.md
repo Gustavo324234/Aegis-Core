@@ -427,6 +427,7 @@
 | CORE-485 | refactor | Dividir shell/ui/src/components/SirenConfigTab.tsx en componentes cohesivos | ✅ Done | Media | Frontend Engineer |
 | CORE-486 | refactor | Dividir tools/whatsapp_bridge/index.mjs en módulos cohesivos | ✅ Done | Media | Backend Engineer |
 | CORE-487 | refactor | Dividir kernel/crates/ank-core/src/video_studio/store.rs en submódulos cohesivos | ✅ Done | Media | Backend Engineer |
+| CORE-488 | refactor | Dividir kernel/crates/ank-cli/src/main.rs en módulos cohesivos | ✅ Done | Media | Backend Engineer |
 
 ## EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)
 
