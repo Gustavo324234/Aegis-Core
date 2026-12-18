@@ -1062,6 +1062,7 @@ pub(crate) async fn run_server_with_shutdown(
             struct ConnectConfig {
                 token: String,
                 tenant: String,
+                node_id: Option<String>,
                 relay_url: Option<String>,
                 #[serde(default)]
                 public_url: Option<String>,
@@ -1083,6 +1084,7 @@ pub(crate) async fn run_server_with_shutdown(
                     let cfg = ConnectConfig {
                         token: tok,
                         tenant: ten,
+                        node_id: None,
                         relay_url: Some(default_relay),
                         public_url: std::env::var("AEGIS_CONNECT_PUBLIC_URL").ok(),
                     };
@@ -1143,21 +1145,25 @@ pub(crate) async fn run_server_with_shutdown(
                                 curr_cfg.tenant.clone(),
                                 curr_cfg.token.clone(),
                                 format!("http://127.0.0.1:{}", http_port),
-                            );
+                            )
+                            .with_node_id(curr_cfg.node_id.clone());
 
                             let handle = tokio::spawn(async move {
                                 client.run().await;
                             });
-
                             let env_public = std::env::var("AEGIS_CONNECT_PUBLIC_URL").ok();
                             let public_override =
                                 curr_cfg.public_url.as_deref().or(env_public.as_deref());
+                            let relay_identity = curr_cfg
+                                .node_id
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty());
                             let public_url = ank_core::tunnel::derive_public_tunnel_url(
                                 &relay,
-                                &curr_cfg.tenant,
+                                relay_identity.unwrap_or(curr_cfg.tenant.as_str()),
                                 public_override,
                             );
-
                             {
                                 let mut lock = tunnel_url_state.write().await;
                                 *lock = public_url;

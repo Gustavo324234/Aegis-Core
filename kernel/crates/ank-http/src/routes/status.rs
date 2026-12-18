@@ -450,6 +450,51 @@ fn relay_target_is_loopback(raw: &str) -> bool {
     host == "localhost" || host == "::1" || host == "0.0.0.0" || is_ipv4_loopback
 }
 
+#[derive(serde::Deserialize, Default)]
+struct ConnectIdentityConfig {
+    #[serde(default)]
+    tenant: Option<String>,
+    #[serde(default)]
+    node_id: Option<String>,
+}
+
+/// CORE-467: lee tenant local y `node_id` (si existe) de `aegis_connect.json`.
+fn read_connect_identity(data_dir: &std::path::Path) -> Option<ConnectIdentityConfig> {
+    let raw = std::fs::read_to_string(data_dir.join("aegis_connect.json")).ok()?;
+    serde_json::from_str::<ConnectIdentityConfig>(&raw).ok()
+}
+
+fn encode_query_value(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{:02X}", byte));
+        }
+    }
+    out
+}
+
+/// CORE-467: el QR remoto publica `/u/<node_id>` y agrega `?tenant=<local_tenant>`
+/// para que la app autocomplete el tenant local. Sin `node_id` devuelve la URL igual.
+fn build_remote_qr_url(tunnel_url: &str, node_id: Option<&str>, tenant: &str) -> String {
+    let Some(node_id) = node_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return tunnel_url.to_string();
+    };
+    let tenant = tenant.trim();
+    if tenant.is_empty() || node_id == tenant {
+        return tunnel_url.to_string();
+    }
+    let separator = if tunnel_url.contains('?') { '&' } else { '?' };
+    format!(
+        "{}{}tenant={}",
+        tunnel_url,
+        separator,
+        encode_query_value(tenant)
+    )
+}
+
 pub async fn get_connection_info(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -513,10 +558,26 @@ pub async fn get_connection_info(
 
     // CORE-424: when the relay is loopback the QR must point at the LAN address,
     // never at 127.0.0.1 (which on the phone is the phone itself).
+    // CORE-467: with a public node_id QR carries `?tenant=<local_tenant>`.
+    let connect_identity = read_connect_identity(&state.config.data_dir);
+    let node_id = connect_identity
+        .as_ref()
+        .and_then(|c| c.node_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let local_tenant = connect_identity
+        .as_ref()
+        .and_then(|c| c.tenant.as_deref())
+        .unwrap_or("");
     let qr_url = if tunnel_is_loopback {
         local_url.clone()
     } else {
-        tunnel_url.clone().unwrap_or_else(|| local_url.clone())
+        let base = tunnel_url.clone().unwrap_or_else(|| local_url.clone());
+        if tunnel_url.is_some() {
+            build_remote_qr_url(&base, node_id, local_tenant)
+        } else {
+            base
+        }
     };
 
     tracing::info!(
@@ -1017,6 +1078,32 @@ mod tests {
             51234,
         ));
         assert!(!is_loopback_non_proxied(remote_peer, &clean_headers));
+    }
+
+    #[test]
+    fn node_id_remote_qr_includes_local_tenant_query() {
+        assert_eq!(
+            build_remote_qr_url(
+                "https://connect.orioncrea.com/u/nd_7f3a9c2b",
+                Some("nd_7f3a9c2b"),
+                "tavo"
+            ),
+            "https://connect.orioncrea.com/u/nd_7f3a9c2b?tenant=tavo"
+        );
+        // Sin node_id (legacy): la URL no cambia.
+        assert_eq!(
+            build_remote_qr_url("https://connect.orioncrea.com/u/tavo", None, "tavo"),
+            "https://connect.orioncrea.com/u/tavo"
+        );
+        // Con query existente usa & y codifica el tenant.
+        assert_eq!(
+            build_remote_qr_url(
+                "https://connect.orioncrea.com/u/nd_aaa?lang=es",
+                Some("nd_aaa"),
+                "tavo dev"
+            ),
+            "https://connect.orioncrea.com/u/nd_aaa?lang=es&tenant=tavo%20dev"
+        );
     }
 
     #[test]

@@ -77,6 +77,19 @@ export function assertSafeServerUrl(rawUrl: string, allowUpgrade = true): string
   return parsed.toString().replace(/\/+$/, '');
 }
 
+/** CORE-467: para QR remotos `/u/<node_id>?tenant=<local_tenant>`, el tenant local
+ *  viaja en la query; si no está, se mantiene el fallback al segmento del path. */
+export function extractQrTenant(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(ensureProtocol(rawUrl));
+    const queryTenant = parsed.searchParams.get('tenant');
+    if (queryTenant && queryTenant.trim()) return queryTenant.trim();
+    return extractTenantFromUrlPath(rawUrl);
+  } catch {
+    return null;
+  }
+}
+
 export function extractTenantFromUrlPath(rawUrl: string): string | null {
   try {
     const parsed = new URL(ensureProtocol(rawUrl));
@@ -97,6 +110,8 @@ export function stripSecretsFromScannedUrl(url: URL): string {
   base.hash = '';
   base.searchParams.delete('setup_token');
   base.searchParams.delete('token');
+  // CORE-467: el tenant local se autocompleta en el campo Tenant ID; no ensucia serverUrl.
+  base.searchParams.delete('tenant');
   const path = base.pathname.replace(/\/+$/, '');
   return `${base.protocol}//${base.host}${path}${base.search}`;
 }

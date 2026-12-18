@@ -259,6 +259,35 @@ pub(super) fn normalize_oauth_tenant_slug(raw: &str) -> String {
         .to_string()
 }
 
+/// CORE-467: identifica el prefijo `state` preservando `_` de un `node_id`.
+pub(super) fn normalize_oauth_route_identifier(raw: &str) -> String {
+    raw.trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string()
+}
+
+fn oauth_route_identifier_from_url(parsed: &reqwest::Url) -> Option<String> {
+    let segments: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    let pos = segments.iter().position(|s| *s == "u")?;
+    let raw = segments.get(pos + 1)?;
+    let id = normalize_oauth_route_identifier(raw);
+    if id.is_empty() || id.len() > 64 {
+        None
+    } else {
+        Some(id)
+    }
+}
+
 /// Resolves `(redirect_uri, state)` preferring explicit overrides first, then the public HTTPS
 /// relay bounce (`/oauth/callback/:provider` with `<tenant_slug>.<nonce>`), and finally local inference.
 pub(super) fn resolve_oauth_redirect_and_state(
@@ -302,7 +331,10 @@ pub(super) fn resolve_oauth_redirect_and_state(
                             Some(p) => format!("{}:{}", host_fmt, p),
                             None => host_fmt,
                         };
-                        let slug = normalize_oauth_tenant_slug(tenant_id);
+                        // CORE-467: si la URL pública es /u/<node_id>, el state se ata al
+                        // node_id para enrutar sin colisiones entre tenants homónimos.
+                        let slug = oauth_route_identifier_from_url(&parsed)
+                            .unwrap_or_else(|| normalize_oauth_tenant_slug(tenant_id));
                         if !slug.is_empty() {
                             return (
                                 format!("https://{}/oauth/callback/{}", authority, provider),

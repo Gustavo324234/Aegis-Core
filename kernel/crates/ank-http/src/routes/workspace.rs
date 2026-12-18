@@ -83,15 +83,24 @@ async fn set_config(
             struct ConnectConfig {
                 token: String,
                 tenant: String,
+                #[serde(default)]
+                node_id: Option<String>,
                 relay_url: Option<String>,
+                #[serde(default)]
+                public_url: Option<String>,
             }
             let config_path = data_dir.join("aegis_connect.json");
 
             let mut relay_url = None;
+            let mut node_id = None;
+            let mut public_url = None;
             if config_path.exists() {
                 if let Ok(content) = std::fs::read_to_string(&config_path) {
                     if let Ok(cfg) = serde_json::from_str::<ConnectConfig>(&content) {
                         relay_url = cfg.relay_url;
+                        // CORE-467: conservar node_id y public_url al guardar el token.
+                        node_id = cfg.node_id;
+                        public_url = cfg.public_url;
                     }
                 }
             }
@@ -102,10 +111,20 @@ async fn set_config(
                 );
             }
 
+            // CORE-467: el token de Orion ID trae el `node_id` como prefijo
+            // (`orion_id_tok_live_aegis_<node_id>_<hmac>`). Si no viene, se preserva
+            // el `node_id` existente del archivo (compatibilidad con tokens legados).
+            let derived_node_id = token
+                .trim()
+                .strip_prefix("orion_id_tok_live_aegis_")
+                .and_then(|rest| rest.rsplit_once('_').map(|(id, _)| id.trim().to_string()))
+                .filter(|s| !s.is_empty() && s.len() <= 64);
             let cfg = ConnectConfig {
                 token,
                 tenant,
+                node_id: derived_node_id.or(node_id),
                 relay_url,
+                public_url,
             };
             if let Ok(content) = serde_json::to_string_pretty(&cfg) {
                 let _ = ank_core::enclave::write_secret_file(&config_path, content.as_bytes());

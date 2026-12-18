@@ -109,7 +109,7 @@ fn test_resolve_oauth_redirect_and_mobile_done_html() {
         "nonce12345678",
     );
     assert_eq!(uri, "https://connect.orioncrea.com/oauth/callback/google");
-    assert_eq!(state, "tavo-dev.nonce12345678");
+    assert_eq!(state, "tavo_dev.nonce12345678");
 
     // Loopback tunnel falls back to local redirect without tenant prefix
     let (local_uri, local_state) = resolve_oauth_redirect_and_state(
@@ -146,5 +146,21 @@ fn test_resolve_oauth_redirect_and_mobile_done_html() {
         relay_uri,
         "https://connect.orioncrea.com/oauth/callback/spotify"
     );
-    assert_eq!(relay_state, "tavo-dev.nonce12345678");
+    assert_eq!(relay_state, "tavo_dev.nonce12345678");
+
+    // CORE-467: public URL /u/<node_id> binds OAuth state to node_id (no tenant collision)
+    let (node_uri, node_state) = resolve_oauth_redirect_and_state(
+        Some("https://connect.orioncrea.com/u/nd_aaa"),
+        &headers,
+        None,
+        None,
+        "google",
+        "tavo",
+        "nonce12345678",
+    );
+    assert_eq!(
+        node_uri,
+        "https://connect.orioncrea.com/oauth/callback/google"
+    );
+    assert_eq!(node_state, "nd_aaa.nonce12345678");
 }

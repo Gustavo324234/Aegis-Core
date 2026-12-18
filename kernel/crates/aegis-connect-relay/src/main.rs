@@ -5,11 +5,13 @@ mod push_wake;
 mod ws_mux;
 
 #[cfg(test)]
+mod tests_node_id;
+#[cfg(test)]
 mod tests_ws_mux;
 
 use auth::{
-    constant_time_eq, normalize_tenant_slug, token_fingerprint_hex, verify_token_against_config,
-    RelayAuthConfig,
+    constant_time_eq, normalize_node_id, normalize_tenant_slug, token_fingerprint_hex,
+    verify_token_against_config, RelayAuthConfig,
 };
 use axum::{
     body::Bytes,
@@ -129,6 +131,7 @@ fn build_router(state: Arc<RelayState>) -> Router {
             post(oauth_bounce::handle_oauth_token_exchange),
         )
         .route("/u/:tenant", any(proxy_request))
+        .route("/u/:tenant/", any(proxy_request))
         .route("/u/:tenant/*path", any(proxy_request))
         .layer(DefaultBodyLimit::max(MAX_TUNNEL_BODY_BYTES))
         .with_state(state)
@@ -151,21 +154,43 @@ async fn handle_tunnel_websocket(
         .and_then(|h| h.strip_prefix("Bearer "))
         .or_else(|| params.get("token").map(|s| s.as_str()));
 
+    // CORE-467: un `node_id` global (header o query) reemplaza al tenant local
+    // como identidad pública del relay. Sin `node_id` se mantiene el slug legado.
+    let node_raw = headers
+        .get("x-citadel-node-id")
+        .and_then(|h| h.to_str().ok())
+        .map(str::to_string)
+        .or_else(|| params.get("node_id").cloned())
+        .filter(|s| !s.trim().is_empty());
+
     let tenant = headers
         .get("x-citadel-tenant")
         .and_then(|h| h.to_str().ok())
         .map(|s| s.to_string())
-        .or_else(|| params.get("tenant").cloned());
+        .or_else(|| params.get("tenant").cloned())
+        .filter(|s| !s.trim().is_empty());
 
-    let Some(tenant_raw) = tenant else {
-        warn!("Rejecting tunnel: missing tenant name header");
-        return (StatusCode::BAD_REQUEST, "x-citadel-tenant header required").into_response();
+    let tenant_id = if let Some(raw_node) = node_raw {
+        let node_id = normalize_node_id(&raw_node);
+        if node_id.is_empty() || node_id.len() > 64 {
+            return (StatusCode::BAD_REQUEST, "Invalid node_id").into_response();
+        }
+        node_id
+    } else {
+        let Some(tenant_raw) = tenant else {
+            warn!("Rejecting tunnel: missing tenant or node_id");
+            return (
+                StatusCode::BAD_REQUEST,
+                "x-citadel-tenant or x-citadel-node-id header required",
+            )
+                .into_response();
+        };
+        let tenant_slug = normalize_tenant_slug(&tenant_raw);
+        if tenant_slug.is_empty() || tenant_slug.len() > 64 {
+            return (StatusCode::BAD_REQUEST, "Invalid tenant slug").into_response();
+        }
+        tenant_slug
     };
-
-    let tenant_id = normalize_tenant_slug(&tenant_raw);
-    if tenant_id.is_empty() || tenant_id.len() > 64 {
-        return (StatusCode::BAD_REQUEST, "Invalid tenant slug").into_response();
-    }
 
     let Some(raw_token) = token else {
         warn!(
@@ -389,6 +414,23 @@ async fn register_tunnel(
     send_task.abort();
 }
 
+async fn resolve_tunnel(
+    state: &RelayState,
+    identifier: &str,
+) -> Option<(Uuid, mpsc::Sender<Message>)> {
+    let tunnels = state.tunnels.read().await;
+    if let Some(reg) = tunnels.get(identifier) {
+        return Some((reg.connection_id, reg.tx.clone()));
+    }
+    let legacy = normalize_tenant_slug(identifier);
+    if legacy != identifier {
+        if let Some(reg) = tunnels.get(&legacy) {
+            return Some((reg.connection_id, reg.tx.clone()));
+        }
+    }
+    None
+}
+
 pub async fn proxy_http_to_tenant(
     state: &RelayState,
     tenant: &str,
@@ -401,21 +443,15 @@ pub async fn proxy_http_to_tenant(
         return (StatusCode::PAYLOAD_TOO_LARGE, "Request body exceeds 16 MiB").into_response();
     }
 
-    let (connection_id, ws_sender) = {
-        let tunnels = state.tunnels.read().await;
-        match tunnels.get(tenant) {
-            Some(reg) => (reg.connection_id, reg.tx.clone()),
-            None => {
-                return (
-                    StatusCode::NOT_FOUND,
-                    format!(
-                        "Aegis instance for tenant '{}' is offline (Tunnel not found)",
-                        tenant
-                    ),
-                )
-                    .into_response()
-            }
-        }
+    let Some((connection_id, ws_sender)) = resolve_tunnel(state, tenant).await else {
+        return (
+            StatusCode::NOT_FOUND,
+            format!(
+                "Aegis instance for '{}' is offline (Tunnel not found)",
+                tenant
+            ),
+        )
+            .into_response();
     };
 
     let request_id = Uuid::new_v4();
@@ -528,7 +564,7 @@ async fn proxy_request(
     body: Bytes,
 ) -> Response {
     let tenant = match params.get("tenant") {
-        Some(t) => normalize_tenant_slug(t),
+        Some(t) => normalize_node_id(t),
         None => return (StatusCode::BAD_REQUEST, "Missing tenant path parameter").into_response(),
     };
 
@@ -542,21 +578,15 @@ async fn proxy_request(
     };
 
     if let Some(ws) = ws_upgrade {
-        let (connection_id, ws_sender) = {
-            let tunnels = state.tunnels.read().await;
-            match tunnels.get(&tenant) {
-                Some(reg) => (reg.connection_id, reg.tx.clone()),
-                None => {
-                    return (
-                        StatusCode::NOT_FOUND,
-                        format!(
-                            "Aegis instance for tenant '{}' is offline (Tunnel not found)",
-                            tenant
-                        ),
-                    )
-                        .into_response()
-                }
-            }
+        let Some((connection_id, ws_sender)) = resolve_tunnel(&state, &tenant).await else {
+            return (
+                StatusCode::NOT_FOUND,
+                format!(
+                    "Aegis instance for '{}' is offline (Tunnel not found)",
+                    tenant
+                ),
+            )
+                .into_response();
         };
         return ws_mux::handle_ws_proxy(ws, state, connection_id, ws_sender, path, &headers).await;
     }

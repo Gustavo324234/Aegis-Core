@@ -18,6 +18,7 @@ import * as bffClient from '@/services/bffClient';
 import * as secureStorage from '@/services/secureStorage';
 import {
   assertSafeServerUrl,
+  extractQrTenant,
   extractTenantFromUrlPath,
   isLoopbackHost,
   isPrivateLanHost,
@@ -179,7 +180,8 @@ export default function LoginScreen() {
     }
 
     const parsedSafe = new URL(safeScannedUrl);
-    const pathTenant = extractTenantFromUrlPath(safeScannedUrl) || url.searchParams.get('tenant') || '';
+    // CORE-467: en QR `/u/<node_id>?tenant=<local_tenant>` el tenant local tiene prioridad.
+    const pathTenant = extractQrTenant(data) || '';
     if (isPrivateLanHost(parsedSafe.hostname)) {
       setLoginTab('local');
       setLocalUrl(safeScannedUrl);

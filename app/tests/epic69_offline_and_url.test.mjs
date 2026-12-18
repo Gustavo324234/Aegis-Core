@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assertSafeServerUrl,
+  extractQrTenant,
   extractTenantFromUrlPath,
   isLoopbackHost,
   isPrivateLanHost,
@@ -41,6 +42,22 @@ test('urlPolicy: extracts tenant slug and strips setup secrets from scanned QR U
   const clean = stripSecretsFromScannedUrl(raw);
   assert.equal(clean, 'https://relay.example.com/u/Tavo%20Dev?lang=es');
   assert.equal(clean.includes('secret123'), false);
+});
+
+test('urlPolicy: node_id QR keeps serverUrl clean and extracts local tenant from query', () => {
+  const raw = new URL(
+    'https://connect.orioncrea.com/u/nd_aaa?tenant=tavo&setup_token=secret123#frag',
+  );
+  assert.equal(extractTenantFromUrlPath(raw.toString()), 'nd_aaa');
+  assert.equal(extractQrTenant(raw.toString()), 'tavo');
+  const clean = stripSecretsFromScannedUrl(raw);
+  assert.equal(clean, 'https://connect.orioncrea.com/u/nd_aaa');
+
+  // Legacy QR without ?tenant= still falls back to the path slug.
+  assert.equal(
+    extractQrTenant('https://connect.orioncrea.com/u/Tavo%20Dev'),
+    'Tavo Dev',
+  );
 });
 
 test('offline FIFO queue ordering and cursor deduplication contract', () => {
