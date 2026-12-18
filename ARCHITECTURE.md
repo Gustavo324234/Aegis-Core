@@ -1,7 +1,7 @@
 # Aegis Core — Architecture
 
-> **Version:** 1.2.0
-> **Updated:** 2026-11-18
+> **Version:** 1.3.0
+> **Updated:** 2026-12-18
 
 ---
 
@@ -72,7 +72,8 @@ Browser / Aegis-App
         │     ├── /ws/chat           streaming cognitivo
         │     ├── /ws/siren          audio bidireccional
         │     ├── /ws/agents         eventos de agentes en vivo
-        │     └── /assets/*          SPA React embebida
+        │     ├── /assets/*          SPA React embebida
+        │     └── cabeceras de seguridad en UI (CSP, X-Frame-Options, nosniff; HSTS solo HTTPS) (CORE-473)
         │
         ├── crate: ank-core   ← motor cognitivo
         │     ├── CognitiveScheduler
@@ -98,7 +99,24 @@ Browser / Aegis-App
         └── gRPC :50051       ← API externa (CLI, multi-nodo, clientes externos)
 
 aegis-supervisor              ← process manager (un solo proceso a manejar)
+aegis-connect-relay           ← túnel WSS público; ruta /u/<node_id> desacoplada del tenant local (CORE-467)
 ```
+
+### Seguridad de transporte y cabeceras (CORE-473)
+
+- En producción, TLS se termina fuera de loopback: TLS directo con `AEGIS_TLS_CERT` o reverse proxy/túnel que envíe `x-forwarded-proto: https`. El listener HTTP plano queda para desarrollo loopback/LAN.
+- `ank-http` agrega `Content-Security-Policy`, `X-Frame-Options: DENY` y `X-Content-Type-Options: nosniff` a toda respuesta de UI, y agrega `Strict-Transport-Security` solo cuando detecta HTTPS (`AEGIS_TLS_CERT`, esquema `https` o `x-forwarded-proto: https`).
+- En Aegis Connect, `node_id` (opcional en `aegis_connect.json`) identifica el nodo en el relay y el QR remoto lleva `?tenant=<tenant_local>`; sin `node_id` se mantiene el fallback a `tenant`.
+
+### Modularidad (EPIC 68)
+
+La modularización quirúrgica quedó cerrada sin techos legacy de tamaño de archivo (`tools/check_file_sizes.py`: 0 violaciones). Principales fachadas y submódulos:
+
+- **ank-core:** `whatsapp/` (`types`, `contacts`, `messaging`, `manager`, `inbound`); `agents/tool_registry_*.rs` por dominio; `router/key_pool/` (`mod`, `pool`, `types`); `router/module_runtime/` (`creator`, `dev`, `business`); `video_studio/executor/` (`status`, `config`, `assets`, `render`, `preset`, `project`, `tools`); `video_studio/store/` (`state`, `scripts`, `scene_text`, `scenes`, `project`, `tests`).
+- **ank-server:** `main.rs` + `env.rs`, `windows_service.rs`, `tunnel.rs`.
+- **ank-cli:** `main.rs` + `cli.rs`, `grpc.rs`, `service.rs`, `env.rs`, `update.rs`, `plugins.rs`.
+- **shell/ui:** `components/SirenConfigTab.tsx` + `components/siren/{SirenActivationCard,SirenVoiceCard,SirenAdvancedCloudCard}.tsx` y `constants.ts`/`types.ts`.
+- **tools:** `agent_sandbox/sandbox.py` como shim + `config.py`, `memory_store.py`, `llm_client.py`, `tool_defs.py`, `mock_executor.py`, `agent.py`, `cli.py`; `whatsapp_bridge/index.mjs` + `lib/{config,deps,directory,inbound,server,session,utils}.mjs`.
 
 ---
 
@@ -168,6 +186,16 @@ aegis-core/
 | Epic 58 | Personal Assistant Experience, Zero-Friction UX & Community Onboarding | ✅ Done |
 | Epic 59 | Antigravity SDK Delegation, Bidirectional IDE Bridge & Natural Voice/Identity Studio | ✅ Done |
 | Epic 60 | Real-World Channels (WhatsApp & Google Calendar), Chat UX & ReAct Resilience (`CORE-387..393`) | ✅ Done |
+| Epic 61 | Sandbox Promotion, Security Hardening & SRE Maturation | ✅ Done |
+| Epic 62 | Cognitive Efficiency, Adaptive Intelligence & 2026 Model Matrix | ✅ Done |
+| Epic 63 | Hands-Free Voice Biometrics, Dynamic Wake-Word & Native Assistant | ✅ Done |
+| Epic 64 | People Directory & Relational Memory | ✅ Done |
+| Epic 65 | Sandbox QA & Mobile App Closure | ✅ Done |
+| Epic 66 | Multimodal Vision, Unified OAuth & Supervisor Resilience | ✅ Done |
+| Epic 67 | 24/7 Proactive Engine, Integrated Browser & Dynamic Panels | ✅ Done |
+| Epic 68 | Surgical Modularization & Code Health | ✅ Done |
+| Epic 69 | Aegis Away From Home (public WSS relay + offline-first mobile app) | ✅ Done |
+| Epic 70 | Anticipatory Intelligence, Outbox Resilience & Utility Learning | ✅ Done |
 | CORE-150 | Sandbox scripting (Maker Capability - autonomous JS sandbox) | ✅ Done |
 | CORE-151 | Project context integration (Git/VCM active context tracking) | ✅ Done |
 

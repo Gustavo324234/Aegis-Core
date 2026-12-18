@@ -51,6 +51,8 @@ run_sandbox.bat   # Use run_sandbox.bat --server-only to launch only the test se
 
 See [tools/agent_sandbox/README.md](tools/agent_sandbox/README.md) for all interactive commands (`/memoria`, `/gastos`, `/chronos`, `/jobs`).
 
+> **Memory backup note:** `python tools/agent_sandbox/memory_backup.py backup` creates a versioned, SHA-256-verified backup of sandbox memory (`--include-tenant-db` adds an encrypted SQLCipher tenant DB snapshot; never commit backups). See [Memory backup & restore](tools/agent_sandbox/README.md#-memory-backup--restore-core-430).
+
 ---
 
 ## 🎬 System Showcase & Execution Flow
@@ -160,6 +162,9 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for full detail.
 >   ```
 
 Aegis ships pre-built native binaries for all major platforms. No compilation required.
+
+> [!IMPORTANT]
+> **HTTPS outside loopback:** In production, terminate TLS in front of Aegis — directly with `AEGIS_TLS_CERT` or through a reverse proxy/tunnel that sets `x-forwarded-proto: https`. The plain HTTP listener is intended for loopback/LAN development only. UI responses include CSP, `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`; HSTS is emitted only on HTTPS requests. See [SECURITY.md](SECURITY.md#transport-security--security-headers).
 
 ### Linux (Ubuntu 22.04+ / Debian 12+)
 
@@ -324,8 +329,8 @@ aegis-core/
 │   └── proto/       Protobuf contracts (gRPC & Siren audio protocol)
 ├── shell/ui/        Web interface — React 18 / Vite / TypeScript / Tailwind
 ├── tools/
-│   ├── agent_sandbox/      Fast Python Personal Assistant simulator & isolated web launcher (:8090)
-│   ├── whatsapp_bridge/    Local Node.js Baileys sidecar for multi-tenant WhatsApp QR sessions
+│   ├── agent_sandbox/      Python simulator, backup/restore CLI (memory_backup.py) & isolated web launcher (:8090)
+│   ├── whatsapp_bridge/    Node.js Baileys sidecar — thin index.mjs + cohesive lib/ modules
 │   └── antigravity_bridge/ Python SDK worker & IDE hooks for Antigravity agent delegation
 ├── app/             Mobile client — React Native / Expo (Satellite and Cloud modes)
 ├── installer/       Deployment — install.sh, install.ps1, aegis CLI, systemd service
@@ -363,6 +368,9 @@ We believe in absolute engineering honesty. The core cognitive kernel, single-bi
 | Epic 61 | **Sandbox Promotion, Security Hardening & SRE Maturation** | `[Core / Stable]` ✅ Done ([EPIC 61](governance/EPIC_61_SANDBOX_PROMOTION_AND_SRE.md)) |
 | Epic 62 | **Cognitive Efficiency (-60%–75% Tokens), CMR v4 & 2026 Model Matrix** | `[Core / Stable]` ✅ Done ([EPIC 62](governance/EPIC_62_COGNITIVE_EFFICIENCY_AND_MODELS_2026.md)) |
 | Epic 63 | **Hands-Free Voice Biometrics (56-dim), Breath-Aware VAD & Native Android/PC Assistant** | `[Core / Stable]` ✅ Done ([EPIC 63](governance/EPIC_63_VOICE_BIOMETRICS_WAKEWORD_AND_NATIVE_ASSISTANT.md)) |
+| Epic 68 | **Surgical Modularization & Code Health** (all legacy file-size ceilings removed) | `[Core / Stable]` ✅ Done ([EPIC 68](governance/EPIC_68_MODULARIZATION_AND_CODE_HEALTH.md)) |
+| Epic 69 | **Aegis Away From Home** (public WSS relay + `node_id` + offline-first mobile app) | `[Core / Stable]` ✅ Done ([EPIC 69](governance/EPIC_69_AEGIS_AWAY_FROM_HOME.md)) |
+| Epic 70 | **Anticipatory Intelligence, Outbox Resilience & Utility Learning** (Radar de Aegis) | `[Core / Stable]` ✅ Done ([EPIC 70](governance/EPIC_70_ANTICIPATORY_PROACTIVITY_AND_OUTBOX_RESILIENCE.md)) |
 | Epic 52 | Voice Quality (Siren WebRTC stream stabilization & mic-mute feedback) | `[Experimental / R&D]` 🧪 Active R&D |
 | Epic 55 | Mobile App (Satellite and Cloud modes with Orion ID & Web integration) | `[Experimental / R&D]` 🧪 Active R&D |
 

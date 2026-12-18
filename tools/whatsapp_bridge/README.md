@@ -6,6 +6,22 @@ Local Node.js sidecar built on `@whiskeysockets/baileys` (`6.7.24`) that maintai
 
 ---
 
+## Module Layout (CORE-486)
+
+`index.mjs` is a thin entrypoint that composes cohesive modules under `lib/` (the HTTP contract is unchanged):
+
+| File | Responsibility |
+|---|---|
+| `lib/config.mjs` | Port, secret, data dir and runtime paths |
+| `lib/utils.mjs` | Logging, JID/phone normalization and small helpers |
+| `lib/deps.mjs` | Baileys / logger / QR dependencies |
+| `lib/inbound.mjs` | Inbound message normalization and history sync |
+| `lib/directory.mjs` | Merged/deduplicated contact directory and search |
+| `lib/session.mjs` | Per-tenant Baileys sessions, QR and message send |
+| `lib/server.mjs` | HTTP routes and Bearer auth (`/health`, `/status`, `/chats`, `/send`, ...) |
+
+---
+
 ## Requirements & Checks
 
 - **Node.js** (`node` on `PATH`, or configured via `AEGIS_NODE_BIN`)

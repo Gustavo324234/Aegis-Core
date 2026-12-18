@@ -131,8 +131,17 @@ traffic) before running `backup --include-tenant-db`.
 
 ```text
 tools/agent_sandbox/
-├── sandbox.py                     # Main simulator, PersonalMemoryStore, LLM router & CLI
+├── sandbox.py                     # Compatibility shim / entrypoint (public API unchanged)
+├── config.py                      # Environment loading and provider/model configuration
+├── memory_store.py                # PersonalMemoryStore (JSON persistence)
+├── llm_client.py                  # Multi-key LLM client and provider fallback
+├── tool_defs.py                   # Tool schemas and prompts
+├── mock_executor.py               # Local test executor
+├── agent.py                       # Chat conductor, workers and tool loop
+├── cli.py                         # Interactive CLI and slash commands
 ├── memory_backup.py               # Memory backup/restore CLI (CORE-430, stdlib only)
+├── test_memory_backup.py          # Backup/restore unit tests (run in CI)
+├── test_launch_web_server.py      # Isolated test launcher tests
 ├── scenarios.json                 # Automated Personal Assistant benchmark suite (5 core scenarios)
 ├── prompts/
 │   ├── v1_hierarchical/           # Legacy 3-tier hierarchy prompts (for A/B comparison)

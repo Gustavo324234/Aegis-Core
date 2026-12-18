@@ -14,7 +14,7 @@ Eliminar el N+1 al resolver entradas de undo del Radar consolidado y agregar log
 
 ## Acceptance Criteria
 
-- [ ] El Radar carga las entradas de undo en lote.
-- [ ] Logs incluyen latencia y conteos, sin tenant_id ni payload sensible.
-- [ ] Tests de Rust en verde.
-- [ ] `sync_tickets_master --report` sin discrepancias.
+- [x] El Radar carga las entradas de undo en lote.
+- [x] Logs incluyen latencia y conteos, sin tenant_id ni payload sensible.
+- [x] Tests de Rust en verde.
+- [x] `sync_tickets_master --report` sin discrepancias.

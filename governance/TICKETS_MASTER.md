@@ -465,6 +465,7 @@
 | CORE-457 | fix | Installer: resolución real del canal stable y `latest` de GitHub | ✅ Done | Crítica | DevOps Engineer |
 | CORE-458 | fix | Actualizar wasmtime 36.0.23 → 36.0.24 (RUSTSEC-2026-06xx) | ✅ Done | Crítica | Kernel Engineer |
 | CORE-459 | fix | Linux x86_64 compilado contra un baseline de glibc compatible | ✅ Done | Crítica | DevOps Engineer |
+| CORE-503 | docs | Sincronizar CHANGELOG y documentación de la tanda PRs #410–#431 | ✅ Done | Media | Docs Engineer |
 
 ---
 
