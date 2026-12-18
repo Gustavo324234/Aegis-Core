@@ -27,11 +27,14 @@ export const AnticipatorySettingsCard: React.FC = () => {
         useShallow((s) => ({ tenantId: s.tenantId, sessionKey: s.sessionKey })),
     );
     const [settings, setSettings] = useState<RadarSettings>(DEFAULT_SETTINGS);
+    const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
     const [msg, setMsg] = useState<string | null>(null);
+    const [msgIsError, setMsgIsError] = useState(false);
 
     const load = useCallback(async () => {
         if (!tenantId || !sessionKey) return;
+        setLoading(true);
         try {
             const res = await fetch('/api/personal/proactive/anticipatory-settings', {
                 headers: {
@@ -39,7 +42,9 @@ export const AnticipatorySettingsCard: React.FC = () => {
                     'x-citadel-key': sessionKey,
                 },
             });
-            if (!res.ok) return;
+            if (!res.ok) {
+                throw new Error(`HTTP ${res.status}`);
+            }
             const data = await res.json();
             if (data && data.thresholds) {
                 setSettings({
@@ -51,8 +56,11 @@ export const AnticipatorySettingsCard: React.FC = () => {
                     },
                 });
             }
-        } catch {
-            // Silent on network failure
+        } catch (err) {
+            setMsg(err instanceof Error ? err.message : 'Error');
+            setMsgIsError(true);
+        } finally {
+            setLoading(false);
         }
     }, [tenantId, sessionKey]);
 
@@ -64,6 +72,7 @@ export const AnticipatorySettingsCard: React.FC = () => {
         if (!tenantId || !sessionKey || saving) return;
         setSaving(true);
         setMsg(null);
+        setMsgIsError(false);
         try {
             const res = await fetch('/api/personal/proactive/anticipatory-settings', {
                 method: 'PUT',
@@ -91,8 +100,10 @@ export const AnticipatorySettingsCard: React.FC = () => {
                 });
             }
             setMsg(t('proactive_settings_saved'));
+            setMsgIsError(false);
         } catch (err) {
             setMsg(err instanceof Error ? err.message : 'Error');
+            setMsgIsError(true);
         } finally {
             setSaving(false);
         }
@@ -104,14 +115,31 @@ export const AnticipatorySettingsCard: React.FC = () => {
 
     return (
         <div className="space-y-4">
-            <div className="rounded-2xl border border-white/10 bg-black/35 p-4 space-y-4">
+            <div
+                aria-busy={loading || saving}
+                className="rounded-2xl border border-white/10 bg-black/35 p-4 space-y-4"
+            >
                 <div className="flex items-start gap-2.5">
-                    <SlidersHorizontal className="w-5 h-5 text-aegis-cyan shrink-0 mt-0.5" />
-                    <div>
-                        <h3 className="text-sm font-semibold text-white">
-                            {t('radar_settings_title')}
-                        </h3>
-                        <p className="text-xs text-white/55 mt-0.5">
+                    <SlidersHorizontal
+                        className="w-5 h-5 text-aegis-cyan shrink-0 mt-0.5"
+                        aria-hidden="true"
+                    />
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                            <h3 className="text-sm font-semibold text-white">
+                                {t('radar_settings_title')}
+                            </h3>
+                            {loading && (
+                                <Loader2
+                                    className="w-3.5 h-3.5 animate-spin text-white/65"
+                                    aria-hidden="true"
+                                />
+                            )}
+                            <span role="status" className="sr-only">
+                                {loading ? t('radar_loading') : ''}
+                            </span>
+                        </div>
+                        <p className="text-xs text-white/65 mt-0.5">
                             {t('radar_settings_desc')}
                         </p>
                     </div>
@@ -136,11 +164,11 @@ export const AnticipatorySettingsCard: React.FC = () => {
                                     className={`text-left px-3 py-2 rounded-lg border transition-colors ${
                                         active
                                             ? 'bg-aegis-cyan/15 border-aegis-cyan/40 text-aegis-cyan'
-                                            : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
+                                            : 'bg-white/5 border-white/10 text-white/70 hover:text-white'
                                     }`}
                                 >
                                     <div className="text-xs font-medium">{t(mode.labelKey)}</div>
-                                    <div className="text-[10px] text-white/45 mt-0.5">
+                                    <div className="text-[10px] text-white/65 mt-0.5">
                                         {t(mode.hintKey)}
                                     </div>
                                 </button>
@@ -151,7 +179,7 @@ export const AnticipatorySettingsCard: React.FC = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <label className="block">
-                        <span className="block text-[11px] text-white/60 mb-1">
+                        <span className="block text-[11px] text-white/70 mb-1">
                             {t('radar_threshold_ambient')} ({settings.thresholds.min_ambient_score.toFixed(2)})
                         </span>
                         <input
@@ -165,7 +193,7 @@ export const AnticipatorySettingsCard: React.FC = () => {
                         />
                     </label>
                     <label className="block">
-                        <span className="block text-[11px] text-white/60 mb-1">
+                        <span className="block text-[11px] text-white/70 mb-1">
                             {t('radar_threshold_contextual')} ({settings.thresholds.min_contextual_score.toFixed(2)})
                         </span>
                         <input
@@ -179,7 +207,7 @@ export const AnticipatorySettingsCard: React.FC = () => {
                         />
                     </label>
                     <label className="block">
-                        <span className="block text-[11px] text-white/60 mb-1">
+                        <span className="block text-[11px] text-white/70 mb-1">
                             {t('radar_threshold_push')} ({settings.thresholds.min_push_score.toFixed(2)})
                         </span>
                         <input
@@ -195,17 +223,24 @@ export const AnticipatorySettingsCard: React.FC = () => {
                 </div>
 
                 <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-aegis-cyan">{msg}</span>
+                    <span
+                        role={msgIsError ? 'alert' : 'status'}
+                        aria-live="polite"
+                        className={`text-[11px] ${msgIsError ? 'text-red-300' : 'text-aegis-cyan'}`}
+                    >
+                        {msg}
+                    </span>
                     <button
                         type="button"
                         disabled={saving}
+                        aria-busy={saving}
                         onClick={() => void save()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-xs font-medium text-white disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-xs font-medium text-white disabled:opacity-60"
                     >
                         {saving ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                         ) : (
-                            <Save className="w-3.5 h-3.5" />
+                            <Save className="w-3.5 h-3.5" aria-hidden="true" />
                         )}
                         {t('save')}
                     </button>

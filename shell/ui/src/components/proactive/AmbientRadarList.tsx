@@ -16,7 +16,7 @@ export const AmbientRadarList: React.FC<AmbientRadarListProps> = ({ data }) => {
 
     if (isEmpty) {
         return (
-            <p className="text-[11px] text-white/40 text-center py-3">
+            <p className="text-[11px] text-white/65 text-center py-3">
                 {t('radar_ambient_empty')}
             </p>
         );
@@ -30,11 +30,14 @@ export const AmbientRadarList: React.FC<AmbientRadarListProps> = ({ data }) => {
                     data-testid={`ambient-briefing-${item.id}`}
                     className="rounded-lg border border-cyan-500/20 bg-cyan-500/5 px-2.5 py-2 flex items-start gap-2"
                 >
-                    <CalendarClock className="w-3.5 h-3.5 text-cyan-300 shrink-0 mt-0.5" />
+                    <CalendarClock
+                        className="w-3.5 h-3.5 text-cyan-300 shrink-0 mt-0.5"
+                        aria-hidden="true"
+                    />
                     <div className="min-w-0">
                         <div className="text-[11px] text-white/85">{item.title}</div>
                         {item.rationale && (
-                            <p className="text-[10px] text-white/50 mt-0.5">{item.rationale}</p>
+                            <p className="text-[10px] text-white/65 mt-0.5">{item.rationale}</p>
                         )}
                     </div>
                 </div>
@@ -46,13 +49,19 @@ export const AmbientRadarList: React.FC<AmbientRadarListProps> = ({ data }) => {
                     className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-2 flex items-start gap-2"
                 >
                     {loop.kind === 'waiting_on_person' ? (
-                        <UserCheck className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                        <UserCheck
+                            className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5"
+                            aria-hidden="true"
+                        />
                     ) : (
-                        <ListTodo className="w-3.5 h-3.5 text-emerald-300 shrink-0 mt-0.5" />
+                        <ListTodo
+                            className="w-3.5 h-3.5 text-emerald-300 shrink-0 mt-0.5"
+                            aria-hidden="true"
+                        />
                     )}
                     <div className="min-w-0">
                         <div className="text-[11px] text-white/85">{loop.topic}</div>
-                        <div className="text-[10px] font-mono text-white/40 mt-0.5">
+                        <div className="text-[10px] font-mono text-white/65 mt-0.5">
                             {loop.kind === 'waiting_on_person'
                                 ? t('radar_waiting_on')
                                 : t('radar_user_promised')}
@@ -67,11 +76,11 @@ export const AmbientRadarList: React.FC<AmbientRadarListProps> = ({ data }) => {
                     key={`watch-${item.id}`}
                     className="rounded-lg border border-white/5 bg-black/20 px-2.5 py-2 flex items-start gap-2"
                 >
-                    <Eye className="w-3.5 h-3.5 text-white/40 shrink-0 mt-0.5" />
+                    <Eye className="w-3.5 h-3.5 text-white/65 shrink-0 mt-0.5" aria-hidden="true" />
                     <div className="min-w-0">
-                        <div className="text-[11px] text-white/70">{item.title}</div>
+                        <div className="text-[11px] text-white/75">{item.title}</div>
                         {item.rationale && (
-                            <p className="text-[10px] text-white/40 mt-0.5">{item.rationale}</p>
+                            <p className="text-[10px] text-white/65 mt-0.5">{item.rationale}</p>
                         )}
                     </div>
                 </div>

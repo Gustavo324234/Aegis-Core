@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { CompositeActionCard } from '../components/proactive/CompositeActionCard';
 import { ResolvedByAegisList } from '../components/proactive/ResolvedByAegisList';
 import { AnticipatorySettingsCard } from '../components/proactive/AnticipatorySettingsCard';
+import { RadarPanel } from '../components/proactive/RadarPanel';
 import { useAegisStore } from '../store/useAegisStore';
 import type { RadarActionItem, RadarResolvedItem } from '../components/proactive/radarTypes';
 
@@ -63,8 +64,10 @@ describe('Radar de Aegis UI (CORE-472)', () => {
         expect(screen.getByText(/2\. send_whatsapp/)).toBeTruthy();
 
         const textarea = screen.getByTestId('composite-step-text-7-1') as HTMLTextAreaElement;
+        expect(textarea.getAttribute('aria-label')).toMatch(/Texto editable|Editable text/i);
         fireEvent.change(textarea, { target: { value: 'Hola Ana, nos vemos a las 11:30.' } });
         const timeInput = screen.getByTestId('composite-step-time-7-0') as HTMLInputElement;
+        expect(timeInput.getAttribute('aria-label')).toMatch(/Hora o fecha|Time or date/i);
         fireEvent.change(timeInput, { target: { value: '12:00' } });
 
         fireEvent.click(screen.getByRole('button', { name: /Ejecutar plan|Execute plan/i }));
@@ -120,8 +123,12 @@ describe('Radar de Aegis UI (CORE-472)', () => {
             />,
         );
 
-        expect(screen.getByText('Gasto registrado: Supermercado')).toBeTruthy();
-        fireEvent.click(screen.getByTestId('undo-btn-4'));
+        expect(screen.getByText('Gasto registrado: Supermercado').getAttribute('title')).toBe(
+            'Gasto registrado: Supermercado',
+        );
+        const undoButton = screen.getByTestId('undo-btn-4');
+        expect(undoButton.getAttribute('aria-label')).toContain('Gasto registrado: Supermercado');
+        fireEvent.click(undoButton);
 
         await waitFor(() => {
             expect(fetchMock).toHaveBeenCalledWith(
@@ -130,6 +137,39 @@ describe('Radar de Aegis UI (CORE-472)', () => {
             );
         });
         await waitFor(() => expect(onUndone).toHaveBeenCalledWith(4));
+    });
+
+    it('exposes accessible radar header controls and clear loading/error states', async () => {
+        let resolveFetch: ((value: unknown) => void) | undefined;
+        const fetchMock = vi.fn().mockImplementation(
+            () =>
+                new Promise<unknown>((resolve) => {
+                    resolveFetch = resolve;
+                }),
+        );
+        vi.stubGlobal('fetch', fetchMock);
+
+        render(<RadarPanel />);
+
+        const expandButton = screen.getByRole('button', {
+            name: /Radar de Aegis|Aegis Radar/i,
+        });
+        expect(expandButton.getAttribute('aria-expanded')).toBe('true');
+        expect(
+            screen.getByRole('button', { name: /Actualizar Radar|Refresh Radar/i }),
+        ).toBeTruthy();
+        expect(screen.getByRole('status').textContent).toMatch(/Cargando Radar|Loading Radar/i);
+
+        fireEvent.click(expandButton);
+        expect(expandButton.getAttribute('aria-expanded')).toBe('false');
+        fireEvent.click(expandButton);
+        expect(expandButton.getAttribute('aria-expanded')).toBe('true');
+
+        resolveFetch?.({ ok: false, status: 500, json: async () => ({ error: 'Fallo simulado' }) });
+        await waitFor(() => {
+            expect(screen.getByRole('alert').textContent).toContain('Fallo simulado');
+        });
+        expect(screen.getByRole('button', { name: /Reintentar|Retry/i })).toBeTruthy();
     });
 
     it('changes anticipatory_mode and creates a standing order from a template', async () => {

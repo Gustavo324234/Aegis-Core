@@ -25,46 +25,46 @@ function getKindMeta(kind: string, t: (key: string) => string) {
     switch (kind) {
         case 'send_whatsapp':
             return {
-                icon: <MessageCircle className="w-4 h-4 text-emerald-400 shrink-0" />,
+                icon: <MessageCircle className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />,
                 primaryLabel: t('proactive_send_now'),
                 accent: 'border-emerald-500/25 bg-emerald-500/5',
             };
         case 'send_telegram':
             return {
-                icon: <Send className="w-4 h-4 text-sky-400 shrink-0" />,
+                icon: <Send className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />,
                 primaryLabel: t('proactive_send_now'),
                 accent: 'border-sky-500/25 bg-sky-500/5',
             };
         case 'create_calendar_event':
         case 'calendar_conflict':
             return {
-                icon: <Calendar className="w-4 h-4 text-indigo-400 shrink-0" />,
+                icon: <Calendar className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden="true" />,
                 primaryLabel: t('proactive_schedule'),
                 accent: 'border-indigo-500/25 bg-indigo-500/5',
             };
         case 'log_expense':
             return {
-                icon: <Wallet className="w-4 h-4 text-amber-400 shrink-0" />,
+                icon: <Wallet className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />,
                 primaryLabel: t('proactive_approve'),
                 accent: 'border-amber-500/25 bg-amber-500/5',
             };
         case 'create_reminder':
         case 'reschedule_reminder':
             return {
-                icon: <Clock className="w-4 h-4 text-purple-400 shrink-0" />,
+                icon: <Clock className="w-4 h-4 text-purple-400 shrink-0" aria-hidden="true" />,
                 primaryLabel: t('proactive_approve'),
                 accent: 'border-purple-500/25 bg-purple-500/5',
             };
         case 'web_action':
         case 'web_watcher_change':
             return {
-                icon: <Globe className="w-4 h-4 text-cyan-400 shrink-0" />,
+                icon: <Globe className="w-4 h-4 text-cyan-400 shrink-0" aria-hidden="true" />,
                 primaryLabel: t('proactive_approve'),
                 accent: 'border-cyan-500/25 bg-cyan-500/5',
             };
         default:
             return {
-                icon: <Sparkles className="w-4 h-4 text-white/70 shrink-0" />,
+                icon: <Sparkles className="w-4 h-4 text-white/70 shrink-0" aria-hidden="true" />,
                 primaryLabel: t('proactive_approve'),
                 accent: 'border-white/15 bg-white/5',
             };
@@ -143,15 +143,23 @@ export const ProactiveActionCard: React.FC<ProactiveActionCardProps> = ({
     return (
         <div
             data-testid={`proactive-card-${card.id}`}
+            aria-busy={busyAction !== null}
             className={`rounded-xl border p-3 transition-all ${meta.accent}`}
         >
             <div className="flex items-start justify-between gap-2">
                 <div className="flex items-start gap-2.5 min-w-0">
                     <div className="mt-0.5">{meta.icon}</div>
                     <div className="min-w-0">
-                        <div className="text-xs font-medium text-white truncate">{card.title}</div>
+                        <div className="text-xs font-medium text-white truncate" title={card.title}>
+                            {card.title}
+                        </div>
                         {card.rationale && (
-                            <p className="text-[11px] text-white/60 mt-0.5 line-clamp-2">{card.rationale}</p>
+                            <p
+                                className="text-[11px] text-white/70 mt-0.5 line-clamp-2"
+                                title={card.rationale}
+                            >
+                                {card.rationale}
+                            </p>
                         )}
                         {preview && (
                             <p className="text-[11px] font-mono text-white/75 mt-1 bg-black/30 rounded px-2 py-1 break-words">
@@ -159,7 +167,9 @@ export const ProactiveActionCard: React.FC<ProactiveActionCardProps> = ({
                             </p>
                         )}
                         {errorMsg && (
-                            <p className="text-[11px] text-red-400 mt-1">{errorMsg}</p>
+                            <p role="alert" className="text-[11px] text-red-300 mt-1">
+                                {errorMsg}
+                            </p>
                         )}
                     </div>
                 </div>
@@ -167,45 +177,54 @@ export const ProactiveActionCard: React.FC<ProactiveActionCardProps> = ({
 
             <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
                 {doneFeedback ? (
-                    <span className="text-[11px] font-medium text-emerald-300">{doneFeedback}</span>
+                    <span
+                        role="status"
+                        aria-live="polite"
+                        className="text-[11px] font-medium text-emerald-300"
+                    >
+                        {doneFeedback}
+                    </span>
                 ) : (
                     <>
                         <button
                             type="button"
                             disabled={busyAction !== null}
+                            aria-busy={busyAction === 'approve'}
                             onClick={() => callAction('approve')}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-200 text-[11px] font-medium transition-colors disabled:opacity-50"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-200 text-[11px] font-medium transition-colors disabled:opacity-60"
                         >
                             {busyAction === 'approve' ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
+                                <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
                             ) : (
-                                <Check className="w-3 h-3" />
+                                <Check className="w-3 h-3" aria-hidden="true" />
                             )}
                             {meta.primaryLabel}
                         </button>
                         <button
                             type="button"
                             disabled={busyAction !== null}
+                            aria-busy={busyAction === 'snooze'}
                             onClick={() => callAction('snooze')}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-white/75 text-[11px] transition-colors disabled:opacity-50"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-white/75 text-[11px] transition-colors disabled:opacity-60"
                         >
                             {busyAction === 'snooze' ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
+                                <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
                             ) : (
-                                <Clock className="w-3 h-3" />
+                                <Clock className="w-3 h-3" aria-hidden="true" />
                             )}
                             {t('proactive_snooze_1h')}
                         </button>
                         <button
                             type="button"
                             disabled={busyAction !== null}
+                            aria-busy={busyAction === 'dismiss'}
                             onClick={() => callAction('dismiss')}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-red-500/15 border border-white/10 hover:border-red-500/30 text-white/60 hover:text-red-300 text-[11px] transition-colors disabled:opacity-50"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-red-500/15 border border-white/10 hover:border-red-500/30 text-white/70 hover:text-red-300 text-[11px] transition-colors disabled:opacity-60"
                         >
                             {busyAction === 'dismiss' ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
+                                <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
                             ) : (
-                                <X className="w-3 h-3" />
+                                <X className="w-3 h-3" aria-hidden="true" />
                             )}
                             {t('proactive_dismiss')}
                         </button>

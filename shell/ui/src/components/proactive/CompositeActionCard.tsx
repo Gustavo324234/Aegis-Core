@@ -122,14 +122,20 @@ export const CompositeActionCard: React.FC<CompositeActionCardProps> = ({
     return (
         <div
             data-testid={`composite-card-${item.id}`}
+            aria-busy={busyAction !== null}
             className="rounded-xl border border-indigo-500/25 bg-indigo-500/5 p-3 space-y-2"
         >
             <div className="flex items-start gap-2.5">
-                <Sparkles className="w-4 h-4 text-indigo-300 shrink-0 mt-0.5" />
+                <Sparkles
+                    className="w-4 h-4 text-indigo-300 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                />
                 <div className="min-w-0 flex-1">
-                    <div className="text-xs font-medium text-white">{item.title}</div>
+                    <div className="text-xs font-medium text-white" title={item.title}>
+                        {item.title}
+                    </div>
                     {item.rationale && (
-                        <p className="text-[11px] text-white/60 mt-0.5">{item.rationale}</p>
+                        <p className="text-[11px] text-white/70 mt-0.5">{item.rationale}</p>
                     )}
                 </div>
             </div>
@@ -150,29 +156,29 @@ export const CompositeActionCard: React.FC<CompositeActionCardProps> = ({
                                 <div className="text-[11px] font-mono text-indigo-200">
                                     {index + 1}. {label}
                                     {typeof payload.amount === 'number' || typeof payload.amount === 'string' ? (
-                                        <span className="text-white/60"> · ${String(payload.amount)}</span>
+                                        <span className="text-white/70"> · ${String(payload.amount)}</span>
                                     ) : null}
                                 </div>
                                 {textKey && (
                                     <textarea
-                                        aria-label={`${label} ${textKey}`}
+                                        aria-label={`${label}: ${t('radar_step_text_label')}`}
                                         data-testid={`composite-step-text-${item.id}-${index}`}
                                         value={edit.text ?? ''}
                                         disabled={expired || busyAction !== null || doneFeedback !== null}
                                         onChange={(e) => updateEdit(index, 'text', e.target.value)}
                                         rows={2}
-                                        className="w-full rounded-md bg-black/50 border border-white/10 px-2 py-1 text-[11px] text-white/85 focus:outline-none focus:border-indigo-400/60 disabled:opacity-50"
+                                        className="w-full rounded-md bg-black/50 border border-white/10 px-2 py-1 text-[11px] text-white/85 focus:border-indigo-400/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 disabled:opacity-60"
                                     />
                                 )}
                                 {timeKey && (
                                     <input
-                                        aria-label={`${label} ${timeKey}`}
+                                        aria-label={`${label}: ${t('radar_step_time_label')}`}
                                         data-testid={`composite-step-time-${item.id}-${index}`}
                                         type="text"
                                         value={edit.time ?? ''}
                                         disabled={expired || busyAction !== null || doneFeedback !== null}
                                         onChange={(e) => updateEdit(index, 'time', e.target.value)}
-                                        className="w-full rounded-md bg-black/50 border border-white/10 px-2 py-1 text-[11px] font-mono text-white/85 focus:outline-none focus:border-indigo-400/60 disabled:opacity-50"
+                                        className="w-full rounded-md bg-black/50 border border-white/10 px-2 py-1 text-[11px] font-mono text-white/85 focus:border-indigo-400/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 disabled:opacity-60"
                                     />
                                 )}
                             </li>
@@ -182,41 +188,57 @@ export const CompositeActionCard: React.FC<CompositeActionCardProps> = ({
             )}
 
             {item.expires_at && (
-                <div className="flex items-center gap-1 text-[10px] font-mono text-white/45">
-                    <Clock className="w-3 h-3" />
+                <div
+                    className={`flex items-center gap-1 text-[10px] font-mono ${
+                        expired ? 'text-amber-300' : 'text-white/65'
+                    }`}
+                >
+                    <Clock className="w-3 h-3" aria-hidden="true" />
                     {expired
                         ? t('radar_expired')
                         : `${t('radar_expires_at')} ${formatExpiry(item.expires_at)}`}
                 </div>
             )}
 
-            {errorMsg && <p className="text-[11px] text-red-400">{errorMsg}</p>}
+            {errorMsg && (
+                <p role="alert" className="text-[11px] text-red-300">
+                    {errorMsg}
+                </p>
+            )}
 
             <div className="flex flex-wrap items-center gap-1.5">
                 {doneFeedback ? (
-                    <span className="text-[11px] font-medium text-emerald-300">{doneFeedback}</span>
+                    <span
+                        role="status"
+                        aria-live="polite"
+                        className="text-[11px] font-medium text-emerald-300"
+                    >
+                        {doneFeedback}
+                    </span>
                 ) : (
                     <>
                         <button
                             type="button"
                             disabled={!canExecute}
+                            aria-busy={busyAction === 'approve'}
                             onClick={() => callAction('approve')}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-200 text-[11px] font-medium transition-colors disabled:opacity-40"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-200 text-[11px] font-medium transition-colors disabled:opacity-60"
                         >
                             {busyAction === 'approve' ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
+                                <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
                             ) : (
-                                <Check className="w-3 h-3" />
+                                <Check className="w-3 h-3" aria-hidden="true" />
                             )}
                             {t('radar_execute_plan')}
                         </button>
                         <button
                             type="button"
                             disabled={!canExecute}
+                            aria-busy={busyAction === 'dismiss'}
                             onClick={() => callAction('dismiss')}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-red-500/15 border border-white/10 text-white/60 hover:text-red-300 text-[11px] transition-colors disabled:opacity-40"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-red-500/15 border border-white/10 text-white/70 hover:text-red-300 text-[11px] transition-colors disabled:opacity-60"
                         >
-                            <X className="w-3 h-3" />
+                            <X className="w-3 h-3" aria-hidden="true" />
                             {t('proactive_dismiss')}
                         </button>
                     </>

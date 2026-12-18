@@ -428,6 +428,7 @@
 | CORE-486 | refactor | Dividir tools/whatsapp_bridge/index.mjs en módulos cohesivos | ✅ Done | Media | Backend Engineer |
 | CORE-487 | refactor | Dividir kernel/crates/ank-core/src/video_studio/store.rs en submódulos cohesivos | ✅ Done | Media | Backend Engineer |
 | CORE-488 | refactor | Dividir kernel/crates/ank-cli/src/main.rs en módulos cohesivos | ✅ Done | Media | Backend Engineer |
+| CORE-502 | fix | Pulido de UX y accesibilidad del Radar en shell/ui | ✅ Done | Media | Frontend Engineer |
 
 ## EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)
 
