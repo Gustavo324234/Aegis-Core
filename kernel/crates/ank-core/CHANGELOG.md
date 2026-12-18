@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.95](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.94...ank-core-v0.1.95) (2026-12-18)
+
+
+### Features
+
+* **core:** EPIC 70 anticipatory proactivity and outbox resilience (CORE-469..472) ([#410](https://github.com/Gustavo324234/Aegis-Core/issues/410)) ([8ef470e](https://github.com/Gustavo324234/Aegis-Core/commit/8ef470e16c9712aec8f7d6749856d199909004d2))
+* **core:** global node_id identity for Aegis Connect relay (CORE-467) ([#414](https://github.com/Gustavo324234/Aegis-Core/issues/414)) ([0028bef](https://github.com/Gustavo324234/Aegis-Core/commit/0028bef13b50eec3de737fc2d583a1d04d1427eb))
+
+
+### Bug Fixes
+
+* **radar:** batch undo lookups and add basic observability (CORE-477) ([#419](https://github.com/Gustavo324234/Aegis-Core/issues/419)) ([93f96d9](https://github.com/Gustavo324234/Aegis-Core/commit/93f96d9709fa2b15af03c93bb65c5ebd48faab82))
+
 ## [0.1.94](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.93...ank-core-v0.1.94) (2026-12-04)
 
 
