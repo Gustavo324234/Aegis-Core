@@ -84,7 +84,7 @@ def main():
         tenant = "e2euser"
         password = "e2epassword123"
 
-        login_url = base + "/u/nd_e2e/api/auth/login"
+        login_url = base + "/api/auth/login"
         status, body = http_json("POST", login_url, {
             "tenant_id": tenant,
             "session_key": password,
@@ -94,7 +94,7 @@ def main():
             return 1
         print("Login OK")
 
-        ws_url = "ws://127.0.0.1:8011/u/nd_e2e/ws/chat/" + tenant
+        ws_url = "ws://127.0.0.1:8011/ws/chat/" + tenant
         ws = websocket.create_connection(
             ws_url,
             subprotocols=["session-key." + password],
