@@ -1,7 +1,7 @@
 # CORE-472: Experiencia UI y Móvil "Radar de Aegis": tarjetas compuestas de 1 clic, timeline de auto-ejecuciones con `[Deshacer]` y *Standing Orders*
 
 - **Tipo:** feat
-- **Estado:** 📝 Pending
+- **Estado:** ✅ Done
 - **Prioridad:** Media
 - **Épica:** EPIC 70 — Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad
 - **Asignado a:** Shell Engineer + Kernel Engineer
@@ -51,12 +51,12 @@ Respetando la modularidad de `EPIC 68` (componentes cohesivos `< 500` LOC e i18n
 
 ## Acceptance Criteria
 
-- [ ] `GET /api/personal/proactive/radar` devuelve `action_required`, `resolved_by_aegis`, `ambient_briefings` y `standing_orders_summary` estrictamente aislados por tenant autenticado.
-- [ ] `CompositeActionCard` en `shell/ui` muestra todos los pasos pre-resueltos, permite editar el borrador antes de ejecutar en 1 clic y bloquea aprobación de tarjetas vencidas.
-- [ ] La sección *"Resuelto por Aegis"* permite revertir en 1 clic una acción auto-ejecutada vía `POST /api/personal/proactive/undo/:undo_id` actualizando el estado en vivo.
-- [ ] El usuario puede gestionar *Standing Orders* y cambiar `anticipatory_mode` (`off | shadow | active`) desde la UI (con textos `es`/`en`).
-- [ ] La app móvil (`app/`) renderiza planes compuestos y soporta `[Deshacer]` tanto online como vía cola delta offline (`expo-sqlite`).
-- [ ] Tests Vitest en `shell/ui`, tests unitarios de `syncEngine` en `app/` y `check_file_sizes.py` en verde.
+- [x] `GET /api/personal/proactive/radar` devuelve `action_required`, `resolved_by_aegis`, `ambient_briefings` y `standing_orders_summary` estrictamente aislados por tenant autenticado.
+- [x] `CompositeActionCard` en `shell/ui` muestra todos los pasos pre-resueltos, permite editar el borrador antes de ejecutar en 1 clic y bloquea aprobación de tarjetas vencidas.
+- [x] La sección *"Resuelto por Aegis"* permite revertir en 1 clic una acción auto-ejecutada vía `POST /api/personal/proactive/undo/:undo_id` actualizando el estado en vivo.
+- [x] El usuario puede gestionar *Standing Orders* y cambiar `anticipatory_mode` (`off | shadow | active`) desde la UI (con textos `es`/`en`).
+- [x] La app móvil (`app/`) renderiza planes compuestos y soporta `[Deshacer]` tanto online como vía cola delta offline (`expo-sqlite`).
+- [x] Tests Vitest en `shell/ui`, tests unitarios de `syncEngine` en `app/` y `check_file_sizes.py` en verde.
 
 ---
 

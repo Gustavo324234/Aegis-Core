@@ -242,6 +242,11 @@ export interface SyncDeltaResponse {
     timestamp_ms: number;
   }[];
   proactive_cards: Record<string, unknown>[];
+  /** CORE-472: claves aditivas del dominio anticipatorio (CORE-469/471). */
+  opportunities?: Record<string, unknown>[];
+  proactive_undo_log?: Record<string, unknown>[];
+  standing_orders?: Record<string, unknown>[];
+  anticipatory_mode?: string;
 }
 
 export async function fetchSyncDelta(

@@ -4,7 +4,8 @@ import { create } from 'zustand';
 import { nanoid } from 'nanoid/non-secure';
 import * as bffClient from './bffClient';
 import * as offlineDb from './offlineDb';
-import { sendCardDecision, type ProactiveCard } from './proactiveService';
+import { isIdempotentUndoFailure, undoMutationId } from './radarOffline';
+import { sendCardDecision, sendUndoAction, type ProactiveCard } from './proactiveService';
 
 export interface SyncAuthContext {
   serverUrl: string | null;
@@ -49,6 +50,7 @@ export async function enqueueCardAction(payload: {
   proposal_id: number;
   action: 'approve' | 'dismiss' | 'snooze';
   minutes?: number;
+  override_payload?: Record<string, unknown>;
 }): Promise<void> {
   const mutationId = `card-${payload.proposal_id}-${payload.action}-${nanoid(8)}`;
   await offlineDb.markCachedCardStatus(
@@ -56,6 +58,13 @@ export async function enqueueCardAction(payload: {
     payload.action === 'approve' ? 'approved' : payload.action === 'dismiss' ? 'dismissed' : 'pending',
   );
   await offlineDb.enqueueOutboxMutation(mutationId, 'card_action', payload);
+  await useSyncStore.getState().refreshPendingCount();
+}
+
+/** CORE-472: encola un Undo offline con id determinístico e idempotente. */
+export async function enqueueUndoAction(payload: { undo_id: number }): Promise<void> {
+  await offlineDb.markCachedUndoStatus(payload.undo_id, 'undone').catch(() => {});
+  await offlineDb.enqueueOutboxMutation(undoMutationId(payload.undo_id), 'undo_action', payload);
   await useSyncStore.getState().refreshPendingCount();
 }
 
@@ -71,6 +80,7 @@ export async function drainOutboxAndPullDelta(
     sendWsChat?: (prompt: string, taskType: string, images?: bffClient.ChatImagePayload[], clientMsgId?: string) => boolean;
     onDeltaMessages?: (msgs: bffClient.SyncDeltaResponse['messages']) => void;
     onDeltaCards?: (cards: ProactiveCard[]) => void;
+    onDeltaRadar?: () => void;
   },
 ): Promise<void> {
   if (drainInFlight || !auth.serverUrl || !auth.tenantId || !auth.sessionKey) {
@@ -112,7 +122,31 @@ export async function drainOutboxAndPullDelta(
           const pid = Number(payload.proposal_id);
           const action = payload.action as 'approve' | 'dismiss' | 'snooze';
           const minutes = typeof payload.minutes === 'number' ? payload.minutes : 60;
-          await sendCardDecision(auth.serverUrl, auth.tenantId, auth.sessionKey, pid, action, minutes);
+          const overridePayload =
+            payload.override_payload && typeof payload.override_payload === 'object'
+              ? (payload.override_payload as Record<string, unknown>)
+              : undefined;
+          await sendCardDecision(
+            auth.serverUrl,
+            auth.tenantId,
+            auth.sessionKey,
+            pid,
+            action,
+            minutes,
+            action === 'approve' ? overridePayload : undefined,
+          );
+          await offlineDb.removeOutboxMutation(item.mutation_id);
+        } else if (item.kind === 'undo_action') {
+          const undoId = Number(payload.undo_id);
+          try {
+            await sendUndoAction(auth.serverUrl, auth.tenantId, auth.sessionKey, undoId);
+          } catch (undoErr) {
+            const undoMsg = undoErr instanceof Error ? undoErr.message : 'Undo failed';
+            if (!isIdempotentUndoFailure(undoMsg)) {
+              throw undoErr;
+            }
+          }
+          await offlineDb.markCachedUndoStatus(undoId, 'undone').catch(() => {});
           await offlineDb.removeOutboxMutation(item.mutation_id);
         } else if (item.kind === 'mobile_notification') {
           const res = await fetch(bffClient.buildUrl(auth.serverUrl, '/api/personal/mobile-notifications'), {
@@ -163,6 +197,17 @@ export async function drainOutboxAndPullDelta(
       const cards = delta.proactive_cards as unknown as ProactiveCard[];
       await offlineDb.upsertProactiveCardsCache(cards);
       options?.onDeltaCards?.(cards);
+    }
+    // CORE-472: hidratar planes compuestos y entradas de Undo desde delta.
+    if (
+      Array.isArray(delta.opportunities) ||
+      Array.isArray(delta.proactive_undo_log)
+    ) {
+      await offlineDb.upsertRadarDelta(
+        Array.isArray(delta.opportunities) ? delta.opportunities : [],
+        Array.isArray(delta.proactive_undo_log) ? delta.proactive_undo_log : [],
+      );
+      options?.onDeltaRadar?.();
     }
     if (delta.server_cursor_ms > cursorMs) {
       await offlineDb.setSyncCursorMs(delta.server_cursor_ms);

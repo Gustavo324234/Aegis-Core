@@ -38,22 +38,82 @@ export async function sendCardDecision(
   proposalId: number,
   action: 'approve' | 'dismiss' | 'snooze',
   minutes: number = 60,
+  overridePayload?: Record<string, unknown>,
 ): Promise<void> {
   const url = buildUrl(serverUrl, `/api/personal/proactive/${proposalId}/${action}`);
+  const needsJson = action === 'snooze' || (action === 'approve' && !!overridePayload);
+  const body =
+    action === 'snooze'
+      ? { minutes }
+      : action === 'approve' && overridePayload
+        ? { override_payload: overridePayload }
+        : undefined;
   const init: RequestInit = {
     method: 'POST',
     headers: {
       'x-citadel-tenant': tenantId,
       'x-citadel-key': sessionKey,
-      ...(action === 'snooze' ? { 'Content-Type': 'application/json' } : {}),
+      ...(needsJson ? { 'Content-Type': 'application/json' } : {}),
     },
-    ...(action === 'snooze' ? { body: JSON.stringify({ minutes }) } : {}),
+    ...(body ? { body: JSON.stringify(body) } : {}),
   };
   const res = await fetch(url, init);
   if (!res.ok) {
     const txt = (await res.text().catch(() => '')).slice(0, 120);
     throw new Error(`HTTP ${res.status}${txt ? `: ${txt}` : ''}`);
   }
+}
+
+/** CORE-472: Undo en 1 clic desde la app móvil. */
+export async function sendUndoAction(
+  serverUrl: string,
+  tenantId: string,
+  sessionKey: string,
+  undoId: number,
+): Promise<void> {
+  const url = buildUrl(serverUrl, `/api/personal/proactive/undo/${undoId}`);
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'x-citadel-tenant': tenantId,
+      'x-citadel-key': sessionKey,
+    },
+  });
+  if (!res.ok) {
+    const txt = (await res.text().catch(() => '')).slice(0, 160);
+    throw new Error(`HTTP ${res.status}${txt ? `: ${txt}` : ''}`);
+  }
+}
+
+/** CORE-472: snapshot consolidado del Radar de Aegis. */
+export interface RadarSnapshot {
+  action_required: Record<string, unknown>[];
+  resolved_by_aegis: Record<string, unknown>[];
+  ambient_briefings?: Record<string, unknown>;
+  standing_orders_summary?: Record<string, unknown>;
+}
+
+export async function fetchRadar(
+  serverUrl: string,
+  tenantId: string,
+  sessionKey: string,
+): Promise<RadarSnapshot> {
+  const res = await fetch(buildUrl(serverUrl, '/api/personal/proactive/radar'), {
+    headers: {
+      'x-citadel-tenant': tenantId,
+      'x-citadel-key': sessionKey,
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`Radar request failed (${res.status})`);
+  }
+  const data = await res.json();
+  return {
+    action_required: Array.isArray(data?.action_required) ? data.action_required : [],
+    resolved_by_aegis: Array.isArray(data?.resolved_by_aegis) ? data.resolved_by_aegis : [],
+    ambient_briefings: data?.ambient_briefings,
+    standing_orders_summary: data?.standing_orders_summary,
+  };
 }
 
 export async function registerMobilePushToken(

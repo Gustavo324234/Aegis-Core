@@ -2,8 +2,14 @@ import * as SQLite from 'expo-sqlite';
 import type { ChatMessage, SyncDeliveryStatus } from '@/types/chat';
 import type { ProactiveCard } from '@/services/proactiveService';
 import * as secureStorage from '@/services/secureStorage';
+import {
+  normalizeResolvedByAegis,
+  type RadarOpportunity,
+  type RadarResolvedItem,
+  type RadarUndoEntry,
+} from '@/services/radarOffline';
 
-export type OutboxKind = 'chat_message' | 'card_action' | 'mobile_notification';
+export type OutboxKind = 'chat_message' | 'card_action' | 'undo_action' | 'mobile_notification';
 export type OutboxStatus = 'pending' | 'syncing' | 'failed';
 
 export interface OutboxMutation {
@@ -64,6 +70,29 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
         CREATE TABLE IF NOT EXISTS sync_state (
           key TEXT PRIMARY KEY,
           value TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS radar_opportunities (
+          id INTEGER PRIMARY KEY,
+          kind TEXT NOT NULL,
+          title TEXT NOT NULL,
+          rationale TEXT NOT NULL DEFAULT '',
+          payload_json TEXT NOT NULL DEFAULT '{}',
+          status TEXT NOT NULL DEFAULT 'prepared',
+          delivery_tier TEXT NOT NULL DEFAULT '',
+          expires_at TEXT,
+          undo_id INTEGER,
+          proposal_id INTEGER,
+          updated_at TEXT NOT NULL DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS radar_undo_log (
+          id INTEGER PRIMARY KEY,
+          opportunity_id INTEGER,
+          action_kind TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'available',
+          expires_at TEXT,
+          created_at TEXT
         );
       `);
       return db;
@@ -314,4 +343,137 @@ export async function setSyncCursorMs(cursorMs: number): Promise<void> {
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
     [String(Math.max(0, Math.floor(cursorMs)))],
   );
+}
+
+// ── CORE-472: hidratación offline del Radar de Aegis desde sync/delta ─────
+
+export async function upsertRadarDelta(
+  opportunities: unknown[],
+  undoLog: unknown[],
+): Promise<void> {
+  const db = await getDb();
+  for (const raw of opportunities) {
+    if (!raw || typeof raw !== 'object') continue;
+    const opp = raw as Record<string, unknown>;
+    if (typeof opp.id !== 'number') continue;
+    let payloadJson = '{}';
+    if (opp.payload && typeof opp.payload === 'object') {
+      payloadJson = JSON.stringify(opp.payload);
+    } else if (typeof opp.payload_json === 'string') {
+      payloadJson = opp.payload_json;
+    }
+    await db.runAsync(
+      `INSERT INTO radar_opportunities
+         (id, kind, title, rationale, payload_json, status, delivery_tier, expires_at, undo_id, proposal_id, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         kind = excluded.kind,
+         title = excluded.title,
+         rationale = excluded.rationale,
+         payload_json = excluded.payload_json,
+         status = excluded.status,
+         delivery_tier = excluded.delivery_tier,
+         expires_at = excluded.expires_at,
+         undo_id = excluded.undo_id,
+         proposal_id = excluded.proposal_id,
+         updated_at = excluded.updated_at`,
+      [
+        opp.id,
+        String(opp.kind || ''),
+        String(opp.title || ''),
+        String(opp.rationale || ''),
+        payloadJson,
+        String(opp.status || 'prepared'),
+        String(opp.delivery_tier || ''),
+        opp.expires_at ? String(opp.expires_at) : null,
+        typeof opp.undo_id === 'number' ? opp.undo_id : null,
+        typeof opp.proposal_id === 'number' ? opp.proposal_id : null,
+        String(opp.updated_at || ''),
+      ],
+    );
+  }
+  for (const raw of undoLog) {
+    if (!raw || typeof raw !== 'object') continue;
+    const entry = raw as Record<string, unknown>;
+    if (typeof entry.id !== 'number') continue;
+    await db.runAsync(
+      `INSERT INTO radar_undo_log (id, opportunity_id, action_kind, status, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         opportunity_id = excluded.opportunity_id,
+         action_kind = excluded.action_kind,
+         status = excluded.status,
+         expires_at = excluded.expires_at,
+         created_at = excluded.created_at`,
+      [
+        entry.id,
+        typeof entry.opportunity_id === 'number' ? entry.opportunity_id : null,
+        String(entry.action_kind || ''),
+        String(entry.status || 'available'),
+        entry.expires_at ? String(entry.expires_at) : null,
+        entry.created_at ? String(entry.created_at) : null,
+      ],
+    );
+  }
+}
+
+export async function loadCachedRadarOpportunities(): Promise<RadarOpportunity[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<Record<string, unknown>>(
+    `SELECT id, kind, title, rationale, payload_json, status, delivery_tier, expires_at,
+            undo_id, proposal_id, updated_at
+     FROM radar_opportunities
+     ORDER BY updated_at DESC, id DESC`,
+  );
+  return rows.map((r) => {
+    let payload: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(String(r.payload_json || '{}'));
+      payload = parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      payload = {};
+    }
+    return {
+      id: Number(r.id),
+      kind: String(r.kind || ''),
+      title: String(r.title || ''),
+      rationale: String(r.rationale || ''),
+      payload,
+      status: String(r.status || 'prepared'),
+      delivery_tier: String(r.delivery_tier || ''),
+      expires_at: r.expires_at ? String(r.expires_at) : null,
+      undo_id: typeof r.undo_id === 'number' ? r.undo_id : null,
+      proposal_id: typeof r.proposal_id === 'number' ? r.proposal_id : null,
+      updated_at: String(r.updated_at || ''),
+    };
+  });
+}
+
+export async function loadCachedUndoLog(): Promise<RadarUndoEntry[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<Record<string, unknown>>(
+    `SELECT id, opportunity_id, action_kind, status, expires_at, created_at
+     FROM radar_undo_log ORDER BY id DESC`,
+  );
+  return rows.map((r) => ({
+    id: Number(r.id),
+    opportunity_id: typeof r.opportunity_id === 'number' ? r.opportunity_id : null,
+    action_kind: String(r.action_kind || ''),
+    status: String(r.status || 'available'),
+    expires_at: r.expires_at ? String(r.expires_at) : null,
+    created_at: r.created_at ? String(r.created_at) : null,
+  }));
+}
+
+export async function loadCachedResolvedByAegis(): Promise<RadarResolvedItem[]> {
+  const [opportunities, undoLog] = await Promise.all([
+    loadCachedRadarOpportunities(),
+    loadCachedUndoLog(),
+  ]);
+  return normalizeResolvedByAegis(opportunities, undoLog);
+}
+
+export async function markCachedUndoStatus(undoId: number, status: string): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(`UPDATE radar_undo_log SET status = ? WHERE id = ?`, [status, undoId]);
 }

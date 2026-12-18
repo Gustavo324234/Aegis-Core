@@ -3,6 +3,7 @@ import { BellRing, Check, Copy, Loader2, Send, Shield, Unplug } from 'lucide-rea
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore } from '../../store/useAegisStore';
 import { useTranslation } from '../../i18n';
+import { AnticipatorySettingsCard } from './AnticipatorySettingsCard';
 
 interface ProactiveSettingsState {
     enabled: boolean;
@@ -403,6 +404,9 @@ export const Proactive247SettingsCard: React.FC = () => {
 
                 {tgError && <p className="text-xs text-red-400">{tgError}</p>}
             </div>
+
+            {/* CORE-472: modo anticipatorio, umbrales y Standing Orders */}
+            <AnticipatorySettingsCard />
         </div>
     );
 };

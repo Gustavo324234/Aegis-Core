@@ -5,10 +5,22 @@ import { useMusicStore } from '../store/musicStore';
 import { useAegisStore } from '../store/useAegisStore';
 import { getApiBase } from './connected_accounts/types';
 
+interface SpotifyPlaybackState {
+    paused?: boolean;
+    position?: number;
+    track_window?: {
+        current_track?: {
+            name?: string;
+            artists?: { name?: string }[];
+            album?: { images?: { url?: string }[] };
+        };
+    };
+}
+
 interface SpotifyPlayerInstance {
     connect: () => Promise<boolean>;
     disconnect: () => void;
-    addListener: (event: string, cb: (payload: any) => void) => void;
+    addListener: <T>(event: string, cb: (payload: T) => void) => void;
     pause: () => Promise<void>;
     resume: () => Promise<void>;
     seek: (positionMs: number) => Promise<void>;
@@ -216,7 +228,7 @@ const MusicPlayer: React.FC = () => {
                     }
                 });
 
-                spPlayer.addListener('player_state_changed', (state: any) => {
+                spPlayer.addListener('player_state_changed', (state: SpotifyPlaybackState) => {
                     if (!state) return;
                     if (!state.paused) {
                         spotifyWasPlayingRef.current = true;
@@ -330,6 +342,7 @@ const MusicPlayer: React.FC = () => {
             playerRef.current?.destroy();
             playerRef.current = null;
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [currentTrack, setPlayerReady, setPlaying, volume]);
 
     useEffect(() => {
