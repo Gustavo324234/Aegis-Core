@@ -28,7 +28,7 @@
 | EPIC 62 | Cognitive Efficiency, Adaptive Intelligence & 2026 Model Matrix | ✅ Completa | 100% (5/5) |
 | EPIC 63 | Hands-Free Voice Biometrics, Dynamic Wake-Word & Native Assistant | ✅ Completa | 100% (6/6) |
 | EPIC 64 | Directorio de Personas y Memoria Relacional | 🚧 En Curso | 0% (0/1 Done — código en main PR #392, pendiente QA en vivo) |
-| EPIC 65 | Cierre de QA del Sandbox y App Móvil | 🚧 En Curso | 38% (5/13 Done — código en main PRs #392/#395, CORE-424 cerrado; pendiente QA celular/UAC) |
+| EPIC 65 | Cierre de QA del Sandbox y App Móvil | 🚧 En Curso | 43% (6/14 Done — código en main PRs #392/#395, CORE-424 cerrado; pendiente QA celular/UAC) |
 | EPIC 66 | Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores | ✅ Completa | 100% (6/6 — PR #397) |
 | EPIC 67 | Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos | ✅ Completa | 100% (11/11 — PRs #399, #401, #403) |
 | EPIC 68 | Modularización Quirúrgica y Salud del Código | ✅ Completa | 100% (7/7 Done) |
@@ -377,6 +377,7 @@
 | CORE-431 | fix | El botón de detener micrófono se auto-reinicia en la UI | 🚧 In Progress | Alta | Shell Engineer + Kernel Engineer |
 | CORE-433 | feat | Vista de calendario / agenda para recordatorios | 🚧 In Progress | Media | Shell Engineer + Product Owner |
 | CORE-474 | test | Cobertura de tests en flujos críticos y CI de app móvil | ✅ Done | Alta | Shell Engineer + Kernel Engineer |
+| CORE-476 | chore | E2E mínimo del camino crítico en CI | ✅ Done | Alta | QA Engineer |
 
 ## EPIC 66 — Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores
 
