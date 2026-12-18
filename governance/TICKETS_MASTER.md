@@ -31,7 +31,7 @@
 | EPIC 65 | Cierre de QA del Sandbox y App Móvil | 🚧 En Curso | 38% (5/13 Done — código en main PRs #392/#395, CORE-424 cerrado; pendiente QA celular/UAC) |
 | EPIC 66 | Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores | ✅ Completa | 100% (6/6 — PR #397) |
 | EPIC 67 | Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos | ✅ Completa | 100% (11/11 — PRs #399, #401, #403) |
-| EPIC 68 | Modularización Quirúrgica y Salud del Código | ✅ Completa | 100% (6/6 Done) |
+| EPIC 68 | Modularización Quirúrgica y Salud del Código | ✅ Completa | 100% (7/7 Done) |
 | EPIC 69 | Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First) | 🚧 En Curso | 89% (8/9) |
 | EPIC 70 | Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad | ✅ Completa | 100% (5/5 Done — PR #410) |
 
@@ -415,6 +415,7 @@
 | CORE-454 | refactor | Limpieza de `router/mod.rs`, `agents/orchestrator.rs`, `video_studio/providers.rs` y ruptura de ciclos con `pcb.rs` | ✅ Done | Media | Kernel Engineer + AI Architect |
 | CORE-455 | refactor | Modularización de rutas pesadas en `ank-http` (`siren_api`, `ws/chat`, `personal`, `oauth_api`) | ✅ Done | Alta | Kernel Engineer |
 | CORE-456 | refactor | Modularización de componentes monolíticos en `shell/ui` (`SettingsPanel`, `VideoStudioPanel`, `ConnectedAccountsTab`, `ChatTerminal`) | ✅ Done | Media | Shell Engineer |
+| CORE-475 | chore | Reducción del tiempo de compilación de Rust | ✅ Done | Alta | Kernel Engineer |
 
 ## EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)
 

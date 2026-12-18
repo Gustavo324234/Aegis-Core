@@ -20,7 +20,12 @@ jobs:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libsqlcipher-dev
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libsqlcipher-dev clang mold
+
+      - name: Configure mold linker
+        run: |
+          echo 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang' >> "$GITHUB_ENV"
+          echo 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=--cfg curve25519_dalek_backend="serial" --check-cfg=cfg(curve25519_dalek_backend,values("serial","fiat","simd","unstable_avx512","avx512")) -C link-arg=-fuse-ld=mold' >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
         with:

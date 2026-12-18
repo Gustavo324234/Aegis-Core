@@ -11,6 +11,8 @@
 # Linux CI runners use x86_64-unknown-linux-gnu, so they never match these names
 # and fall through to vendor mode (build openssl-src from source with Perl).
 [target.x86_64-pc-windows-msvc]
+# rust-lld es el linker incluido con Rust; suele ser más rápido que link.exe.
+linker = "rust-lld"
 rustflags = ["-L", "native=C:\\Program Files\\OpenSSL-Win64\\lib\\VC\\x64\\MD"]
 
 # CORE-429 / RUSTSEC-2026-0620:
@@ -21,6 +23,7 @@ rustflags = ["-L", "native=C:\\Program Files\\OpenSSL-Win64\\lib\\VC\\x64\\MD"]
 # `-C target-cpu=native` en equipos con AVX-512. Se declara el cfg para que
 # `-D warnings` no lo trate como `unexpected_cfgs`.
 [target.x86_64-unknown-linux-gnu]
+# Se mantiene el linker del sistema (cc) porque rust-lld no resuelve las libs del sistema en GNU.
 rustflags = [
     "--cfg",
     "curve25519_dalek_backend=\"serial\"",
