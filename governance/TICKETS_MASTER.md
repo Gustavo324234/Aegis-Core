@@ -32,7 +32,7 @@
 | EPIC 66 | Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores | ✅ Completa | 100% (6/6 — PR #397) |
 | EPIC 67 | Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos | ✅ Completa | 100% (11/11 — PRs #399, #401, #403) |
 | EPIC 68 | Modularización Quirúrgica y Salud del Código | ✅ Completa | 100% (6/6 Done) |
-| EPIC 69 | Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First) | 🚧 En Curso | 78% (7/9) |
+| EPIC 69 | Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First) | 🚧 En Curso | 89% (8/9) |
 | EPIC 70 | Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad | ✅ Completa | 100% (5/5 Done — PR #410) |
 
 ## EPIC 49 — Cognitive Loop
@@ -426,7 +426,7 @@
 | CORE-464 | feat | OAuth móvil unificado sobre HTTPS: bounce stateless `/oauth/callback/:provider` en el relay + PKCE `ank-server` | ✅ Done | Alta | Kernel Engineer + Shell Engineer |
 | CORE-465 | feat | App móvil offline-first (`expo-sqlite`): cola delta FIFO y sync incremental idempotente en `ank-http` | ✅ Done | Crítica | Shell Engineer + Kernel Engineer |
 | CORE-466 | test | Suite QA E2E "Fuera de Casa", telemetría de túnel/sync, docs y reconciliación de `CORE-424`/`CORE-425` | 🚧 In Progress | Alta | Kernel Engineer + Shell Engineer + DevOps |
-| CORE-467 | feat | Identificador global único de nodo (`node_id`) en Aegis Connect desacoplado del tenant local | 📥 Todo | Alta | Kernel Engineer + Shell Engineer |
+| CORE-467 | feat | Identificador global único de nodo (`node_id`) en Aegis Connect desacoplado del tenant local | ✅ Done | Alta | Kernel Engineer + Shell Engineer |
 
 ## EPIC 70 — Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad
 

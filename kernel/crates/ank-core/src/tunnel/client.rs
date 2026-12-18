@@ -20,9 +20,12 @@ const MAX_LOCAL_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Construye la URI WebSocket (`ws://` o `wss://`) y el header `Host` preservando TLS
 /// y sin exponer el token secreto en el query string.
-pub(crate) fn build_ws_handshake_target(
+/// CORE-467: incluye `node_id` en el handshake cuando existe; sin él el relay usa
+/// el tenant local como identidad (compatibilidad total).
+pub(crate) fn build_ws_handshake_target_with_node(
     relay_url: &str,
     tenant: &str,
+    node_id: Option<&str>,
 ) -> Result<(String, String), String> {
     let parsed = reqwest::Url::parse(relay_url).map_err(|e| format!("Invalid relay URL: {}", e))?;
 
@@ -54,6 +57,9 @@ pub(crate) fn build_ws_handshake_target(
         }
     }
     query_pairs.push(format!("tenant={}", urlencoding::encode(tenant)));
+    if let Some(node_id) = node_id.map(str::trim).filter(|s| !s.is_empty()) {
+        query_pairs.push(format!("node_id={}", urlencoding::encode(node_id)));
+    }
 
     let uri_str = format!(
         "{}://{}{}?{}",
@@ -96,6 +102,7 @@ pub(crate) fn resolve_safe_local_url(
 pub struct TunnelClient {
     relay_url: String,
     tenant: String,
+    node_id: Option<String>,
     token: String,
     local_url: String,
 }
@@ -105,15 +112,30 @@ impl TunnelClient {
         Self {
             relay_url,
             tenant,
+            node_id: None,
             token,
             local_url,
         }
     }
 
+    /// CORE-467: fija el `node_id` global que identifica al nodo en el relay.
+    pub fn with_node_id(mut self, node_id: Option<String>) -> Self {
+        self.node_id = node_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self
+    }
+
+    fn relay_identity(&self) -> &str {
+        self.node_id.as_deref().unwrap_or(&self.tenant)
+    }
+
     pub async fn run(&self) {
         info!(
-            "Starting Aegis Connect TunnelClient for tenant '{}' pointing to Relay '{}'",
-            self.tenant, self.relay_url
+            "Starting Aegis Connect TunnelClient for '{}' (tenant '{}') pointing to Relay '{}'",
+            self.relay_identity(),
+            self.tenant,
+            self.relay_url
         );
 
         let local_client = match reqwest::Client::builder()
@@ -134,17 +156,20 @@ impl TunnelClient {
         let max_backoff = Duration::from_secs(30);
 
         loop {
-            let (uri_str, host_header) =
-                match build_ws_handshake_target(&self.relay_url, &self.tenant) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        error!("Invalid relay configuration '{}': {}", self.relay_url, e);
-                        tokio::time::sleep(Duration::from_secs(10)).await;
-                        continue;
-                    }
-                };
+            let (uri_str, host_header) = match build_ws_handshake_target_with_node(
+                &self.relay_url,
+                &self.tenant,
+                self.node_id.as_deref(),
+            ) {
+                Ok(v) => v,
+                Err(e) => {
+                    error!("Invalid relay configuration '{}': {}", self.relay_url, e);
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    continue;
+                }
+            };
 
-            let request_builder = Request::builder()
+            let mut request_builder = Request::builder()
                 .uri(&uri_str)
                 .header("Host", &host_header)
                 .header("Connection", "Upgrade")
@@ -156,6 +181,9 @@ impl TunnelClient {
                 )
                 .header("x-citadel-tenant", &self.tenant)
                 .header("Authorization", format!("Bearer {}", self.token));
+            if let Some(node_id) = self.node_id.as_deref() {
+                request_builder = request_builder.header("x-citadel-node-id", node_id);
+            }
 
             let request = match request_builder.body(()) {
                 Ok(req) => req,
@@ -442,16 +470,35 @@ mod tests {
 
     #[test]
     fn test_build_ws_handshake_preserves_wss_and_hides_token() -> Result<(), String> {
-        let (uri, host) =
-            build_ws_handshake_target("wss://connect.aegis-os.com/ws/connect", "alice")?;
+        let (uri, host) = build_ws_handshake_target_with_node(
+            "wss://connect.aegis-os.com/ws/connect",
+            "alice",
+            None,
+        )?;
         assert_eq!(uri, "wss://connect.aegis-os.com/ws/connect?tenant=alice");
         assert_eq!(host, "connect.aegis-os.com");
         assert!(!uri.contains("token="));
 
         let (uri_local, host_local) =
-            build_ws_handshake_target("http://127.0.0.1:8083/ws/connect", "root")?;
+            build_ws_handshake_target_with_node("http://127.0.0.1:8083/ws/connect", "root", None)?;
         assert_eq!(uri_local, "ws://127.0.0.1:8083/ws/connect?tenant=root");
         assert_eq!(host_local, "127.0.0.1:8083");
+        Ok(())
+    }
+
+    #[test]
+    fn test_build_ws_handshake_with_node_id_preserves_both_identities() -> Result<(), String> {
+        let (uri, host) = build_ws_handshake_target_with_node(
+            "wss://connect.orioncrea.com/ws/connect",
+            "tavo",
+            Some("nd_aaa"),
+        )?;
+        assert_eq!(
+            uri,
+            "wss://connect.orioncrea.com/ws/connect?tenant=tavo&node_id=nd_aaa"
+        );
+        assert_eq!(host, "connect.orioncrea.com");
+        assert!(!uri.contains("token="));
         Ok(())
     }
 

@@ -63,14 +63,15 @@ pub enum TunnelFrame {
     },
 }
 
-/// Derives the public `/u/<tenant>` URL from `relay_url` or an explicit `public_override`
+/// Derives the public `/u/<identity>` URL from `relay_url` or an explicit `public_override`
 /// (`AEGIS_CONNECT_PUBLIC_URL` or `aegis_connect.json::public_url`) without hardcoding domains.
+/// CORE-467: `identity` es el `node_id` global si existe; si no, el tenant local.
 pub fn derive_public_tunnel_url(
     relay_url: &str,
-    tenant: &str,
+    identity: &str,
     public_override: Option<&str>,
 ) -> Option<String> {
-    let clean_tenant = tenant.trim().trim_matches('/');
+    let clean_tenant = identity.trim().trim_matches('/');
     if clean_tenant.is_empty() {
         return None;
     }
@@ -146,6 +147,15 @@ mod tests {
             )
             .as_deref(),
             Some("https://my-node.example.org/u/tavo")
+        );
+        assert_eq!(
+            derive_public_tunnel_url(
+                "wss://connect.orioncrea.com/ws/connect",
+                "nd_7f3a9c2b",
+                None,
+            )
+            .as_deref(),
+            Some("https://connect.orioncrea.com/u/nd_7f3a9c2b")
         );
         assert_eq!(derive_public_tunnel_url("not-a-url", "tavo", None), None);
     }

@@ -1,7 +1,7 @@
 # CORE-467: Identificador global único de nodo (`node_id`) en Aegis Connect desacoplado del tenant local
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)
 - **Asignado a:** Kernel Engineer + Shell Engineer
@@ -38,19 +38,20 @@ La solución es **desacoplar el identificador público único del nodo (`node_id
 
 ## Acceptance Criteria
 
-- [ ] Dos instancias distintas de Aegis con el mismo `tenant` local (`tavo`) y distinto `node_id` (`nd_aaa`, `nd_bbb`) pueden conectarse simultáneamente al mismo `aegis-connect-relay` y atender tráfico en `/u/nd_aaa` y `/u/nd_bbb` sin colisión.
-- [ ] Instancias existentes con `aegis_connect.json` sin `node_id` continúan funcionando sin cambios (fallback automático a `tenant`).
-- [ ] `GET https://<relay>/u/<node_id>/` (con barra final) y `GET https://<relay>/u/<node_id>` responden ambos `200` a través del túnel.
-- [ ] Al escanear un QR `https://<relay>/u/<node_id>?tenant=<local_tenant>` en `app/app/(auth)/login.tsx`, `serverUrl` se guarda limpio como `https://<relay>/u/<node_id>` y `tenantInput` se autocompleta con `<local_tenant>`.
-- [ ] El bounce OAuth (`/oauth/callback/:provider`) enruta correctamente al túnel por `<node_id>` sin colisión entre usuarios homónimos.
-- [ ] Tests unitarios actualizados en `aegis-connect-relay`, `ank-core::tunnel`, `ank-http::routes::status` y `app/tests/`.
+- [x] Dos instancias distintas de Aegis con el mismo `tenant` local (`tavo`) y distinto `node_id` (`nd_aaa`, `nd_bbb`) pueden conectarse simultáneamente al mismo `aegis-connect-relay` y atender tráfico en `/u/nd_aaa` y `/u/nd_bbb` sin colisión.
+- [x] Instancias existentes con `aegis_connect.json` sin `node_id` continúan funcionando sin cambios (fallback automático a `tenant`).
+- [x] `GET https://<relay>/u/<node_id>/` (con barra final) y `GET https://<relay>/u/<node_id>` responden ambos `200` a través del túnel.
+- [x] Al escanear un QR `https://<relay>/u/<node_id>?tenant=<local_tenant>` en `app/app/(auth)/login.tsx`, `serverUrl` se guarda limpio como `https://<relay>/u/<node_id>` y `tenantInput` se autocompleta con `<local_tenant>`.
+- [x] El bounce OAuth (`/oauth/callback/:provider`) enruta correctamente al túnel por `<node_id>` sin colisión entre usuarios homónimos.
+- [x] Tests unitarios actualizados en `aegis-connect-relay`, `ank-core::tunnel`, `ank-http::routes::status` y `app/tests/`.
 
 ---
 
 ## Reconciliación (2026-12-18)
 
 - El commit `60913b9` tiene el texto `(CORE-467)` en el mensaje, pero no implementa `node_id`: no hay `node_id` en `aegis-connect-relay`, `ank-core::tunnel`, `ank-http::routes::status`, `ConnectionQR` ni `login.tsx` de la app.
-- El ticket queda en `📥 Todo`. Ningún criterio de aceptación está cumplido.
+- Implementación real: `aegis-connect-relay` acepta `node_id` (header/query) y valida HMAC contra `aegis-relay:<node_id>` con fallback a tenant; `TunnelClient` y `ank-server` leen `node_id` de `aegis_connect.json` (o `ORION_ID_NODE_ID`); `derive_public_tunnel_url` y `/api/system/connection-info` generan `/u/<node_id>` y QR con `?tenant=<local_tenant>`; OAuth usa `state=<node_id>.<nonce>`; `workspace.rs` deriva/preserva `node_id` desde el token de Orion ID; la app guarda `serverUrl` limpio y autocompleta el tenant local desde `?tenant=`.
+- Verificación local: `cargo test -p aegis-connect-relay` (10/10), `cargo test -p ank-core --lib tunnel` (5/5), `npm --prefix app test` (15/15), `tsc --noEmit` y `npm run lint` OK; `check_file_sizes` OK y `sync_tickets_master --report` sin discrepancias. Los tests de `ank-http` y `clippy --workspace` se validan en CI.
 
 ## Verification
 

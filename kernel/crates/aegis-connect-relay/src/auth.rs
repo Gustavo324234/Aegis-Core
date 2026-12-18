@@ -61,9 +61,27 @@ pub fn normalize_tenant_slug(raw: &str) -> String {
         .to_string()
 }
 
-pub fn compute_expected_hmac_hex(secret: &str, tenant_id: &str) -> Option<String> {
+/// CORE-467: normaliza un `node_id` global preservando `_` (ej. `nd_7f3a9c2b`).
+pub fn normalize_node_id(raw: &str) -> String {
+    raw.trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string()
+}
+
+/// Identidad del relay: puede ser un `node_id` global o el slug legado del tenant.
+pub fn compute_expected_hmac_hex(secret: &str, relay_identity: &str) -> Option<String> {
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).ok()?;
-    mac.update(format!("aegis-relay:{}", tenant_id).as_bytes());
+    mac.update(format!("aegis-relay:{}", relay_identity).as_bytes());
     Some(hex::encode(mac.finalize().into_bytes()))
 }
 
@@ -132,5 +150,12 @@ mod tests {
     #[test]
     fn test_normalize_tenant_slug_strips_dangerous_chars() {
         assert_eq!(normalize_tenant_slug(" ../Root_User! "), "root-user");
+    }
+
+    #[test]
+    fn test_normalize_node_id_preserves_underscore() {
+        assert_eq!(normalize_node_id(" nd_7F3A9c2b "), "nd_7f3a9c2b");
+        assert_eq!(normalize_node_id("tavo-9f2a"), "tavo-9f2a");
+        assert_eq!(normalize_node_id("../evil"), "evil");
     }
 }

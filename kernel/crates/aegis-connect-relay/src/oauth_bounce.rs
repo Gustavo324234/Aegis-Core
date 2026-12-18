@@ -1,4 +1,4 @@
-use crate::auth::{normalize_tenant_slug, verify_token_against_config};
+use crate::auth::{normalize_node_id, verify_token_against_config};
 use crate::{proxy_http_to_tenant, RelayState};
 use axum::{
     body::Bytes,
@@ -14,16 +14,16 @@ use std::sync::Arc;
 const DEFAULT_GOOGLE_CLIENT_ID: &str =
     "554832916061-h41pnta5dhtl4o46e0fh7b1kc8srs83m.apps.googleusercontent.com";
 
-/// Parses `state` formatted as `<tenant_slug>.<nonce>`.
+/// Parses `state` formatted as `<node_id_o_tenant>.<nonce>`.
 /// Returns `None` if malformed or missing a sufficiently long nonce.
 pub fn parse_tenant_prefixed_state(state_param: &str) -> Option<(String, String)> {
     let trimmed = state_param.trim();
-    let (raw_tenant, nonce) = trimmed.split_once('.')?;
-    let tenant = normalize_tenant_slug(raw_tenant);
-    if tenant.is_empty() || tenant.len() > 64 || nonce.trim().len() < 8 {
+    let (raw_identifier, nonce) = trimmed.split_once('.')?;
+    let identifier = normalize_node_id(raw_identifier);
+    if identifier.is_empty() || identifier.len() > 64 || nonce.trim().len() < 8 {
         return None;
     }
-    Some((tenant, nonce.to_string()))
+    Some((identifier, nonce.to_string()))
 }
 
 pub async fn handle_oauth_callback_bounce(
@@ -106,11 +106,17 @@ pub async fn handle_oauth_token_exchange(
             .into_response();
     }
 
-    let raw_tenant = headers
-        .get("x-citadel-tenant")
+    let raw_identity = headers
+        .get("x-citadel-node-id")
         .and_then(|h| h.to_str().ok())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            headers
+                .get("x-citadel-tenant")
+                .and_then(|h| h.to_str().ok())
+        })
         .unwrap_or("");
-    let tenant_id = normalize_tenant_slug(raw_tenant);
+    let tenant_id = normalize_node_id(raw_identity);
     if tenant_id.is_empty() || tenant_id.len() > 64 {
         return (
             StatusCode::BAD_REQUEST,
@@ -126,7 +132,7 @@ pub async fn handle_oauth_token_exchange(
         .unwrap_or("");
     let token_tenant = raw_token
         .strip_prefix("orion_id_tok_live_aegis_")
-        .and_then(|rest| rest.rsplit_once('_').map(|(t, _)| normalize_tenant_slug(t)))
+        .and_then(|rest| rest.rsplit_once('_').map(|(t, _)| normalize_node_id(t)))
         .filter(|t| !t.is_empty() && t.len() <= 64);
     let token_valid = verify_token_against_config(&state.auth, &tenant_id, raw_token)
         || token_tenant
@@ -279,6 +285,10 @@ mod tests {
         assert_eq!(
             parse_tenant_prefixed_state("tavo.abcdef123456"),
             Some(("tavo".to_string(), "abcdef123456".to_string()))
+        );
+        assert_eq!(
+            parse_tenant_prefixed_state("nd_aaa.abcdef123456"),
+            Some(("nd_aaa".to_string(), "abcdef123456".to_string()))
         );
         assert_eq!(parse_tenant_prefixed_state("noncedwithoutdot"), None);
         assert_eq!(parse_tenant_prefixed_state(".short"), None);
