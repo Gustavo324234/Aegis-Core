@@ -68,6 +68,7 @@ PLAY_STORE_BUILD=1 npx expo prebuild --platform android
 ## Aegis Fuera de Casa (`EPIC 69`): `wss://`, Push Zero-Knowledge y Offline-First
 
 - **Pairing Universal + Política HTTPS/WSS (`urlPolicy.ts`, `login.tsx`):** exige `https://`/`wss://` en todo host público (fuera de RFC1918) y mantiene perfil dual **Remoto ↔ LAN** intercambiable desde Settings.
+- **Identidad global `node_id` (`CORE-467`):** el QR remoto usa `https://<relay>/u/<node_id>?tenant=<tenant_local>`. La app guarda `serverUrl` limpia (`/u/<node_id>`) y autocompleta el Tenant ID local desde `?tenant=`; si el QR no trae `node_id`, mantiene el fallback al tenant en la ruta.
 - **OAuth Unificado PKCE (`oauthService.ts`):** flujo único Google/Spotify vía `POST /api/oauth/:provider/start` (`client: "mobile"`) y bounce HTTPS stateless en el relay (`/oauth/callback/:provider`) con retorno `aegis://oauth-done`.
 - **Push 24/7 Zero-Knowledge (`notificationService.ts`, `proactive-cards.tsx`):** recibe wake-ups opacos (`event: "proactive_sync"`) cuando `GOOGLE_SERVICES_JSON_B64` está configurado en CI (degrada a WS + sync al volver si no hay Firebase), descarga propuestas directo por HTTPS desde `ank-server` y permite aprobar/posponer/descartar desde la notificación o la bandeja in-app.
 - **Cola Delta Offline-First (`offlineDb.ts`, `syncEngine.ts`):** almacena historial de chat, caché de `Action Cards` y cola FIFO `offline_outbox` en `expo-sqlite`, drenando cambios al reconectar con idempotencia (`client_msg_id`) y pull incremental (`GET /api/personal/sync/delta`).
@@ -78,4 +79,10 @@ PLAY_STORE_BUILD=1 npx expo prebuild --platform android
 npm install
 npx expo start           # development
 npx eas build            # cloud EAS build (optional)
+
+# Tests y verificación (el CI corre tsc + lint + test)
+npm test                 # urlPolicy, login con node_id, merge offline y flujos críticos
+npm run lint
 ```
+
+Los tests unitarios viven en `app/tests/` (incluye `epic69_offline_and_url.test.mjs` y `critical_flows.test.mjs`).

@@ -48,6 +48,8 @@ python tools/agent_sandbox/sandbox.py --test
 
 En Windows también podés ejecutar directamente **`run_sandbox.bat`**. Mirá [tools/agent_sandbox/README.md](tools/agent_sandbox/README.md) para ver todos los comandos interactivos (`/memoria`, `/gastos`, `/chronos`, `/jobs`).
 
+> **Nota de backup:** `python tools/agent_sandbox/memory_backup.py backup` crea un backup versionado con verificación SHA-256 de la memoria del sandbox (`--include-tenant-db` agrega un snapshot cifrado SQLCipher de la TenantDB; nunca subas backups a git). Ver [Memoria: backup y restore](tools/agent_sandbox/README.md#-memory-backup--restore-core-430).
+
 ---
 
 ## 🎬 Demostración del Sistema y Flujo de Ejecución
@@ -157,6 +159,9 @@ Ver [ARCHITECTURE.md](ARCHITECTURE.md) para detalle completo.
 >   ```
 
 Aegis distribuye binarios nativos pre-compilados para todas las plataformas principales. No se requiere compilación.
+
+> [!IMPORTANT]
+> **HTTPS fuera de loopback:** En producción, terminá TLS delante de Aegis — directo con `AEGIS_TLS_CERT` o mediante un reverse proxy/túnel que envíe `x-forwarded-proto: https`. El listener HTTP plano es solo para desarrollo local/LAN. Las respuestas de la UI incluyen CSP, `X-Frame-Options: DENY` y `X-Content-Type-Options: nosniff`; HSTS solo se envía en pedidos HTTPS. Ver [SECURITY.md](SECURITY.md#transport-security--security-headers).
 
 ### Linux (Ubuntu 22.04+ / Debian 12+)
 
@@ -313,8 +318,8 @@ aegis-core/
 │   └── proto/       Contratos Protobuf (gRPC y protocolo de audio Siren)
 ├── shell/ui/        Interfaz web — React 18 / Vite / TypeScript / Tailwind
 ├── tools/
-│   ├── agent_sandbox/      Simulador rápido en Python y launcher web aislado (:8090)
-│   ├── whatsapp_bridge/    Sidecar local Node.js (Baileys) para sesiones WhatsApp por QR
+│   ├── agent_sandbox/      Simulador Python, CLI de backup/restore (memory_backup.py) y launcher web aislado (:8090)
+│   ├── whatsapp_bridge/    Sidecar Node.js (Baileys) — index.mjs delgado + módulos cohesivos en lib/
 │   └── antigravity_bridge/ Worker Python y hooks de IDE para delegación al SDK de Antigravity
 ├── app/             Cliente mobile — React Native / Expo (modos Satélite y Cloud)
 ├── installer/       Deployment — install.sh, install.ps1, aegis CLI, servicio systemd
@@ -352,6 +357,9 @@ Creemos en la honestidad de ingeniería absoluta. El núcleo cognitivo, la arqui
 | Epic 61 | **Promoción de Sandbox, Hardening de Seguridad y Maduración SRE** | `[Core / Estable]` ✅ Listo ([EPIC 61](governance/EPIC_61_SANDBOX_PROMOTION_AND_SRE.md)) |
 | Epic 62 | **Eficiencia Cognitiva (-60%–75% Tokens), CMR v4 y Matriz de Modelos 2026** | `[Core / Estable]` ✅ Listo ([EPIC 62](governance/EPIC_62_COGNITIVE_EFFICIENCY_AND_MODELS_2026.md)) |
 | Epic 63 | **Biometría Vocal Multi-Voz (56-dim), VAD Natural y Asistente Nativo Android/PC** | `[Core / Estable]` ✅ Listo ([EPIC 63](governance/EPIC_63_VOICE_BIOMETRICS_WAKEWORD_AND_NATIVE_ASSISTANT.md)) |
+| Epic 68 | **Modularización Quirúrgica y Salud del Código** (sin techos legacy de tamaño de archivo) | `[Core / Estable]` ✅ Listo ([EPIC 68](governance/EPIC_68_MODULARIZATION_AND_CODE_HEALTH.md)) |
+| Epic 69 | **Aegis Fuera de Casa** (relay WSS público + `node_id` + app móvil offline-first) | `[Core / Estable]` ✅ Listo ([EPIC 69](governance/EPIC_69_AEGIS_AWAY_FROM_HOME.md)) |
+| Epic 70 | **Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad** (Radar de Aegis) | `[Core / Estable]` ✅ Listo ([EPIC 70](governance/EPIC_70_ANTICIPATORY_PROACTIVITY_AND_OUTBOX_RESILIENCE.md)) |
 | Epic 52 | Calidad de Voz (estabilización de stream Siren WebRTC y feedback de silenciar mic) | `[Experimental / I+D]` 🧪 I+D Activo |
 | Epic 55 | App Móvil (modos Satélite y Cloud con integración Orion ID y Web) | `[Experimental / I+D]` 🧪 I+D Activo |
 

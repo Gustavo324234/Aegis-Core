@@ -14,7 +14,7 @@ Dividir `kernel/crates/ank-core/src/whatsapp/mod.rs` (~1578 líneas) en submódu
 
 ## Acceptance Criteria
 
-- [ ] mod.rs reducido a facade + constantes + tests.
-- [ ] Submodulos compilan con fmt/clippy/tests verdes.
-- [ ] API pública de `ank_core::whatsapp` sin cambios.
-- [ ] `sync_tickets_master --report` sin discrepancias.
+- [x] mod.rs reducido a facade + constantes + tests.
+- [x] Submodulos compilan con fmt/clippy/tests verdes.
+- [x] API pública de `ank_core::whatsapp` sin cambios.
+- [x] `sync_tickets_master --report` sin discrepancias.

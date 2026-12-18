@@ -161,3 +161,12 @@ To prevent future database corruption and key loss:
 1. **Regular Backups:** Back up `/var/lib/aegis/aegis.db` (Linux) or `C:\ProgramData\Aegis\aegis.db` (Windows) daily using a standard SCM registry backup script.
 2. **Protect root key:** Ensure `AEGIS_ROOT_KEY` is backed up securely. If the root key is lost, the SQLCipher database **cannot be decrypted** under any circumstances.
 3. **Graceful Shutdowns:** Always stop the Aegis service (`aegis stop`) prior to doing host server restarts or service updates to prevent SQLite write conflicts and lockups.
+4. **Sandbox / tenant memory snapshots (CORE-430):** For sandbox data (`tools/agent_sandbox/workspace/aegis_memory.json`) and encrypted tenant DB files (`server_data/users/<tenant>/memory.db`), use `python tools/agent_sandbox/memory_backup.py backup --include-tenant-db` (optionally `--tenant <id>`). Backups are SHA-256 verified, written to the git-ignored `tools/agent_sandbox/backups/` directory, and never decrypt the DB or store the session key. Verify with `verify <backup-id>` and preview with `restore <backup-id> --dry-run` before applying. In `--mode merge`, TenantDB files are left untouched. Stop Aegis (or run with low write traffic) for a consistent live copy.
+
+---
+
+## 🔐 5. Transport Security & Reverse Proxy (CORE-473)
+
+- **Terminate TLS outside loopback.** Production traffic must use HTTPS: either set `AEGIS_TLS_CERT` for direct TLS or place a reverse proxy/tunnel in front that sets `x-forwarded-proto: https` (for example Caddy, nginx, Cloudflare Tunnel or `aegis-connect-relay`). Do not expose plain HTTP on non-loopback interfaces.
+- **Security headers.** `ank-http` adds `Content-Security-Policy`, `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff` to every served UI response, and adds `Strict-Transport-Security` (`max-age=31536000; includeSubDomains`) only when the request is detected as HTTPS.
+- **Proxy headers.** Ensure the proxy forwards the real client IP headers (`cf-connecting-ip`, `x-real-ip` or `x-forwarded-for`) so auth rate limiting and loopback bootstrap checks behave correctly. Direct loopback setup skips the token only when requests are not proxied and have no browser cross-origin headers.
