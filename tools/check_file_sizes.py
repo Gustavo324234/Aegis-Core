@@ -46,7 +46,6 @@ WARN_LINES = 800
 # awaiting modularization in EPIC 68 (CORE-452..456). Remove entries as each file
 # is decomposed below DEFAULT_MAX_LINES.
 LEGACY_CEILINGS: Dict[str, int] = {
-    "kernel/crates/ank-server/src/main.rs": 1420,
     "kernel/crates/ank-core/src/router/module_runtime.rs": 1300,
     "shell/ui/src/components/SirenConfigTab.tsx": 1255,
     "tools/whatsapp_bridge/index.mjs": 1235,

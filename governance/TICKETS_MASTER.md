@@ -422,6 +422,7 @@
 | CORE-480 | refactor | Dividir key_pool.rs en submodulos cohesivos | ✅ Done | Media | Backend Engineer |
 | CORE-481 | refactor | Dividir video_studio/executor.rs en submodulos cohesivos | ✅ Done | Media | Backend Engineer |
 | CORE-482 | refactor | Dividir tools/agent_sandbox/sandbox.py en submódulos cohesivos | ✅ Done | Media | Backend Engineer |
+| CORE-483 | refactor | Dividir kernel/crates/ank-server/src/main.rs en submódulos cohesivos | ✅ Done | Media | Backend Engineer |
 
 ## EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)
 
