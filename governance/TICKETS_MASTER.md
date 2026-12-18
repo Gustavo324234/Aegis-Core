@@ -441,6 +441,7 @@
 | CORE-470 | feat | Motor anticipatorio híbrido (micro-debounce reactivo + Chronos), detector de *Open Loops* y worker Nivel 2 *Read-Only* con herramientas | ✅ Done | Alta | Kernel Engineer + AI Architect |
 | CORE-471 | feat | Autonomía delegada (*Standing Orders* Nivel 3 con `Undo`), entrega escalonada (Ambiental / Contextual / Push) y aprendizaje de utilidad | ✅ Done | Alta | Kernel Engineer + AI Architect |
 | CORE-472 | feat | Experiencia UI y Móvil "Radar de Aegis": tarjetas compuestas de 1 clic, timeline de auto-ejecuciones con `[Deshacer]` y *Standing Orders* | ✅ Done | Media | Shell Engineer + Kernel Engineer |
+| CORE-477 | fix | N+1 del undo de Radar y observabilidad básica | ✅ Done | Alta | Backend Engineer |
 
 ## Governance & Tooling
 

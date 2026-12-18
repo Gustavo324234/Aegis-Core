@@ -124,8 +124,10 @@ impl TenantDB {
             placeholders
         );
         let mut stmt = self.connection.prepare(&sql)?;
-        let params: Vec<rusqlite::types::Value> =
-            ids.iter().map(|id| rusqlite::types::Value::Integer(*id)).collect();
+        let params: Vec<rusqlite::types::Value> = ids
+            .iter()
+            .map(|id| rusqlite::types::Value::Integer(*id))
+            .collect();
         let rows = stmt.query_map(rusqlite::params_from_iter(params), undo_from_row)?;
         let mut results = Vec::new();
         for row in rows {

@@ -1,7 +1,7 @@
 # CORE-477: N+1 del undo de Radar y observabilidad básica
 
 - **Tipo:** fix
-- **Estado:** 🚧 In Progress
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 70 — Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad
 - **Asignado a:** Backend Engineer
