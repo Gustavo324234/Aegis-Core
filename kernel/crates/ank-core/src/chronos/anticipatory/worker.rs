@@ -60,9 +60,8 @@ impl AnticipatoryPrepWorker {
 
         let mut findings = json!({});
         let mut steps: Vec<Value> = Vec::new();
-        let summary: String;
 
-        match kind {
+        let summary = match kind {
             "calendar_rearrange"
             | "calendar_conflict"
             | "calendar_conflict_imminent"
@@ -112,10 +111,10 @@ impl AnticipatoryPrepWorker {
                         first_slot
                     ),
                 }));
-                summary = format!(
+                format!(
                     "Hueco libre real {}; borrador de aviso listo para aprobar en 1 clic",
                     first_slot
-                );
+                )
             }
             "payment_reconciliation" | "payment_anomaly" | "gmail_anticipation" | "log_expense" => {
                 let amount = payload.get("amount").and_then(|v| v.as_f64()).or_else(|| {
@@ -154,13 +153,13 @@ impl AnticipatoryPrepWorker {
                         "category": category,
                     }));
                 }
-                summary = match amount {
+                match amount {
                     Some(a) => format!(
                         "Pago de ${:.2} comparado contra últimos 30/60 días; plan listo para aprobar",
                         a
                     ),
                     None => "Factura lista para conciliar con recordatorio previo".to_string(),
-                };
+                }
             }
             _ => {
                 if !person.is_empty() && tools.remaining() > 0 {
@@ -207,9 +206,9 @@ impl AnticipatoryPrepWorker {
                         ),
                     }));
                 }
-                summary = "Plan de seguimiento listo para aprobar en 1 clic".to_string();
+                "Plan de seguimiento listo para aprobar en 1 clic".to_string()
             }
-        }
+        };
 
         Ok(PrepPlan {
             summary,

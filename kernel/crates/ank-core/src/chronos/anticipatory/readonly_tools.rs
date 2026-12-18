@@ -311,7 +311,7 @@ fn memory_l3_search(db: &TenantDB, args: &Value) -> Result<Value> {
             scored.push((overlap, fact));
         }
     }
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
     let matches: Vec<Value> = scored.into_iter().take(5).map(|(_, f)| f).collect();
     Ok(json!({
         "query": query,
