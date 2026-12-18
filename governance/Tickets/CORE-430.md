@@ -42,10 +42,15 @@ secretos (bloqueo CORE-428).
 - [x] No se ejecutan `cargo test`, `cargo check` ni builds locales.
 - [ ] **Extensión (memoria de la UI web):** exportar vía API (`/api/personal/summary`,
       `/api/personal/chronos/events`, `/api/chat/history`) el estado visible en `localhost:8090`,
-      con el mismo esquema versionado y SHA-256 que el backup Python.
-- [ ] **Extensión:** incluir un snapshot cifrado de TenantDB (`server_data/`) para poder
+      con el mismo esquema versionado y SHA-256 que el backup Python. (Pendiente.)
+- [x] **Extensión:** incluir un snapshot cifrado de TenantDB (`server_data/`) para poder
       recuperar la memoria completa de Aegis, no solo la del simulador.
-- [ ] Validar `restore --dry-run` contra un backup que contenga ambos orígenes.
+      Implementado con `--include-tenant-db`: copia `memory.db` y `memory.db-wal` de
+      `server_data/users/<tenant>/` como ciphertext SQLCipher (sin descifrar ni guardar
+      llaves), con SHA-256 por archivo y del payload (esquema v2).
+- [x] Validar `restore --dry-run` contra un backup que contenga ambos orígenes.
+      Cubierto por `test_restore_dry_run_with_both_origins_does_not_write` y
+      `test_restore_full_with_tenant_db` (restore completo de JSON + TenantDB).
 
 ## Notas
 
@@ -53,11 +58,16 @@ secretos (bloqueo CORE-428).
   `PersonalMemoryStore`.
 - Los backups son datos locales sensibles: aunque por defecto no contengan chats, deben
   permanecer fuera del repositorio y compartirse solo de forma explícita.
-- Validación local: `python -m unittest tools.agent_sandbox.test_memory_backup -v` → 7/7 OK.
+- Validación local: `python -m unittest tools.agent_sandbox.test_memory_backup -v` → 15/15 OK.
 - Anti-drift: `python tools/sync_tickets_master.py --report` → 265/265, sin discrepancias.
-- Queda 🚧 In Progress hasta que el usuario lo pruebe en vivo sobre el sandbox de :8090.
+- Queda 🚧 In Progress hasta que el usuario lo pruebe en vivo sobre el sandbox de :8090 y
+  se implemente la extensión de export vía API (primer ítem pendiente).
+- **Reconciliación (2026-12-18):** snapshot cifrado de TenantDB implementado en
+  `memory_backup.py` (esquema v2) con verificación SHA-256 y 8 tests nuevos (15/15).
 - **Hallazgo de QA (2026-11-30):** `workspace/aegis_memory.json` está vacío (0 facts,
   0 ledger, 0 reminders) mientras la UI web muestra 19 pendientes. Esos datos viven en
   TenantDB (`server_data/`), así que la implementación actual de `memory_backup.py` cubre
   solo el simulador Python. Las extensiones de arriba son necesarias para dar por cerrada
-  la ticket y para el objetivo de "llevar la memoria de Aegis a todo".
+  la ticket y para el objetivo de "llevar la memoria de Aegis a todo". El snapshot de
+  TenantDB ya está cubierto con `--include-tenant-db`; queda pendiente la exportación de
+  la vista de la UI vía API.
