@@ -1,33 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { motion } from 'framer-motion';
 import { useShallow } from 'zustand/react/shallow';
-import {
-    Mic,
-    Check,
-    Eye,
-    EyeOff,
-    Save,
-    RefreshCw,
-    Volume2,
-    VolumeX,
-    Sparkles,
-    Play,
-    Square,
-    ChevronDown,
-    ChevronUp,
-    Sliders,
-    ShieldCheck,
-    UserPlus,
-    Trash2,
-    Wand2,
-    Activity,
-    Download,
-    Power,
-    Key,
-} from 'lucide-react';
 import { useAegisStore } from '../store/useAegisStore';
 import {
-    NEURAL_VOICES,
     getScoredVoices,
     loadVoicePrefs,
     saveVoicePrefs,
@@ -38,13 +12,10 @@ import {
     VOICE_STYLE_PRESETS,
 } from '../audio/naturalVoice';
 import { recordFixedSamplePcm16, playWakeChime } from '../audio/smartVadRecorder';
-
-const MIC_LANGUAGES = [
-    { id: 'es-AR', label: 'Español (Argentina / Rioplatense)' },
-    { id: 'es-MX', label: 'Español (Latinoamérica / México)' },
-    { id: 'es-ES', label: 'Español (España)' },
-    { id: 'en-US', label: 'English (US)' },
-];
+import SirenActivationCard from './siren/SirenActivationCard';
+import SirenVoiceCard from './siren/SirenVoiceCard';
+import SirenAdvancedCloudCard from './siren/SirenAdvancedCloudCard';
+import type { VoicePrefsPatch } from './siren/types';
 
 const SirenConfigTab: React.FC<{ hideDuplicateVoiceSelector?: boolean }> = ({
     hideDuplicateVoiceSelector = false,
@@ -197,19 +168,7 @@ const SirenConfigTab: React.FC<{ hideDuplicateVoiceSelector?: boolean }> = ({
         return () => clearInterval(interval);
     }, [tenantId, sessionKey, loadBiometricsState]);
 
-    const handleUpdatePrefs = (
-        patch: Partial<{
-            voiceURI: string;
-            voiceGender: VoiceGender;
-            voicePreset: string;
-            rate: number;
-            pitch: number;
-            lang: string;
-            autoContinueMic: boolean;
-            silenceHangoverMs: number;
-            followupWindowSecs: number;
-        }>
-    ) => {
+    const handleUpdatePrefs = (patch: VoicePrefsPatch) => {
         const next = saveVoicePrefs(patch);
         setVoiceURI(next.voiceURI);
         setVoiceGender(next.voiceGender);
@@ -564,679 +523,84 @@ const SirenConfigTab: React.FC<{ hideDuplicateVoiceSelector?: boolean }> = ({
 
     return (
         <div className="space-y-6 max-h-[70vh] overflow-y-auto pr-2 custom-scrollbar">
-            {/* Tarjeta Principal 1: Activación en Tenant, Frase Personalizada y Muestras de Voz */}
-            <div className="glass p-6 rounded-2xl border border-amber-500/25 shadow-2xl space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
-                    <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
-                            <ShieldCheck className="w-5 h-5 text-amber-400" />
-                        </div>
-                        <div>
-                            <h3 className="text-sm font-mono font-bold uppercase tracking-wider text-white">
-                                Activación por Voz y Reconocimiento ({tenantId || 'tenant'})
-                            </h3>
-                            <p className="text-xs text-white/45 flex flex-wrap items-center gap-2 mt-0.5">
-                                <span className={daemonConnected ? 'text-green-400' : 'text-white/45'}>
-                                    {daemonConnected ? '● Activo en 2do plano en PC' : '○ PC en 2do plano aún no conectada'}
-                                </span>
-                                <span>·</span>
-                                <span>{sttReady ? '✓ Transcripción lista' : '⚠️ Falta clave gratuita de Groq'}</span>
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                        <button
-                            type="button"
-                            onClick={handleToggleAlwaysOn}
-                            disabled={togglingAlwaysOn}
-                            className={`px-3.5 py-2 rounded-xl font-mono text-xs font-bold uppercase transition-all border flex items-center gap-1.5 ${
-                                alwaysOnEnabled
-                                    ? 'bg-green-500/15 border-green-500/40 text-green-300'
-                                    : 'bg-white/5 border-white/10 text-white/50 hover:text-white'
-                            }`}
-                        >
-                            <Power className="w-3.5 h-3.5" />
-                            {alwaysOnEnabled ? 'Escucha Activada' : 'Escucha Pausada'}
-                        </button>
-
-                        <button
-                            type="button"
-                            onClick={handleDownloadPcActivator}
-                            disabled={downloadingInstaller}
-                            className="px-3.5 py-2 rounded-xl font-mono text-xs font-bold uppercase transition-all border bg-aegis-cyan/15 hover:bg-aegis-cyan/25 border-aegis-cyan/40 text-aegis-cyan flex items-center gap-1.5 disabled:opacity-50"
-                        >
-                            <Download className="w-3.5 h-3.5" />
-                            {downloadingInstaller ? 'Preparando...' : 'Activar en esta PC (1 clic)'}
-                        </button>
-                    </div>
-                </div>
-
-                {/* Paso rápido STT si todavía no hay key de Groq */}
-                {!sttReady && (
-                    <form
-                        onSubmit={handleSaveInlineGroqKey}
-                        className="bg-amber-500/10 border border-amber-500/25 rounded-xl p-4 space-y-2.5"
-                    >
-                        <div className="flex items-center gap-2 text-xs font-mono font-bold text-amber-200">
-                            <Key className="w-4 h-4 text-amber-400 shrink-0" />
-                            Falta activar la transcripción de voz (Groq Whisper gratis)
-                        </div>
-                        <p className="text-[11px] text-white/60">
-                            Pegá una API key gratuita de Groq (`gsk_...`) para que Aegis entienda tu voz desde esta PC y desde la app:
-                        </p>
-                        <div className="flex flex-col sm:flex-row gap-2">
-                            <input
-                                type="password"
-                                value={inlineGroqKey}
-                                onChange={(e) => setInlineGroqKey(e.target.value)}
-                                placeholder="gsk_..."
-                                className="flex-1 bg-black/50 border border-white/15 rounded-xl py-2 px-3 text-xs font-mono text-white focus:border-amber-400/60 focus:outline-none"
-                            />
-                            <button
-                                type="submit"
-                                disabled={savingGroqKey || !inlineGroqKey.trim()}
-                                className="px-4 py-2 rounded-xl bg-amber-500/25 hover:bg-amber-500/35 border border-amber-500/40 text-xs font-mono font-bold text-amber-100 uppercase disabled:opacity-40"
-                            >
-                                {savingGroqKey ? 'Guardando...' : 'Activar Groq'}
-                            </button>
-                        </div>
-                    </form>
-                )}
-
-                {/* Frase de activación personalizable */}
-                <div className="space-y-2">
-                    <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
-                        <div className="flex-1 space-y-1.5">
-                            <label className="text-[11px] font-mono text-white/60 uppercase flex items-center gap-1.5">
-                                <Wand2 className="w-3.5 h-3.5 text-amber-400" /> Frase para activar al asistente
-                            </label>
-                            <input
-                                type="text"
-                                maxLength={60}
-                                value={wakePhraseInput}
-                                onChange={(e) => setWakePhraseInput(e.target.value)}
-                                placeholder={`${agentName} escuchame`}
-                                className="w-full bg-black/50 border border-white/15 rounded-xl py-2.5 px-3 text-sm text-white focus:border-amber-400/60 focus:outline-none"
-                            />
-                        </div>
-                        <button
-                            type="button"
-                            onClick={() => handleSaveWakePhrase()}
-                            disabled={savingWakePhrase || !wakePhraseInput.trim()}
-                            className="px-4 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-xs font-mono font-bold text-amber-200 uppercase disabled:opacity-40"
-                        >
-                            {savingWakePhrase ? 'Guardando...' : 'Guardar Frase'}
-                        </button>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                        {[
-                            `${agentName} escuchame`,
-                            `Oye ${agentName}`,
-                            `Hola ${agentName}`,
-                            'Che asistente',
-                        ].map((preset) => (
-                            <button
-                                key={preset}
-                                type="button"
-                                onClick={() => handleSaveWakePhrase(preset)}
-                                className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono transition-colors ${
-                                    wakePhraseInput.trim().toLowerCase() === preset.toLowerCase()
-                                        ? 'bg-amber-500/20 border-amber-500/40 text-amber-200'
-                                        : 'bg-white/[0.03] border-white/10 text-white/50 hover:text-white'
-                                }`}
-                            >
-                                &ldquo;{preset}&rdquo;
-                            </button>
-                        ))}
-                    </div>
-                </div>
-
-                {/* Muestras de reconocimiento vocal del tenant */}
-                <div className="bg-black/30 border border-white/10 rounded-xl p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-mono font-bold uppercase text-white/80">
-                            Muestras de Reconocimiento de Voz
-                        </span>
-                        <button
-                            type="button"
-                            onClick={handleToggleGate}
-                            className={`px-3 py-1.5 rounded-lg font-mono text-[11px] font-bold uppercase transition-all border ${
-                                gateEnabled
-                                    ? 'bg-green-500/15 border-green-500/40 text-green-300'
-                                    : 'bg-white/5 border-white/10 text-white/40'
-                            }`}
-                        >
-                            {gateEnabled ? '🔒 Solo Voces Registradas' : '🔓 Responder a Cualquier Voz'}
-                        </button>
-                    </div>
-
-                    {isInsecureBrowserHttp && (
-                        <p className="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2">
-                            ℹ️ Estás entrando por IP en HTTP. Para grabar muestras desde este navegador abrí{' '}
-                            <strong className="font-mono">http://localhost:8000</strong> en esta PC (o grabalas desde la app del celular).
-                        </p>
-                    )}
-
-                    <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
-                        <input
-                            type="text"
-                            value={enrollLabel}
-                            onChange={(e) => setEnrollLabel(e.target.value)}
-                            placeholder="Nombre de la voz (ej: Mi voz, Voz Celular)"
-                            className="flex-1 bg-black/50 border border-white/15 rounded-xl py-2 px-3 text-xs text-white focus:border-aegis-cyan/60 focus:outline-none"
-                        />
-                        <button
-                            type="button"
-                            onClick={handleRecordAllThreeGuided}
-                            disabled={isEnrolling || isTestingSpeaker || isSavingVoice || !enrollLabel.trim()}
-                            className="px-4 py-2 rounded-xl bg-aegis-cyan/20 hover:bg-aegis-cyan/30 border border-aegis-cyan/40 text-xs font-mono font-bold text-aegis-cyan flex items-center justify-center gap-2 disabled:opacity-40"
-                        >
-                            <UserPlus className="w-3.5 h-3.5" />
-                            {isEnrolling && activeSampleIdx !== null
-                                ? `Grabando ${activeSampleIdx + 1}/3...`
-                                : isSavingVoice
-                                ? 'Guardando...'
-                                : 'Grabar 3 guiadas'}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handleTestSpeakerRecognition}
-                            disabled={isEnrolling || isTestingSpeaker || isSavingVoice}
-                            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-mono text-white disabled:opacity-40"
-                        >
-                            {isTestingSpeaker ? 'Escuchando 3s...' : 'Probar Mi Voz'}
-                        </button>
-                    </div>
-
-                    {/* Botones individuales por muestra */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        {[0, 1, 2].map((idx) => {
-                            const hasSample = !!recordedSamples[idx];
-                            const isRecThis = isEnrolling && activeSampleIdx === idx;
-                            return (
-                                <button
-                                    key={idx}
-                                    type="button"
-                                    onClick={() => handleRecordSingleSample(idx)}
-                                    disabled={isEnrolling || isTestingSpeaker || isSavingVoice}
-                                    className={`p-2.5 rounded-xl border text-left transition-all ${
-                                        isRecThis
-                                            ? 'bg-red-500/20 border-red-400 text-red-200 animate-pulse'
-                                            : hasSample
-                                            ? 'bg-green-500/15 border-green-500/40 text-green-200'
-                                            : 'bg-white/[0.02] border-white/10 text-white/60 hover:text-white'
-                                    }`}
-                                >
-                                    <div className="flex items-center justify-between text-xs font-mono font-bold">
-                                        <span>Muestra {idx + 1}/3</span>
-                                        {hasSample ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Mic className="w-3.5 h-3.5" />}
-                                    </div>
-                                    <p className="text-[10px] text-white/45 mt-1 truncate">
-                                        {isRecThis ? 'Hablá ahora (3s)...' : hasSample ? 'Grabada (clic para regrabar)' : samplePrompts[idx]}
-                                    </p>
-                                </button>
-                            );
-                        })}
-                    </div>
-
-                    {recordedCount > 0 && !isEnrolling && (
-                        <div className="flex items-center justify-between gap-2 bg-aegis-cyan/10 border border-aegis-cyan/30 rounded-xl px-3 py-2">
-                            <span className="text-xs font-mono text-aegis-cyan">
-                                {recordedCount}/3 muestras listas para &ldquo;{enrollLabel.trim() || 'Mi voz'}&rdquo;
-                            </span>
-                            <button
-                                type="button"
-                                onClick={handleSubmitRecordedSamples}
-                                disabled={isSavingVoice || !enrollLabel.trim()}
-                                className="px-3.5 py-1.5 rounded-lg bg-aegis-cyan text-black font-mono text-xs font-bold uppercase disabled:opacity-40"
-                            >
-                                {isSavingVoice ? 'Guardando...' : 'Guardar Voz Autorizada'}
-                            </button>
-                        </div>
-                    )}
-
-                    {(isEnrolling || isTestingSpeaker) && (
-                        <div className="space-y-1.5">
-                            <p className="text-[11px] font-mono text-amber-300">
-                                {activeSampleIdx !== null
-                                    ? `Muestra ${activeSampleIdx + 1}/3 — Decí: ${samplePrompts[activeSampleIdx]}`
-                                    : 'Hablá naturalmente durante 3 segundos...'}
-                            </p>
-                            <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
-                                <div
-                                    className="h-full bg-aegis-cyan transition-all duration-75"
-                                    style={{ width: `${Math.round(enrollLevel * 100)}%` }}
-                                />
-                            </div>
-                        </div>
-                    )}
-
-                    {biometricStatusMsg && (
-                        <p className="text-xs font-mono text-white/85 bg-white/5 border border-white/10 rounded-lg px-3 py-2">
-                            {biometricStatusMsg}
-                        </p>
-                    )}
-
-                    {enrolledProfiles.length > 0 ? (
-                        <div className="flex flex-wrap gap-2 pt-1">
-                            {enrolledProfiles.map((p) => (
-                                <div
-                                    key={p.id}
-                                    className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs font-mono text-white/80"
-                                >
-                                    <span>{p.label}</span>
-                                    <span className="text-[10px] text-white/40">({p.sample_count} muestras)</span>
-                                    <button
-                                        type="button"
-                                        onClick={() => handleDeleteEnrolledVoice(p.id)}
-                                        className="text-white/30 hover:text-red-400 transition-colors"
-                                        title="Eliminar voz"
-                                    >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                </div>
-                            ))}
-                        </div>
-                    ) : (
-                        <p className="text-[11px] text-white/40">
-                            Aún no cargaste muestras de tu voz. Grabá 3 muestras acá arriba para que solo responda a tu voz.
-                        </p>
-                    )}
-                </div>
-            </div>
-
-            {/* Tarjeta Principal: Voz Natural Simplificada */}
-            <div className="glass p-6 rounded-2xl border border-white/10 shadow-2xl relative overflow-hidden space-y-6">
-                {!hideDuplicateVoiceSelector && (
-                    <>
-                        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
-                            <div className="flex items-center gap-3.5">
-                                <div className="p-3 rounded-xl bg-aegis-cyan/10 border border-aegis-cyan/30">
-                                    <Sparkles className="w-6 h-6 text-aegis-cyan" />
-                                </div>
-                                <div>
-                                    <h2 className="text-base sm:text-lg font-bold tracking-wider uppercase text-white">
-                                        Tipo de Voz y Micrófono
-                                    </h2>
-                                    <p className="text-xs text-white/40 mt-0.5">
-                                        Elegí entre voz femenina o masculina, estilo de entonación y conversación manos libres
-                                    </p>
-                                </div>
-                            </div>
-
-                            <button
-                                type="button"
-                                onClick={() => setVoiceEnabled(!voiceEnabled)}
-                                className={`flex items-center gap-2.5 px-4 py-2.5 rounded-xl border text-xs font-mono font-bold uppercase tracking-wider transition-all ${
-                                    voiceEnabled
-                                        ? 'bg-aegis-cyan/20 border-aegis-cyan text-aegis-cyan shadow-[0_0_20px_rgba(0,242,254,0.15)]'
-                                        : 'bg-white/5 border-white/10 text-white/50 hover:text-white hover:bg-white/10'
-                                }`}
-                            >
-                                {voiceEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-                                {voiceEnabled ? 'Voz Activada' : 'Voz Silenciada'}
-                            </button>
-                        </div>
-
-                        {/* Perfiles Rápidos de Tipo de Voz (Femenina / Masculina) */}
-                        <div className="space-y-2.5">
-                            <label className="text-xs font-mono text-white/60 uppercase tracking-wider block">
-                                Estilo y Timbre de Voz
-                            </label>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                                {VOICE_STYLE_PRESETS.map((preset) => {
-                                    const isSelected = voicePreset === preset.id;
-                                    return (
-                                        <button
-                                            key={preset.id}
-                                            type="button"
-                                            onClick={() => handleSelectPreset(preset.id)}
-                                            className={`p-3.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-1.5 ${
-                                                isSelected
-                                                    ? 'bg-aegis-cyan/15 border-aegis-cyan text-white shadow-[0_0_20px_rgba(0,242,254,0.12)]'
-                                                    : 'bg-white/[0.03] border-white/10 text-white/60 hover:bg-white/[0.06] hover:text-white'
-                                            }`}
-                                        >
-                                            <div className="flex items-center justify-between">
-                                                <span className="text-xs font-mono font-bold uppercase tracking-wide flex items-center gap-1.5">
-                                                    <span className={preset.gender === 'male' ? 'text-sky-400' : 'text-amber-300'}>
-                                                        {preset.gender === 'male' ? '♂' : '♀'}
-                                                    </span>
-                                                    {preset.label}
-                                                </span>
-                                                {isSelected && <Check className="w-3.5 h-3.5 text-aegis-cyan" />}
-                                            </div>
-                                            <p className="text-[11px] text-white/40 leading-snug">{preset.desc}</p>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </div>
-
-                        {/* Selector específico de Voz del Sistema + Botón Probar */}
-                        <div className="space-y-2">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <label className="text-xs font-mono text-white/60 uppercase tracking-wider">
-                                    Motor de Voz Específico ({voiceGender === 'male' ? '♂ Priorizando Masculinas' : '♀ Priorizando Femeninas'})
-                                </label>
-                                {topVoice && !voiceURI && (
-                                    <span className="text-[11px] font-mono text-aegis-cyan flex items-center gap-1">
-                                        <Sparkles className="w-3 h-3" /> Activa: {topVoice.label}
-                                    </span>
-                                )}
-                            </div>
-
-                            <div className="flex flex-col sm:flex-row gap-3">
-                                <select
-                                    value={voiceURI}
-                                    onChange={(e) => handleUpdatePrefs({ voiceURI: e.target.value, voicePreset: 'custom' })}
-                                    className="flex-1 bg-black/50 border border-white/15 rounded-xl py-3 px-4 text-sm text-white focus:border-aegis-cyan/60 focus:outline-none transition-all cursor-pointer"
-                                >
-                                    <option value="">
-                                        ✨ Automática ({voiceGender === 'male' ? 'Mejor voz masculina neural' : 'Mejor voz femenina neural'})
-                                    </option>
-                                    <optgroup label="✨ Voces Neurales Naturales (Todos los navegadores)">
-                                        {[...NEURAL_VOICES]
-                                            .sort((a, b) => (a.gender === voiceGender ? -1 : 1) - (b.gender === voiceGender ? -1 : 1))
-                                            .map((v) => (
-                                                <option key={v.id} value={v.id}>
-                                                    ✨ {v.gender === 'male' ? '♂ ' : '♀ '}{v.name} — {v.region} [{v.lang}]
-                                                </option>
-                                            ))}
-                                    </optgroup>
-                                    {availableVoices.length > 0 && (
-                                        <optgroup label="Voces locales del navegador (Respaldo offline)">
-                                            {availableVoices.map((item) => {
-                                                const genderTag = item.gender === 'male' ? '♂ ' : item.gender === 'female' ? '♀ ' : '';
-                                                return (
-                                                    <option key={`browser:${item.voice.voiceURI}`} value={`browser:${item.voice.voiceURI}`}>
-                                                        {item.isNatural ? '✨ ' : ''}
-                                                        {genderTag}
-                                                        {item.label} [{item.voice.lang}]
-                                                    </option>
-                                                );
-                                            })}
-                                        </optgroup>
-                                    )}
-                                </select>
-
-                                <button
-                                    type="button"
-                                    onClick={handleTestVoice}
-                                    className={`px-5 py-3 rounded-xl border font-mono text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-all shrink-0 ${
-                                        isTestingVoice
-                                            ? 'bg-red-500/20 border-red-500/40 text-red-300'
-                                            : 'bg-aegis-cyan/15 hover:bg-aegis-cyan/25 border-aegis-cyan/40 text-aegis-cyan'
-                                    }`}
-                                >
-                                    {isTestingVoice ? (
-                                        <>
-                                            <Square className="w-3.5 h-3.5 fill-current" /> Detener
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Play className="w-3.5 h-3.5 fill-current" /> Probar Voz
-                                        </>
-                                    )}
-                                </button>
-                            </div>
-
-                            {voiceGender === 'male' && !hasNativeMaleVoice && (
-                                <p className="text-[11px] text-amber-300/80 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2">
-                                    ℹ️ Tu navegador actual no reporta una voz masculina nativa instalada, por lo que aplicamos automáticamente un timbre grave (<em>pitch {pitch.toFixed(2)}</em>). Para voces masculinas neurales nativas (como <strong>Tomás - Argentina</strong> o <strong>Álvaro - España</strong>), abrí Aegis en <strong>Microsoft Edge</strong> o agregá el paquete de voz Español en Windows.
-                                </p>
-                            )}
-                        </div>
-
-                        {/* Sliders de Velocidad y Tono */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-2">
-                            <div className="bg-white/[0.03] border border-white/5 rounded-xl p-4 space-y-2">
-                                <div className="flex justify-between text-xs font-mono">
-                                    <span className="text-white/60 uppercase">Velocidad de lectura</span>
-                                    <span className="text-aegis-cyan font-bold">{rate.toFixed(2)}x</span>
-                                </div>
-                                <input
-                                    type="range"
-                                    min="0.80"
-                                    max="1.25"
-                                    step="0.05"
-                                    value={rate}
-                                    onChange={(e) => handleUpdatePrefs({ rate: parseFloat(e.target.value), voicePreset: 'custom' })}
-                                    className="w-full accent-cyan-400 cursor-pointer"
-                                />
-                                <div className="flex justify-between text-[10px] font-mono text-white/25">
-                                    <span>Pausada (0.85x)</span>
-                                    <span>Natural (1.00x)</span>
-                                    <span>Rápida (1.25x)</span>
-                                </div>
-                            </div>
-
-                            <div className="bg-white/[0.03] border border-white/5 rounded-xl p-4 space-y-2">
-                                <div className="flex justify-between text-xs font-mono">
-                                    <span className="text-white/60 uppercase">Timbre / Tono</span>
-                                    <span className="text-aegis-cyan font-bold">{pitch.toFixed(2)}</span>
-                                </div>
-                                <input
-                                    type="range"
-                                    min="0.75"
-                                    max="1.20"
-                                    step="0.05"
-                                    value={pitch}
-                                    onChange={(e) => handleUpdatePrefs({ pitch: parseFloat(e.target.value), voicePreset: 'custom' })}
-                                    className="w-full accent-cyan-400 cursor-pointer"
-                                />
-                                <div className="flex justify-between text-[10px] font-mono text-white/25">
-                                    <span>Grave / Masculino (0.80)</span>
-                                    <span>Neutro (1.00)</span>
-                                    <span>Brillante (1.15)</span>
-                                </div>
-                            </div>
-                        </div>
-                    </>
-                )}
-
-                {/* Configuración de Micrófono y Manos Libres */}
-                <div className="pt-4 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-6 items-center">
-                    <div className="space-y-2">
-                        <label className="text-xs font-mono text-white/60 uppercase tracking-wider flex items-center gap-2">
-                            <Mic className="w-3.5 h-3.5 text-aegis-cyan" /> Idioma del Micrófono
-                        </label>
-                        <select
-                            value={micLang}
-                            onChange={(e) => handleUpdatePrefs({ lang: e.target.value })}
-                            className="w-full bg-black/50 border border-white/15 rounded-xl py-3 px-4 text-sm text-white focus:border-aegis-cyan/60 focus:outline-none transition-all cursor-pointer"
-                        >
-                            {MIC_LANGUAGES.map((l) => (
-                                <option key={l.id} value={l.id}>
-                                    {l.label}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-
-                    <div className="bg-white/[0.03] border border-white/10 rounded-xl p-4 flex items-center justify-between gap-4">
-                        <div>
-                            <p className="text-xs font-mono font-bold uppercase text-white">
-                                Conversación Continua (Manos Libres)
-                            </p>
-                            <p className="text-[11px] text-white/40 mt-0.5">
-                                Reactiva el micrófono automáticamente cuando el asistente termina de hablar.
-                            </p>
-                        </div>
-                        <button
-                            type="button"
-                            onClick={() => handleUpdatePrefs({ autoContinueMic: !autoContinueMic })}
-                            className={`px-3.5 py-2 rounded-lg font-mono text-xs font-bold uppercase transition-all shrink-0 ${
-                                autoContinueMic
-                                    ? 'bg-green-500/20 border border-green-500/40 text-green-300'
-                                    : 'bg-white/5 border border-white/10 text-white/40 hover:text-white'
-                            }`}
-                        >
-                            {autoContinueMic ? 'Activo' : 'Inactivo'}
-                        </button>
-                    </div>
-                </div>
-
-                {/* Tolerancia a pausas para respirar */}
-                <div className="pt-4 border-t border-white/10 space-y-2">
-                    <label className="text-xs font-mono text-white/60 uppercase tracking-wider flex items-center gap-2">
-                        <Activity className="w-3.5 h-3.5 text-aegis-cyan" /> Tolerancia a Pausas / Respiración al Hablar
-                    </label>
-                    <div className="grid grid-cols-3 gap-2">
-                        {[
-                            { ms: 1600, label: 'Ágil (1.6s)' },
-                            { ms: 2400, label: 'Natural (2.4s)' },
-                            { ms: 3400, label: 'Pensativo (3.4s)' },
-                        ].map((opt) => (
-                            <button
-                                key={opt.ms}
-                                type="button"
-                                onClick={() => handleUpdatePrefs({ silenceHangoverMs: opt.ms })}
-                                className={`py-2 px-3 rounded-xl border text-xs font-mono transition-all ${
-                                    silenceHangoverMs === opt.ms
-                                        ? 'bg-aegis-cyan/15 border-aegis-cyan/50 text-white font-bold'
-                                        : 'bg-white/[0.02] border-white/10 text-white/50 hover:text-white'
-                                }`}
-                            >
-                                {opt.label}
-                            </button>
-                        ))}
-                    </div>
-                    <p className="text-[11px] text-white/35">
-                        Evita cortes cuando respirás o pensás a mitad de una frase.
-                    </p>
-                </div>
-
-                {savedToast && (
-                    <motion.div
-                        initial={{ opacity: 0, y: 4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="bg-green-500/10 border border-green-500/30 p-3 rounded-xl flex items-center gap-2.5 text-xs font-mono text-green-400"
-                    >
-                        <Check className="w-4 h-4" /> Preferencias de voz actualizadas.
-                    </motion.div>
-                )}
-            </div>
-
-            {/* Opciones Cloud Avanzadas (Opcional, plegado por defecto) */}
-            <div className="glass rounded-2xl border border-white/10 overflow-hidden">
-                <button
-                    type="button"
-                    onClick={() => setShowAdvancedCloud(!showAdvancedCloud)}
-                    className="w-full p-5 flex items-center justify-between text-left hover:bg-white/[0.02] transition-colors"
-                >
-                    <div className="flex items-center gap-3">
-                        <Sliders className="w-4 h-4 text-white/40" />
-                        <div>
-                            <span className="text-xs font-mono font-bold uppercase tracking-wider text-white/60">
-                                Opciones Avanzadas Cloud (Opcional — ElevenLabs / Groq Whisper)
-                            </span>
-                            <p className="text-[11px] text-white/30">
-                                Solo si querés usar APIs externas pagas en lugar de la voz integrada del navegador
-                            </p>
-                        </div>
-                    </div>
-                    {showAdvancedCloud ? (
-                        <ChevronUp className="w-4 h-4 text-white/40" />
-                    ) : (
-                        <ChevronDown className="w-4 h-4 text-white/40" />
-                    )}
-                </button>
-
-                {showAdvancedCloud && (
-                    <form onSubmit={handleSaveCloudConfig} className="p-6 pt-2 border-t border-white/5 space-y-4">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            <div className="space-y-1.5">
-                                <label className="text-[11px] font-mono text-white/50 uppercase">
-                                    Proveedor de Transcripción (STT)
-                                </label>
-                                <select
-                                    value={sttProvider}
-                                    onChange={(e) => setSttProvider(e.target.value)}
-                                    className="w-full bg-black/50 border border-white/15 rounded-xl py-2.5 px-3 text-xs font-mono text-white"
-                                >
-                                    <option value="browser">Navegador integrado (Recomendado — Gratis)</option>
-                                    <option value="groq">Groq Whisper Cloud (Requiere API Key)</option>
-                                </select>
-                            </div>
-
-                            {sttProvider === 'groq' && (
-                                <div className="space-y-1.5">
-                                    <label className="text-[11px] font-mono text-white/50 uppercase">
-                                        Groq API Key
-                                    </label>
-                                    <div className="relative">
-                                        <input
-                                            type={showSttKey ? 'text' : 'password'}
-                                            value={sttApiKey}
-                                            onChange={(e) => setSttApiKey(e.target.value)}
-                                            placeholder="gsk_..."
-                                            className="w-full bg-black/50 border border-white/15 rounded-xl py-2.5 px-3 pr-9 text-xs font-mono text-white"
-                                        />
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowSttKey(!showSttKey)}
-                                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/30 hover:text-white"
-                                        >
-                                            {showSttKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                                        </button>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            <div className="space-y-1.5">
-                                <label className="text-[11px] font-mono text-white/50 uppercase">
-                                    Proveedor TTS Externo
-                                </label>
-                                <select
-                                    value={provider}
-                                    onChange={(e) => setProvider(e.target.value)}
-                                    className="w-full bg-black/50 border border-white/15 rounded-xl py-2.5 px-3 text-xs font-mono text-white"
-                                >
-                                    <option value="browser">Voz Natural del Navegador (Recomendado)</option>
-                                    <option value="elevenlabs">ElevenLabs Cloud (Requiere API Key)</option>
-                                </select>
-                            </div>
-
-                            {provider === 'elevenlabs' && (
-                                <div className="space-y-1.5">
-                                    <label className="text-[11px] font-mono text-white/50 uppercase">
-                                        ElevenLabs API Key
-                                    </label>
-                                    <div className="relative">
-                                        <input
-                                            type={showKey ? 'text' : 'password'}
-                                            value={apiKey}
-                                            onChange={(e) => setApiKey(e.target.value)}
-                                            placeholder="sk_..."
-                                            className="w-full bg-black/50 border border-white/15 rounded-xl py-2.5 px-3 pr-9 text-xs font-mono text-white"
-                                        />
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowKey(!showKey)}
-                                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/30 hover:text-white"
-                                        >
-                                            {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                                        </button>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-
-                        <button
-                            type="submit"
-                            disabled={isSavingCloud}
-                            className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-mono uppercase tracking-wider text-white flex items-center gap-2"
-                        >
-                            {isSavingCloud ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                            Guardar Opciones Cloud
-                        </button>
-                    </form>
-                )}
-            </div>
+            <SirenActivationCard
+                tenantId={tenantId}
+                daemonConnected={daemonConnected}
+                sttReady={sttReady}
+                alwaysOnEnabled={alwaysOnEnabled}
+                togglingAlwaysOn={togglingAlwaysOn}
+                downloadingInstaller={downloadingInstaller}
+                inlineGroqKey={inlineGroqKey}
+                savingGroqKey={savingGroqKey}
+                savingWakePhrase={savingWakePhrase}
+                wakePhraseInput={wakePhraseInput}
+                agentName={agentName}
+                isInsecureBrowserHttp={isInsecureBrowserHttp}
+                gateEnabled={gateEnabled}
+                enrollLabel={enrollLabel}
+                isEnrolling={isEnrolling}
+                isTestingSpeaker={isTestingSpeaker}
+                isSavingVoice={isSavingVoice}
+                activeSampleIdx={activeSampleIdx}
+                recordedSamples={recordedSamples}
+                samplePrompts={samplePrompts}
+                recordedCount={recordedCount}
+                enrollLevel={enrollLevel}
+                biometricStatusMsg={biometricStatusMsg}
+                enrolledProfiles={enrolledProfiles}
+                setInlineGroqKey={setInlineGroqKey}
+                setWakePhraseInput={setWakePhraseInput}
+                setEnrollLabel={setEnrollLabel}
+                handleToggleAlwaysOn={handleToggleAlwaysOn}
+                handleDownloadPcActivator={handleDownloadPcActivator}
+                handleSaveInlineGroqKey={handleSaveInlineGroqKey}
+                handleSaveWakePhrase={handleSaveWakePhrase}
+                handleToggleGate={handleToggleGate}
+                handleRecordAllThreeGuided={handleRecordAllThreeGuided}
+                handleTestSpeakerRecognition={handleTestSpeakerRecognition}
+                handleRecordSingleSample={handleRecordSingleSample}
+                handleSubmitRecordedSamples={handleSubmitRecordedSamples}
+                handleDeleteEnrolledVoice={handleDeleteEnrolledVoice}
+            />
+            <SirenVoiceCard
+                hideDuplicateVoiceSelector={hideDuplicateVoiceSelector}
+                voiceEnabled={voiceEnabled}
+                setVoiceEnabled={setVoiceEnabled}
+                voicePreset={voicePreset}
+                voiceURI={voiceURI}
+                voiceGender={voiceGender}
+                topVoice={topVoice}
+                hasNativeMaleVoice={hasNativeMaleVoice}
+                isTestingVoice={isTestingVoice}
+                pitch={pitch}
+                rate={rate}
+                micLang={micLang}
+                autoContinueMic={autoContinueMic}
+                silenceHangoverMs={silenceHangoverMs}
+                savedToast={savedToast}
+                availableVoices={availableVoices}
+                handleSelectPreset={handleSelectPreset}
+                handleUpdatePrefs={handleUpdatePrefs}
+                handleTestVoice={handleTestVoice}
+            />
+            <SirenAdvancedCloudCard
+                showAdvancedCloud={showAdvancedCloud}
+                setShowAdvancedCloud={setShowAdvancedCloud}
+                sttProvider={sttProvider}
+                setSttProvider={setSttProvider}
+                sttApiKey={sttApiKey}
+                setSttApiKey={setSttApiKey}
+                showSttKey={showSttKey}
+                setShowSttKey={setShowSttKey}
+                provider={provider}
+                setProvider={setProvider}
+                apiKey={apiKey}
+                setApiKey={setApiKey}
+                showKey={showKey}
+                setShowKey={setShowKey}
+                isSavingCloud={isSavingCloud}
+                handleSaveCloudConfig={handleSaveCloudConfig}
+            />
         </div>
     );
 };
