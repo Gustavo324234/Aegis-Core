@@ -68,7 +68,7 @@ jobs:
         run: cd shell/ui && npm run lint
 
   mobile-app:
-    name: Mobile App — tsc + lint
+    name: Mobile App — tsc + lint + test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -84,6 +84,9 @@ jobs:
 
       - name: TypeScript check
         run: cd app && npx tsc --noEmit
+
+      - name: Test
+        run: cd app && npm test
 
       - name: Lint
         run: cd app && npm run lint
@@ -116,6 +119,9 @@ jobs:
 
       - name: Run Antigravity bridge unit tests
         run: python -m unittest discover -s tools/antigravity_bridge -p "test_*.py"
+
+      - name: Run TenantDB backup/restore tests
+        run: python -m unittest tools.agent_sandbox.test_memory_backup -v
 
       - name: Governance anti-drift report
         env:

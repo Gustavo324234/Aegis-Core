@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import { nanoid } from 'nanoid/non-secure';
 import * as bffClient from './bffClient';
 import * as offlineDb from './offlineDb';
+import { cachedMessageFromDelta } from './offlineConversation';
 import { isIdempotentUndoFailure, undoMutationId } from './radarOffline';
 import { sendCardDecision, sendUndoAction, type ProactiveCard } from './proactiveService';
 
@@ -182,14 +183,7 @@ export async function drainOutboxAndPullDelta(
     const delta = await bffClient.fetchSyncDelta(auth.serverUrl, auth.tenantId, auth.sessionKey, cursorMs);
     if (delta.messages.length > 0) {
       for (const m of delta.messages) {
-        await offlineDb.upsertCachedMessage({
-          id: `srv-${m.timestamp_ms}-${m.role}`,
-          role: m.role === 'user' ? 'user' : 'assistant',
-          content: m.content,
-          isStreaming: false,
-          timestamp: m.timestamp_ms,
-          syncStatus: 'synced',
-        });
+        await offlineDb.upsertCachedMessage(cachedMessageFromDelta(m));
       }
       options?.onDeltaMessages?.(delta.messages);
     }
