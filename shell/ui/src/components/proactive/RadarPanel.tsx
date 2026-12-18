@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 import { Activity, Loader2, Radar, RefreshCw } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore } from '../../store/useAegisStore';
@@ -29,6 +29,7 @@ function toProposal(item: RadarActionItem): ProactiveProposal {
 
 export const RadarPanel: React.FC<RadarPanelProps> = ({ compact = false }) => {
     const { t } = useTranslation();
+    const contentId = useId();
     const { tenantId, sessionKey, removeProactiveCard } = useAegisStore(
         useShallow((s) => ({
             tenantId: s.tenantId,
@@ -37,7 +38,7 @@ export const RadarPanel: React.FC<RadarPanelProps> = ({ compact = false }) => {
         })),
     );
     const [data, setData] = useState<RadarResponse | null>(null);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
     const [expanded, setExpanded] = useState(!compact);
 
@@ -99,6 +100,8 @@ export const RadarPanel: React.FC<RadarPanelProps> = ({ compact = false }) => {
           data.ambient_briefings.watching.length
         : 0;
     const totalBadges = actionRequired.length + resolved.length + ambientCount;
+    const showInitialLoading = loading && !data;
+    const showSections = !showInitialLoading && !(errorMsg && !data);
 
     const handleResolved = (proposalId?: number | null) => {
         if (typeof proposalId === 'number') removeProactiveCard(proposalId);
@@ -108,44 +111,92 @@ export const RadarPanel: React.FC<RadarPanelProps> = ({ compact = false }) => {
     return (
         <div
             data-testid="radar-panel"
+            aria-busy={loading}
             className="rounded-xl border border-white/10 bg-black/40 backdrop-blur-md px-3 py-2 mb-2"
         >
-            <button
-                type="button"
-                onClick={() => setExpanded((prev) => !prev)}
-                className="w-full flex items-center justify-between gap-2 text-left"
-            >
-                <div className="flex items-center gap-2 min-w-0">
-                    <Radar className="w-3.5 h-3.5 text-aegis-cyan shrink-0" />
-                    <span className="text-xs font-medium text-white/90 truncate">
+            <div className="flex items-center justify-between gap-2">
+                <button
+                    type="button"
+                    onClick={() => setExpanded((prev) => !prev)}
+                    aria-expanded={expanded}
+                    aria-controls={contentId}
+                    className="flex-1 min-w-0 flex items-center gap-2 text-left rounded-md"
+                >
+                    <Radar className="w-3.5 h-3.5 text-aegis-cyan shrink-0" aria-hidden="true" />
+                    <span
+                        className="text-xs font-medium text-white/90 truncate"
+                        title={t('radar_title')}
+                    >
                         {t('radar_title')}
                     </span>
                     {summary && (
-                        <span className="text-[10px] font-mono text-white/45 truncate">
+                        <span
+                            className="text-[10px] font-mono text-white/65 truncate"
+                            title={t('radar_standing_orders_active', {
+                                count: String(summary.active_count),
+                            })}
+                        >
                             {t('radar_standing_orders_active', { count: String(summary.active_count) })}
                         </span>
                     )}
                     {totalBadges > 0 && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-aegis-cyan/20 text-aegis-cyan text-[10px] font-mono">
+                        <span
+                            className="px-1.5 py-0.5 rounded-full bg-aegis-cyan/20 text-aegis-cyan text-[10px] font-mono"
+                            title={`${totalBadges}`}
+                        >
                             {totalBadges}
                         </span>
                     )}
-                </div>
+                </button>
                 <div className="flex items-center gap-1.5 shrink-0">
-                    {loading && <Loader2 className="w-3.5 h-3.5 animate-spin text-white/50" />}
-                    <RefreshCw
-                        className="w-3.5 h-3.5 text-white/50 hover:text-white"
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            void load();
-                        }}
-                    />
+                    <button
+                        type="button"
+                        onClick={() => void load()}
+                        disabled={loading}
+                        aria-label={t('radar_refresh')}
+                        title={t('radar_refresh')}
+                        className="p-1 rounded-md text-white/65 hover:text-white disabled:opacity-50"
+                    >
+                        <RefreshCw
+                            className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                        />
+                    </button>
                 </div>
-            </button>
+            </div>
 
             {expanded && (
-                <div className="mt-3 space-y-4">
-                    {errorMsg && <p className="text-[11px] text-red-400">{errorMsg}</p>}
+                <div id={contentId} className="mt-3 space-y-4">
+                    {errorMsg && (
+                        <div
+                            role="alert"
+                            className="flex items-center justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-2 text-[11px] text-red-200"
+                        >
+                            <span>
+                                <strong className="font-medium">
+                                    {t('radar_error_title')}:
+                                </strong>{' '}
+                                {errorMsg}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => void load()}
+                                disabled={loading}
+                                className="shrink-0 rounded-md border border-red-400/40 px-2 py-0.5 text-[10px] font-medium text-red-100 hover:bg-red-500/20 disabled:opacity-50"
+                            >
+                                {t('radar_retry')}
+                            </button>
+                        </div>
+                    )}
+                    {showInitialLoading && (
+                        <p
+                            role="status"
+                            className="flex items-center gap-1.5 text-[11px] text-white/70"
+                        >
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                            {t('radar_loading')}
+                        </p>
+                    )}
                     {summary?.paused_by_undo && (
                         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
                             {t('radar_paused_by_undo_notice', {
@@ -154,61 +205,71 @@ export const RadarPanel: React.FC<RadarPanelProps> = ({ compact = false }) => {
                         </div>
                     )}
 
-                    <section className="space-y-2">
-                        <h4 className="text-[11px] font-mono uppercase tracking-wider text-white/60">
-                            {t('radar_section_action_required')}
-                        </h4>
-                        {actionRequired.length === 0 ? (
-                            <p className="text-[11px] text-white/40">{t('radar_action_empty')}</p>
-                        ) : (
-                            actionRequired.map((item) =>
-                                item.composite_plan && item.composite_plan.steps.length > 0 ? (
-                                    <CompositeActionCard
-                                        key={item.id}
-                                        item={item}
-                                        tenantId={tenantId}
-                                        sessionKey={sessionKey}
-                                        onResolved={handleResolved}
-                                    />
-                                ) : typeof item.proposal_id === 'number' ? (
-                                    <ProactiveActionCard
-                                        key={item.id}
-                                        card={toProposal(item)}
-                                        tenantId={tenantId}
-                                        sessionKey={sessionKey}
-                                        onResolved={(id) => handleResolved(id)}
-                                    />
+                    {showSections && (
+                        <>
+                            <section className="space-y-2">
+                                <h4 className="text-[11px] font-mono uppercase tracking-wider text-white/70">
+                                    {t('radar_section_action_required')}
+                                </h4>
+                                {actionRequired.length === 0 ? (
+                                    <p className="text-[11px] text-white/65">
+                                        {t('radar_action_empty')}
+                                    </p>
                                 ) : (
-                                    <div
-                                        key={item.id}
-                                        className="rounded-lg border border-white/10 bg-white/5 p-2.5 text-[11px] text-white/80"
-                                    >
-                                        {item.title}
-                                    </div>
-                                ),
-                            )
-                        )}
-                    </section>
+                                    actionRequired.map((item) =>
+                                        item.composite_plan &&
+                                        item.composite_plan.steps.length > 0 ? (
+                                            <CompositeActionCard
+                                                key={item.id}
+                                                item={item}
+                                                tenantId={tenantId}
+                                                sessionKey={sessionKey}
+                                                onResolved={handleResolved}
+                                            />
+                                        ) : typeof item.proposal_id === 'number' ? (
+                                            <ProactiveActionCard
+                                                key={item.id}
+                                                card={toProposal(item)}
+                                                tenantId={tenantId}
+                                                sessionKey={sessionKey}
+                                                onResolved={(id) => handleResolved(id)}
+                                            />
+                                        ) : (
+                                            <div
+                                                key={item.id}
+                                                className="rounded-lg border border-white/10 bg-white/5 p-2.5 text-[11px] text-white/80"
+                                            >
+                                                {item.title}
+                                            </div>
+                                        ),
+                                    )
+                                )}
+                            </section>
 
-                    <section className="space-y-2">
-                        <h4 className="text-[11px] font-mono uppercase tracking-wider text-white/60 flex items-center gap-1.5">
-                            <Activity className="w-3 h-3 text-emerald-400" />
-                            {t('radar_section_resolved')}
-                        </h4>
-                        <ResolvedByAegisList
-                            items={resolved}
-                            tenantId={tenantId}
-                            sessionKey={sessionKey}
-                            onUndone={() => void load()}
-                        />
-                    </section>
+                            <section className="space-y-2">
+                                <h4 className="text-[11px] font-mono uppercase tracking-wider text-white/70 flex items-center gap-1.5">
+                                    <Activity
+                                        className="w-3 h-3 text-emerald-400"
+                                        aria-hidden="true"
+                                    />
+                                    {t('radar_section_resolved')}
+                                </h4>
+                                <ResolvedByAegisList
+                                    items={resolved}
+                                    tenantId={tenantId}
+                                    sessionKey={sessionKey}
+                                    onUndone={() => void load()}
+                                />
+                            </section>
 
-                    <section className="space-y-2">
-                        <h4 className="text-[11px] font-mono uppercase tracking-wider text-white/60">
-                            {t('radar_section_ambient')}
-                        </h4>
-                        {data && <AmbientRadarList data={data.ambient_briefings} />}
-                    </section>
+                            <section className="space-y-2">
+                                <h4 className="text-[11px] font-mono uppercase tracking-wider text-white/70">
+                                    {t('radar_section_ambient')}
+                                </h4>
+                                {data && <AmbientRadarList data={data.ambient_briefings} />}
+                            </section>
+                        </>
+                    )}
                 </div>
             )}
         </div>

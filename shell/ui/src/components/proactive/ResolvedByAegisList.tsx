@@ -46,14 +46,14 @@ export const ResolvedByAegisList: React.FC<ResolvedByAegisListProps> = ({
 
     if (items.length === 0) {
         return (
-            <p className="text-[11px] text-white/40 text-center py-3">
+            <p className="text-[11px] text-white/65 text-center py-3">
                 {t('radar_resolved_empty')}
             </p>
         );
     }
 
     return (
-        <div className="space-y-2">
+        <div className="space-y-2" aria-busy={busyId !== null}>
             {items.map((item) => {
                 const canUndo = typeof item.undo_id === 'number' && item.undo_status === 'available';
                 return (
@@ -63,8 +63,13 @@ export const ResolvedByAegisList: React.FC<ResolvedByAegisListProps> = ({
                         className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-2 flex items-center justify-between gap-2"
                     >
                         <div className="min-w-0">
-                            <div className="text-[11px] text-white/85 truncate">{item.title}</div>
-                            <div className="text-[10px] font-mono text-white/40 uppercase mt-0.5">
+                            <div
+                                className="text-[11px] text-white/85 truncate"
+                                title={item.title}
+                            >
+                                {item.title}
+                            </div>
+                            <div className="text-[10px] font-mono text-white/65 uppercase mt-0.5">
                                 {item.kind}
                                 {item.updated_at ? ` · ${item.updated_at}` : ''}
                             </div>
@@ -73,20 +78,22 @@ export const ResolvedByAegisList: React.FC<ResolvedByAegisListProps> = ({
                             <button
                                 type="button"
                                 data-testid={`undo-btn-${item.id}`}
+                                aria-label={`${t('radar_undo')} ${item.title}`}
+                                aria-busy={busyId === item.id}
                                 disabled={busyId !== null}
                                 onClick={() => void undo(item)}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-200 text-[11px] font-medium shrink-0 disabled:opacity-50"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-200 text-[11px] font-medium shrink-0 disabled:opacity-60"
                             >
                                 {busyId === item.id ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                    <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
                                 ) : (
-                                    <RotateCcw className="w-3 h-3" />
+                                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
                                 )}
                                 {t('radar_undo')}
                             </button>
                         ) : (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-mono text-white/40 shrink-0">
-                                <CheckCircle2 className="w-3 h-3" />
+                            <span className="inline-flex items-center gap-1 text-[10px] font-mono text-white/65 shrink-0">
+                                <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
                                 {item.undo_status === 'undone'
                                     ? t('radar_undone')
                                     : item.undo_status === 'expired'
@@ -97,7 +104,11 @@ export const ResolvedByAegisList: React.FC<ResolvedByAegisListProps> = ({
                     </div>
                 );
             })}
-            {errorMsg && <p className="text-[11px] text-red-400">{errorMsg}</p>}
+            {errorMsg && (
+                <p role="alert" className="text-[11px] text-red-300">
+                    {errorMsg}
+                </p>
+            )}
         </div>
     );
 };

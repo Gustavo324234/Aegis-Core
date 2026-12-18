@@ -46,6 +46,7 @@ export const StandingOrdersPanel: React.FC<StandingOrdersPanelProps> = ({ onChan
         useShallow((s) => ({ tenantId: s.tenantId, sessionKey: s.sessionKey })),
     );
     const [orders, setOrders] = useState<RadarStandingOrder[]>([]);
+    const [loading, setLoading] = useState(false);
     const [busyId, setBusyId] = useState<number | string | null>(null);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -60,15 +61,21 @@ export const StandingOrdersPanel: React.FC<StandingOrdersPanelProps> = ({ onChan
 
     const load = useCallback(async () => {
         if (!tenantId || !sessionKey) return;
+        setLoading(true);
         try {
             const res = await fetch('/api/personal/proactive/standing-orders', {
                 headers: headers(),
             });
-            if (!res.ok) return;
+            if (!res.ok) {
+                throw new Error(`HTTP ${res.status}`);
+            }
             const data = await res.json();
             setOrders(Array.isArray(data.standing_orders) ? data.standing_orders : []);
-        } catch {
-            // Silent on network failure
+            setErrorMsg(null);
+        } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : 'Error');
+        } finally {
+            setLoading(false);
         }
     }, [tenantId, sessionKey, headers]);
 
@@ -145,9 +152,9 @@ export const StandingOrdersPanel: React.FC<StandingOrdersPanelProps> = ({ onChan
     };
 
     return (
-        <div className="space-y-3">
+        <div className="space-y-3" aria-busy={loading || busyId !== null}>
             <div className="flex items-center gap-1.5 text-xs font-medium text-white/80">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
                 {t('radar_standing_orders_title')}
             </div>
 
@@ -157,21 +164,31 @@ export const StandingOrdersPanel: React.FC<StandingOrdersPanelProps> = ({ onChan
                         key={template.trigger_kind}
                         type="button"
                         disabled={busyId !== null}
+                        aria-busy={busyId === template.trigger_kind}
                         onClick={() => void createFromTemplate(template)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-[11px] text-emerald-200 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-[11px] text-emerald-200 disabled:opacity-60"
                     >
                         {busyId === template.trigger_kind ? (
-                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
                         ) : (
-                            <Plus className="w-3 h-3" />
+                            <Plus className="w-3 h-3" aria-hidden="true" />
                         )}
                         {t(template.nameKey)}
                     </button>
                 ))}
             </div>
 
-            {orders.length === 0 ? (
-                <p className="text-[11px] text-white/40">{t('radar_standing_orders_empty')}</p>
+            {loading && orders.length === 0 ? (
+                <p role="status" className="flex items-center gap-1.5 text-[11px] text-white/70">
+                    <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                    {t('radar_standing_orders_loading')}
+                </p>
+            ) : orders.length === 0 ? (
+                !errorMsg && (
+                    <p className="text-[11px] text-white/65">
+                        {t('radar_standing_orders_empty')}
+                    </p>
+                )
             ) : (
                 <div className="space-y-2">
                     {orders.map((order) => (
@@ -181,8 +198,13 @@ export const StandingOrdersPanel: React.FC<StandingOrdersPanelProps> = ({ onChan
                             className="rounded-lg border border-white/10 bg-black/30 px-2.5 py-2 flex items-center justify-between gap-2"
                         >
                             <div className="min-w-0">
-                                <div className="text-[11px] text-white/85 truncate">{order.name}</div>
-                                <div className="text-[10px] font-mono text-white/40 mt-0.5">
+                                <div
+                                    className="text-[11px] text-white/85 truncate"
+                                    title={order.name}
+                                >
+                                    {order.name}
+                                </div>
+                                <div className="text-[10px] font-mono text-white/65 mt-0.5">
                                     {t(TRIGGER_LABEL_KEYS[order.trigger_kind] || order.trigger_kind)}
                                     {order.paused_reason ? ` · ${t('radar_order_paused')}` : ''}
                                 </div>
@@ -193,12 +215,13 @@ export const StandingOrdersPanel: React.FC<StandingOrdersPanelProps> = ({ onChan
                                     role="switch"
                                     aria-checked={order.enabled}
                                     aria-label={`${t('radar_order_toggle')} ${order.name}`}
+                                    aria-busy={busyId === order.id}
                                     disabled={busyId !== null}
                                     onClick={() => void toggleOrder(order)}
-                                    className={`px-2 py-1 rounded-lg text-[10px] font-medium border transition-colors disabled:opacity-50 ${
+                                    className={`px-2 py-1 rounded-lg text-[10px] font-medium border transition-colors disabled:opacity-60 ${
                                         order.enabled
                                             ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200'
-                                            : 'bg-white/5 border-white/15 text-white/55'
+                                            : 'bg-white/5 border-white/15 text-white/70'
                                     }`}
                                 >
                                     {order.enabled ? t('proactive_enabled') : t('proactive_disabled')}
@@ -206,18 +229,23 @@ export const StandingOrdersPanel: React.FC<StandingOrdersPanelProps> = ({ onChan
                                 <button
                                     type="button"
                                     aria-label={`${t('radar_order_delete')} ${order.name}`}
+                                    title={`${t('radar_order_delete')} ${order.name}`}
                                     disabled={busyId !== null}
                                     onClick={() => void deleteOrder(order)}
-                                    className="p-1 rounded-lg text-white/35 hover:text-red-400 hover:bg-red-500/10 transition-colors disabled:opacity-50"
+                                    className="p-1 rounded-lg text-white/65 hover:text-red-300 hover:bg-red-500/10 transition-colors disabled:opacity-60"
                                 >
-                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                                 </button>
                             </div>
                         </div>
                     ))}
                 </div>
             )}
-            {errorMsg && <p className="text-[11px] text-red-400">{errorMsg}</p>}
+            {errorMsg && (
+                <p role="alert" className="text-[11px] text-red-300">
+                    {errorMsg}
+                </p>
+            )}
         </div>
     );
 };
