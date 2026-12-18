@@ -482,6 +482,60 @@ async fn test_execute_command_configurable_timeout() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn test_execute_command_rejects_shell_operators_and_non_allowlisted() -> anyhow::Result<()> {
+    let pm = Arc::new(RwLock::new(PluginManager::new()?));
+    let hal = CognitiveHAL::new(pm)?;
+    let pcb = PCB::new("test_tenant".into(), 5, "hola".into());
+
+    let call = |command: &str| ToolCallRecord {
+        id: "call-sec".to_string(),
+        type_: "function".to_string(),
+        function: FunctionCallRecord {
+            name: "execute_command".to_string(),
+            arguments: serde_json::json!({ "command": command }).to_string(),
+        },
+    };
+
+    let chained = hal
+        .execute_tool_call_internal(&call("echo ok && whoami"), "agent", &pcb)
+        .await;
+    assert!(
+        chained.contains("forbidden_shell_operator"),
+        "chained command was: {}",
+        chained
+    );
+
+    let redirected = hal
+        .execute_tool_call_internal(&call("echo ok > out.txt"), "agent", &pcb)
+        .await;
+    assert!(
+        redirected.contains("forbidden_shell_operator"),
+        "redirected command was: {}",
+        redirected
+    );
+
+    let sudo = hal
+        .execute_tool_call_internal(&call("sudo apt-get install -y git"), "agent", &pcb)
+        .await;
+    assert!(
+        sudo.contains("command_not_allowed"),
+        "sudo command was: {}",
+        sudo
+    );
+
+    let traversal = hal
+        .execute_tool_call_internal(&call("cat ../secret.txt"), "agent", &pcb)
+        .await;
+    assert!(
+        traversal.contains("path_traversal_not_allowed"),
+        "traversal command was: {}",
+        traversal
+    );
+
+    Ok(())
+}
+
 #[test]
 fn test_chat_agent_guard_helpers() {
     // 1. Assistant claims delegation

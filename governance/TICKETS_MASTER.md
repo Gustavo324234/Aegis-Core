@@ -34,6 +34,7 @@
 | EPIC 68 | Modularización Quirúrgica y Salud del Código | ✅ Completa | 100% (7/7 Done) |
 | EPIC 69 | Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First) | 🚧 En Curso | 89% (8/9) |
 | EPIC 70 | Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad | ✅ Completa | 100% (5/5 Done — PR #410) |
+| EPIC 71 | Inferencia Local/Híbrida y Modo Gratuito sin Publicidad | 🚧 En Curso | 8% (1/12 Done — CORE-496) |
 
 ## EPIC 49 — Cognitive Loop
 
@@ -454,6 +455,23 @@
 | CORE-471 | feat | Autonomía delegada (*Standing Orders* Nivel 3 con `Undo`), entrega escalonada (Ambiental / Contextual / Push) y aprendizaje de utilidad | ✅ Done | Alta | Kernel Engineer + AI Architect |
 | CORE-472 | feat | Experiencia UI y Móvil "Radar de Aegis": tarjetas compuestas de 1 clic, timeline de auto-ejecuciones con `[Deshacer]` y *Standing Orders* | ✅ Done | Media | Shell Engineer + Kernel Engineer |
 | CORE-477 | fix | N+1 del undo de Radar y observabilidad básica | ✅ Done | Alta | Backend Engineer |
+
+## EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad
+
+| ID | Tipo | Título | Estado | Prioridad | Asignado a |
+|---|---|---|---|---|---|
+| CORE-490 | feat | Política de ruteo híbrido local-cloud con fallback automático | 📥 Todo | Alta | Kernel Engineer + AI Architect |
+| CORE-491 | feat | Catálogo y sync de modelos locales/Ollama con metadata operativa | 📥 Todo | Media | Kernel Engineer |
+| CORE-492 | feat | BYOK de proveedores gratuitos por tenant (sin pool global) | 📥 Todo | Media | Kernel Engineer + Shell Engineer |
+| CORE-493 | feat | UX de modos de inferencia y degradación transparente | 📥 Todo | Media | Shell Engineer |
+| CORE-494 | feat | Compactación determinista de contexto y presupuesto real de tokens | 📥 Todo | Alta | Kernel Engineer |
+| CORE-495 | fix | Guardas anti-bucle y límites de ejecución del agent loop | 📥 Todo | Alta | Kernel Engineer |
+| CORE-496 | fix | Ejecutor de comandos unificado y seguro (sin shell interpolation) | ✅ Done | Crítica | Kernel Engineer |
+| CORE-497 | test | Suite de evaluación de agentes para CI (calidad de coding) | 📥 Todo | Alta | QA Engineer + Kernel Engineer |
+| CORE-498 | fix | Contrato de capacidades de modelo/tool y cierre de fallback 429 | 📥 Todo | Alta | Kernel Engineer + AI Architect |
+| CORE-499 | fix | Redacción centralizada de secretos y hardening de configuración sensible | 📥 Todo | Alta | Kernel Engineer |
+| CORE-500 | feat | Aislamiento de agentes en worktrees con propiedad de archivos | 📥 Todo | Media | Kernel Engineer |
+| CORE-501 | chore | Reconciliación de docs/prompts/tickets de orquestación y runtime | 📥 Todo | Media | AI Architect + Governance |
 
 ## Governance & Tooling
 

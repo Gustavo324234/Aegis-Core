@@ -64,6 +64,7 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - **Governance reconciliation (PR #412)**: updated `TICKETS_MASTER.md`, ticket states and this changelog for EPIC 62–70 before the modularization and QA batch.
 
 ### Fixed
+- **CORE-496 — Unified safe command executor (no shell interpolation)**: added `ank_core::executor::command` with argv allowlist, shell-operator/metacharacter rejection, `..` blocking, workspace-confined cwd, real timeout with child kill, UTF-8-safe 8KB output truncation and safe builtins (`echo`/`pwd`/`ls`/`cat`/`head`/`tail`). `execute_command`, `TerminalExecutor` and `Syscall::Exec` now use this single path; privileged `apt-get`/`sudo` auto-install was removed from the agent loop. Tool description and specialist prompt now match the real 300s (`AEGIS_COMMAND_TIMEOUT`) timeout and 8KB truncation; tests cover allowlist, metacharacters, timeout and truncation.
 - **CORE-477 — Radar undo N+1 removed + observability**: the Radar endpoint now loads undo entries in one batch (`get_undo_entries`) instead of one query per opportunity, and logs `latency_ms` plus section counts on success (and error context on failure) without tenant ids or payloads.
 - **ReAct Multi-Provider Failover & Empty Stream Recovery (`chal/mod.rs`, `router/mod.rs`)**:
   - Added `CognitiveRouter::decide_excluding` bypassing sticky model cache to cycle up to 3 provider/model hops across primary request errors, mid-stream failures, and post-tool empty completions (`stream_was_empty`), plus provider-aware tool re-serialization in `execute_agent_loop`.

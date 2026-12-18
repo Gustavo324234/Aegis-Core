@@ -1,6 +1,9 @@
+use crate::executor::command::{
+    run_command, validate_argv, CommandError, DEFAULT_MAX_OUTPUT_BYTES,
+};
 use serde::Serialize;
 use std::path::PathBuf;
-use tokio::io::AsyncBufReadExt;
+use std::time::Duration;
 use tokio::sync::mpsc;
 
 #[derive(Debug, Clone, Serialize)]
@@ -33,115 +36,26 @@ impl TerminalExecutor {
         }
     }
 
-    /// Ejecuta el comando y streama output via `tx`. Retorna exit code.
+    /// CORE-496: ejecuta en el camino seguro compartido (argv, sin shell).
+    /// Retorna el exit code y envía las líneas de salida por `tx`.
     pub async fn exec(
         &self,
         command: &str,
         args: &[&str],
         tx: mpsc::Sender<TerminalLine>,
     ) -> anyhow::Result<i32> {
-        self.validate_command(command, args)?;
+        let mut argv = vec![command.to_string()];
+        argv.extend(args.iter().map(|a| a.to_string()));
 
-        let mut child = tokio::process::Command::new(command)
-            .args(args)
-            .current_dir(&self.project_root)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()?;
-
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("Failed to capture stdout"))?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("Failed to capture stderr"))?;
-
-        let tx_out = tx.clone();
-        let tx_err = tx.clone();
-
-        let stdout_task = tokio::spawn(async move {
-            let mut lines = tokio::io::BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let msg = TerminalLine {
-                    kind: LineKind::Stdout,
-                    content: line,
-                    timestamp: chrono::Utc::now(),
-                };
-                if tx_out.send(msg).await.is_err() {
-                    break;
-                }
+        let allowed: Vec<&str> = self.allowed_commands.iter().map(String::as_str).collect();
+        validate_argv(&argv, &allowed).map_err(|e| match e {
+            CommandError::ProgramNotAllowed(p) => {
+                anyhow::anyhow!("Command '{}' is not in the terminal allowlist", p)
             }
-        });
+            other => anyhow::anyhow!("{}", other),
+        })?;
 
-        let stderr_task = tokio::spawn(async move {
-            let mut lines = tokio::io::BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let msg = TerminalLine {
-                    kind: LineKind::Stderr,
-                    content: line,
-                    timestamp: chrono::Utc::now(),
-                };
-                if tx_err.send(msg).await.is_err() {
-                    break;
-                }
-            }
-        });
-
-        let timeout = tokio::time::Duration::from_secs(self.timeout_secs);
-        let result = tokio::time::timeout(timeout, child.wait()).await;
-
-        match result {
-            Ok(Ok(status)) => {
-                let _ = stdout_task.await;
-                let _ = stderr_task.await;
-                Ok(status.code().unwrap_or(-1))
-            }
-            Ok(Err(e)) => Err(anyhow::anyhow!("Process wait error: {}", e)),
-            Err(_) => {
-                let _ = tx
-                    .send(TerminalLine {
-                        kind: LineKind::System,
-                        content: format!("Command timed out after {} seconds", self.timeout_secs),
-                        timestamp: chrono::Utc::now(),
-                    })
-                    .await;
-                stdout_task.abort();
-                stderr_task.abort();
-                Err(anyhow::anyhow!(
-                    "Command timed out after {} seconds",
-                    self.timeout_secs
-                ))
-            }
-        }
-    }
-
-    fn validate_command(&self, command: &str, args: &[&str]) -> anyhow::Result<()> {
-        let binary = command.split_whitespace().next().unwrap_or("");
-
-        if !self.allowed_commands.iter().any(|a| a == binary) {
-            anyhow::bail!("Command '{}' not in terminal allowlist", binary);
-        }
-
-        let full_cmd = std::iter::once(command)
-            .chain(args.iter().copied())
-            .collect::<Vec<_>>()
-            .join(" ");
-
-        for forbidden in &["&&", "||", ";", "|", "$(", "`"] {
-            if full_cmd.contains(forbidden) {
-                anyhow::bail!("Forbidden shell operator '{}' in command", forbidden);
-            }
-        }
-
-        for arg in args {
-            if arg.contains("../") {
-                anyhow::bail!("Path traversal '../' forbidden in arguments");
-            }
-        }
-
-        if binary == "git" {
+        if command == "git" {
             let allowed_git_subcmds = [
                 "status", "log", "diff", "branch", "checkout", "add", "commit", "push", "pull",
                 "fetch",
@@ -153,6 +67,83 @@ impl TerminalExecutor {
             }
         }
 
-        Ok(())
+        let output = match run_command(
+            &argv,
+            &self.project_root,
+            &self.project_root,
+            &allowed,
+            Duration::from_secs(self.timeout_secs),
+            DEFAULT_MAX_OUTPUT_BYTES,
+            &[],
+        )
+        .await
+        {
+            Ok(output) => output,
+            Err(CommandError::Timeout(secs)) => {
+                let _ = tx
+                    .send(TerminalLine {
+                        kind: LineKind::System,
+                        content: format!("Command timed out after {} seconds", secs),
+                        timestamp: chrono::Utc::now(),
+                    })
+                    .await;
+                anyhow::bail!("Command timed out after {} seconds", secs);
+            }
+            Err(e) => return Err(anyhow::anyhow!("{}", e)),
+        };
+
+        for line in output.stdout.lines() {
+            let _ = tx
+                .send(TerminalLine {
+                    kind: LineKind::Stdout,
+                    content: line.to_string(),
+                    timestamp: chrono::Utc::now(),
+                })
+                .await;
+        }
+        for line in output.stderr.lines() {
+            let _ = tx
+                .send(TerminalLine {
+                    kind: LineKind::Stderr,
+                    content: line.to_string(),
+                    timestamp: chrono::Utc::now(),
+                })
+                .await;
+        }
+        Ok(output.exit_code)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn terminal_executor_rejects_shell_and_uses_allowlist() {
+        let root = std::env::temp_dir().join(format!("aegis-term-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).expect("temp dir");
+        let executor = TerminalExecutor::new(root.clone(), vec!["echo".to_string()]);
+        let (tx, mut rx) = mpsc::channel(8);
+
+        let err = executor
+            .exec("echo", &["hi;rm"], tx.clone())
+            .await
+            .expect_err("metacharacters must be rejected");
+        assert!(err.to_string().contains("shell operator"));
+
+        let err = executor
+            .exec("sudo", &["id"], tx.clone())
+            .await
+            .expect_err("non-allowlisted program must be rejected");
+        assert!(err.to_string().contains("not in the terminal allowlist"));
+
+        let code = executor
+            .exec("echo", &["terminal_ok"], tx)
+            .await
+            .expect("echo should run");
+        assert_eq!(code, 0);
+        let line = rx.recv().await.expect("stdout line");
+        assert!(line.content.contains("terminal_ok"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
