@@ -331,6 +331,7 @@
 | CORE-404 | perf | Optimización Frontend (`shell/ui`: selectores `useAegisStore`, `React.lazy()`, optimización de SVGs y `apiClient.ts`) | ✅ Done | Media | Shell Engineer |
 | CORE-405 | refactor | Modularización de God Files (`chal/mod.rs`, `useAegisStore.ts`, `ModulesAppHub.tsx`, `VideoStudioPanel.tsx`, scripts Python externos) | ✅ Done | Media | Kernel Engineer + Shell Engineer |
 | CORE-406 | chore | Tests UI (Vitest), CI Extendido (`app/`, bridges, `update.ps1`, `sync_tickets_master.py`) y Actualización/Protección de OpenAPI (`/api/docs`) | ✅ Done | Media | Shell Engineer + DevOps Engineer |
+| CORE-473 | feat | Cabeceras de seguridad en la UI servida por ank-http | ✅ Done | Alta | Kernel Engineer |
 
 ## EPIC 62 — Cognitive Efficiency, Adaptive Intelligence & 2026 Model Matrix
 

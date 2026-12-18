@@ -116,9 +116,7 @@ pub async fn spa_handler(State(state): State<AppState>, uri: Uri, req: Request<B
     if index_path.exists() {
         let index_req = match Request::builder().uri("/index.html").body(Body::empty()) {
             Ok(r) => r,
-            Err(e) => {
-                return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
-            }
+            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
         };
         match ServeDir::new(&dist_path).oneshot(index_req).await {
             Ok(mut res) => {
@@ -136,65 +134,65 @@ pub async fn spa_handler(State(state): State<AppState>, uri: Uri, req: Request<B
 
 #[cfg(test)]
 mod tests {
-        use super::*;
-        use axum::{body::Body, http::Request};
+    use super::*;
+    use axum::{body::Body, http::Request};
 
-        #[test]
-        fn security_headers_present_on_http() {
-            let mut res = StatusCode::OK.into_response();
-            apply_security_headers(&mut res, false);
-            assert_eq!(
-                res.headers()
-                    .get("x-frame-options")
-                    .and_then(|v| v.to_str().ok()),
-                Some("DENY")
-            );
-            assert_eq!(
-                res.headers()
-                    .get("x-content-type-options")
-                    .and_then(|v| v.to_str().ok()),
-                Some("nosniff")
-            );
-            let csp = res
-                .headers()
-                .get("content-security-policy")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or_default();
-            assert!(csp.contains("default-src 'self'"));
-            assert!(res.headers().get("strict-transport-security").is_none());
-        }
-
-        #[test]
-        fn hsts_only_on_https() {
-            let mut res = StatusCode::OK.into_response();
-            apply_security_headers(&mut res, true);
-            let hsts = res
-                .headers()
-                .get("strict-transport-security")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or_default();
-            assert!(hsts.contains("max-age=31536000"));
-        }
-
-        #[test]
-        fn https_detection_uses_forwarded_proto_and_scheme() {
-            let req = Request::builder()
-                .uri("http://example.com/")
-                .header("x-forwarded-proto", "https")
-                .body(Body::empty())
-                .unwrap();
-            assert!(is_https_request(&req));
-
-            let req = Request::builder()
-                .uri("https://example.com/")
-                .body(Body::empty())
-                .unwrap();
-            assert!(is_https_request(&req));
-
-            let req = Request::builder()
-                .uri("http://example.com/")
-                .body(Body::empty())
-                .unwrap();
-            assert!(!is_https_request(&req));
-        }
+    #[test]
+    fn security_headers_present_on_http() {
+        let mut res = StatusCode::OK.into_response();
+        apply_security_headers(&mut res, false);
+        assert_eq!(
+            res.headers()
+                .get("x-frame-options")
+                .and_then(|v| v.to_str().ok()),
+            Some("DENY")
+        );
+        assert_eq!(
+            res.headers()
+                .get("x-content-type-options")
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        let csp = res
+            .headers()
+            .get("content-security-policy")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        assert!(csp.contains("default-src 'self'"));
+        assert!(res.headers().get("strict-transport-security").is_none());
     }
+
+    #[test]
+    fn hsts_only_on_https() {
+        let mut res = StatusCode::OK.into_response();
+        apply_security_headers(&mut res, true);
+        let hsts = res
+            .headers()
+            .get("strict-transport-security")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        assert!(hsts.contains("max-age=31536000"));
+    }
+
+    #[test]
+    fn https_detection_uses_forwarded_proto_and_scheme() {
+        let req = Request::builder()
+            .uri("http://example.com/")
+            .header("x-forwarded-proto", "https")
+            .body(Body::empty())
+            .unwrap();
+        assert!(is_https_request(&req));
+
+        let req = Request::builder()
+            .uri("https://example.com/")
+            .body(Body::empty())
+            .unwrap();
+        assert!(is_https_request(&req));
+
+        let req = Request::builder()
+            .uri("http://example.com/")
+            .body(Body::empty())
+            .unwrap();
+        assert!(!is_https_request(&req));
+    }
+}
