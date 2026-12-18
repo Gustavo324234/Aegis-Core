@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.39.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.38.0...shell-ui-v1.39.0) (2026-12-18)
+
+
+### Features
+
+* **core:** EPIC 70 anticipatory proactivity and outbox resilience (CORE-469..472) ([#410](https://github.com/Gustavo324234/Aegis-Core/issues/410)) ([8ef470e](https://github.com/Gustavo324234/Aegis-Core/commit/8ef470e16c9712aec8f7d6749856d199909004d2))
+
 ## [1.38.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.37.0...shell-ui-v1.38.0) (2026-12-04)
 
 
