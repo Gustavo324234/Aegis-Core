@@ -307,6 +307,7 @@ pub(super) async fn get_anticipatory_radar(
     auth: CitadelAuthenticated,
 ) -> Result<Json<Value>, AegisHttpError> {
     let now = chrono::Utc::now();
+    let radar_start = std::time::Instant::now();
     let (
         opportunities,
         open_loops,
@@ -321,6 +322,21 @@ pub(super) async fn get_anticipatory_radar(
         let open_loops = db.list_open_loops(100)?;
         let orders = db.list_standing_orders(true)?;
         let settings = db.get_anticipatory_settings()?;
+
+        // Carga en lote las entradas de undo (evita N+1).
+        let undo_ids: Vec<i64> = opportunities
+            .iter()
+            .filter(|opp| matches!(radar_status(opp), "auto_executed" | "executed"))
+            .filter_map(|opp| opp.get("undo_id").and_then(|value| value.as_i64()))
+            .collect();
+        let undo_entries = db.get_undo_entries(&undo_ids)?;
+        let mut undo_by_id: std::collections::HashMap<i64, Value> =
+            std::collections::HashMap::new();
+        for entry in undo_entries {
+            if let Some(id) = entry.get("id").and_then(|value| value.as_i64()) {
+                undo_by_id.insert(id, entry);
+            }
+        }
 
         let mut action_required: Vec<Value> = Vec::new();
         let mut resolved: Vec<Value> = Vec::new();
@@ -344,8 +360,8 @@ pub(super) async fn get_anticipatory_radar(
                 let undo = opp
                     .get("undo_id")
                     .and_then(|value| value.as_i64())
-                    .and_then(|id| db.get_undo_entry(id).ok().flatten());
-                resolved.push(radar_resolved_item(opp, undo.as_ref()));
+                    .and_then(|id| undo_by_id.get(&id));
+                resolved.push(radar_resolved_item(opp, undo));
             }
 
             let ambient_tier = tier == "ambient_radar";
@@ -380,7 +396,20 @@ pub(super) async fn get_anticipatory_radar(
         ))
     })
     .await
-    .map_err(|e| AegisHttpError::Kernel(e.to_string()))?;
+    .map_err(|e| {
+        tracing::warn!(target = "aegis_radar", error = %e, "radar generation failed");
+        AegisHttpError::Kernel(e.to_string())
+    })?;
+
+    tracing::info!(
+        target = "aegis_radar",
+        latency_ms = radar_start.elapsed().as_millis() as u64,
+        action_required = action_required.len(),
+        resolved = resolved.len(),
+        briefings = briefings.len(),
+        watching = watching.len(),
+        "radar generated"
+    );
 
     let summary = standing_orders_summary(&orders);
     Ok(Json(json!({

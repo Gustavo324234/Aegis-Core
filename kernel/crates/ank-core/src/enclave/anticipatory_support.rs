@@ -111,6 +111,31 @@ impl TenantDB {
         }
     }
 
+    /// Carga varias entradas de undo en una sola consulta (evita N+1).
+    pub fn get_undo_entries(&self, ids: &[i64]) -> Result<Vec<Value>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT id, opportunity_id, action_kind, target_table, target_record_id,
+                    reverse_op_json, status, expires_at, created_at
+             FROM proactive_undo_log WHERE id IN ({})",
+            placeholders
+        );
+        let mut stmt = self.connection.prepare(&sql)?;
+        let params: Vec<rusqlite::types::Value> = ids
+            .iter()
+            .map(|id| rusqlite::types::Value::Integer(*id))
+            .collect();
+        let rows = stmt.query_map(rusqlite::params_from_iter(params), undo_from_row)?;
+        let mut results = Vec::new();
+        for row in rows {
+            results.push(row?);
+        }
+        Ok(results)
+    }
+
     pub fn mark_undo_status(&self, id: i64, status: &str, _now: DateTime<Utc>) -> Result<bool> {
         let status = status.trim();
         if !UNDO_STATUSES.contains(&status) {
