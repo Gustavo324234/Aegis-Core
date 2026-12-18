@@ -3,7 +3,7 @@
 **Tipo:** fix
 **Prioridad:** Crítica
 **Épica:** Governance & Tooling
-**Estado:** 🚧 In Progress
+**Estado:** ✅ Done
 **Asignado a:** Kernel Engineer
 
 ---
@@ -43,7 +43,12 @@ Actualiza 37 paquetes de la familia wasmtime/cranelift de `36.0.23` a
 - [x] `cargo deny --all-features check` → `advisories ok, bans ok, licenses ok, sources ok`.
 - [x] Ninguna de las 9 advisories aparece como `error[vulnerability]`.
 - [x] `Cargo.lock` solo modifica la familia wasmtime/cranelift.
-- [ ] Run de CI en verde tras el push.
+- [x] Run de CI en verde tras el push.
+
+## Reconciliación (2026-12-18)
+
+- `Cargo.lock` en `main` fija `wasmtime 36.0.24`.
+- El CI de `main` y el del PR #410 pasan `cargo-deny` sin advisories de wasmtime.
 
 ## Verification
 

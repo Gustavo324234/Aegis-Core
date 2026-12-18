@@ -1,7 +1,7 @@
 # CORE-467: Identificador global único de nodo (`node_id`) en Aegis Connect desacoplado del tenant local
 
 - **Tipo:** feat
-- **Estado:** 📝 Pending
+- **Estado:** 📥 Todo
 - **Prioridad:** Alta
 - **Épica:** EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)
 - **Asignado a:** Kernel Engineer + Shell Engineer
@@ -46,6 +46,11 @@ La solución es **desacoplar el identificador público único del nodo (`node_id
 - [ ] Tests unitarios actualizados en `aegis-connect-relay`, `ank-core::tunnel`, `ank-http::routes::status` y `app/tests/`.
 
 ---
+
+## Reconciliación (2026-12-18)
+
+- El commit `60913b9` tiene el texto `(CORE-467)` en el mensaje, pero no implementa `node_id`: no hay `node_id` en `aegis-connect-relay`, `ank-core::tunnel`, `ank-http::routes::status`, `ConnectionQR` ni `login.tsx` de la app.
+- El ticket queda en `📥 Todo`. Ningún criterio de aceptación está cumplido.
 
 ## Verification
 

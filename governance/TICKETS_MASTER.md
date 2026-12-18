@@ -27,13 +27,13 @@
 | EPIC 61 | Sandbox Promotion, Security Hardening & SRE Maturation | ✅ Completa | 100% (13/13) |
 | EPIC 62 | Cognitive Efficiency, Adaptive Intelligence & 2026 Model Matrix | ✅ Completa | 100% (5/5) |
 | EPIC 63 | Hands-Free Voice Biometrics, Dynamic Wake-Word & Native Assistant | ✅ Completa | 100% (6/6) |
-| EPIC 64 | Directorio de Personas y Memoria Relacional | 🚧 En Curso | 50% (0/1 Done — código en main PR #392, pendiente QA en vivo) |
-| EPIC 65 | Cierre de QA del Sandbox y App Móvil | 🚧 En Curso | 25% (3/12 Done — código en main PRs #392/#395, pendiente QA celular/UAC) |
+| EPIC 64 | Directorio de Personas y Memoria Relacional | 🚧 En Curso | 0% (0/1 Done — código en main PR #392, pendiente QA en vivo) |
+| EPIC 65 | Cierre de QA del Sandbox y App Móvil | 🚧 En Curso | 33% (4/12 Done — código en main PRs #392/#395, CORE-424 cerrado; pendiente QA celular/UAC) |
 | EPIC 66 | Multimodalidad (Visión), Modelos Potentes, OAuth Unificado y Resiliencia de Supervisores | ✅ Completa | 100% (6/6 — PR #397) |
 | EPIC 67 | Asistente Personal 24/7, Motor Proactivo Multicanal, Navegador Integrado y Paneles Vivos | ✅ Completa | 100% (11/11 — PRs #399, #401, #403) |
 | EPIC 68 | Modularización Quirúrgica y Salud del Código | ✅ Completa | 100% (6/6 Done) |
 | EPIC 69 | Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First) | 🚧 En Curso | 78% (7/9) |
-| EPIC 70 | Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad | 🚧 En Curso | 20% (1/5) |
+| EPIC 70 | Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad | ✅ Completa | 100% (5/5 Done — PR #410) |
 
 ## EPIC 49 — Cognitive Loop
 
@@ -366,7 +366,7 @@
 | CORE-421 | fix | Historial de chat completo en el bucle conversacional (QA-1) | 🚧 In Progress | Alta | Kernel Engineer |
 | CORE-422 | fix | Fallback con capacidad de herramientas tras HTTP 429 (QA-2) | 🚧 In Progress | Alta | Kernel Engineer + AI Architect |
 | CORE-423 | feat | Atajo kernel de agradecimientos sin consumo de tokens (QA-5) | 🚧 In Progress | Media | Kernel Engineer + Shell Engineer |
-| CORE-424 | fix | Acceso remoto real desde la app / Aegis Connect (QA-10) | 🚧 In Progress | Alta | Kernel Engineer + Shell Engineer + DevOps |
+| CORE-424 | fix | Acceso remoto real desde la app / Aegis Connect (QA-10) | ✅ Done | Alta | Kernel Engineer + Shell Engineer + DevOps |
 | CORE-425 | fix | APK Android con HTTP claro habilitado y errores de login accionables (QA-13) | 🚧 In Progress | Crítica | Shell Engineer + DevOps |
 | CORE-426 | chore | Regla de Firewall de Windows para el sandbox LAN (QA-11) | 🚧 In Progress | Alta | DevOps + Usuario (aprobación UAC) |
 | CORE-427 | fix | Cierre de QA en vivo del sandbox — prompt, owner keys, agradecimientos y accesos de cuenta/app (QA-3, QA-4, QA-6, QA-7, QA-8, QA-9) | ✅ Done | Alta | Kernel Engineer + Shell Engineer |
@@ -426,7 +426,7 @@
 | CORE-464 | feat | OAuth móvil unificado sobre HTTPS: bounce stateless `/oauth/callback/:provider` en el relay + PKCE `ank-server` | ✅ Done | Alta | Kernel Engineer + Shell Engineer |
 | CORE-465 | feat | App móvil offline-first (`expo-sqlite`): cola delta FIFO y sync incremental idempotente en `ank-http` | ✅ Done | Crítica | Shell Engineer + Kernel Engineer |
 | CORE-466 | test | Suite QA E2E "Fuera de Casa", telemetría de túnel/sync, docs y reconciliación de `CORE-424`/`CORE-425` | 🚧 In Progress | Alta | Kernel Engineer + Shell Engineer + DevOps |
-| CORE-467 | feat | Identificador global único de nodo (`node_id`) en Aegis Connect desacoplado del tenant local | 📝 Pending | Alta | Kernel Engineer + Shell Engineer |
+| CORE-467 | feat | Identificador global único de nodo (`node_id`) en Aegis Connect desacoplado del tenant local | 📥 Todo | Alta | Kernel Engineer + Shell Engineer |
 
 ## EPIC 70 — Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad
 
@@ -445,9 +445,9 @@
 | CORE-313 | chore | Reconciliación completa de TICKETS_MASTER + script anti-drift | ✅ Done | Media | DevOps + Arquitecto IA |
 | CORE-418 | feat | Sandbox Auto-Sync, Telemetría de Errores UI→Disco y Diagnóstico Integrado | ✅ Done | Alta | Kernel Engineer + Shell Engineer + DevOps |
 | CORE-419 | feat | Cuenta Owner Unificada, Bootstrap Local Cero-Token, CHAL Guard y Cierre QA Sandbox | ✅ Done | Crítica | Kernel Engineer + Shell Engineer + DevOps |
-| CORE-457 | fix | Installer: resolución real del canal stable y `latest` de GitHub | 🚧 In Progress | Crítica | DevOps Engineer |
-| CORE-458 | fix | Actualizar wasmtime 36.0.23 → 36.0.24 (RUSTSEC-2026-06xx) | 🚧 In Progress | Crítica | Kernel Engineer |
-| CORE-459 | fix | Linux x86_64 compilado contra un baseline de glibc compatible | 🚧 In Progress | Crítica | DevOps Engineer |
+| CORE-457 | fix | Installer: resolución real del canal stable y `latest` de GitHub | ✅ Done | Crítica | DevOps Engineer |
+| CORE-458 | fix | Actualizar wasmtime 36.0.23 → 36.0.24 (RUSTSEC-2026-06xx) | ✅ Done | Crítica | Kernel Engineer |
+| CORE-459 | fix | Linux x86_64 compilado contra un baseline de glibc compatible | ✅ Done | Crítica | DevOps Engineer |
 
 ---
 
