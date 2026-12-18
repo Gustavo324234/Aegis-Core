@@ -24,7 +24,7 @@
 | EPIC 58 | Personal Assistant Experience, Zero-Friction UX & Community Onboarding | ✅ Completa | 100% |
 | EPIC 59 | Antigravity SDK Delegation, Bidirectional IDE Bridge & Natural Voice/Identity Studio | ✅ Completa | 100% |
 | EPIC 60 | Real-World Channels (WhatsApp & Google Calendar), Chat UX & ReAct Resilience | ✅ Completa | 100% |
-| EPIC 61 | Sandbox Promotion, Security Hardening & SRE Maturation | ✅ Completa | 100% (13/13) |
+| EPIC 61 | Sandbox Promotion, Security Hardening & SRE Maturation | ✅ Completa | 100% (14/14) |
 | EPIC 62 | Cognitive Efficiency, Adaptive Intelligence & 2026 Model Matrix | ✅ Completa | 100% (5/5) |
 | EPIC 63 | Hands-Free Voice Biometrics, Dynamic Wake-Word & Native Assistant | ✅ Completa | 100% (6/6) |
 | EPIC 64 | Directorio de Personas y Memoria Relacional | 🚧 En Curso | 0% (0/1 Done — código en main PR #392, pendiente QA en vivo) |
