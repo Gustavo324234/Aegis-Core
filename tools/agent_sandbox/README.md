@@ -95,6 +95,36 @@ carries a schema version and a SHA-256 checksum of its payload; `verify` rejects
 files. A restore always writes a safety backup first. Fields absent from a backup (such as
 `chat_history` when using the default) are left untouched in the live memory file.
 
+### TenantDB snapshot (SQLCipher, CORE-430)
+
+Use `--include-tenant-db` to also include the real tenant database from
+`server_data/users/<tenant>/memory.db` (and its `-wal` if present):
+
+```bash
+# Snapshot of JSON memory + all tenants (SQLCipher) in one file
+python tools/agent_sandbox/memory_backup.py backup --include-tenant-db
+
+# Only one tenant
+python tools/agent_sandbox/memory_backup.py backup --include-tenant-db --tenant tavo
+
+# Verify checksums and preview a full restore (JSON + TenantDB) without writing
+python tools/agent_sandbox/memory_backup.py verify <backup-id>
+python tools/agent_sandbox/memory_backup.py restore <backup-id> --dry-run
+
+# Full restore: JSON memory + TenantDB files (replace mode only)
+python tools/agent_sandbox/memory_backup.py restore <backup-id>
+```
+
+- The TenantDB files are copied byte-for-byte as SQLCipher ciphertext. The backup never
+decrypts them and never stores the session key.
+- The manifest records a SHA-256 checksum of every DB/WAL file and of the whole payload;
+  `verify` and `restore` reject any modified or corrupted snapshot.
+- `restore` replaces `memory.db` and `memory.db-wal` atomically, removes a stale `-shm`,
+  and deletes a stale `-wal` when the snapshot does not include one. In `--mode merge`,
+  TenantDB files are left untouched (binary DBs cannot be merged).
+- For a consistent copy on a live server, stop Aegis (or run the backup with low write
+traffic) before running `backup --include-tenant-db`.
+
 ---
 
 ## 📂 Directory Structure
