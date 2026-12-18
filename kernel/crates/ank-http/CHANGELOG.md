@@ -38,6 +38,20 @@
 
 
 
+## [0.1.105](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.104...ank-http-v0.1.105) (2026-12-18)
+
+
+### Features
+
+* **core:** EPIC 70 anticipatory proactivity and outbox resilience (CORE-469..472) ([#410](https://github.com/Gustavo324234/Aegis-Core/issues/410)) ([8ef470e](https://github.com/Gustavo324234/Aegis-Core/commit/8ef470e16c9712aec8f7d6749856d199909004d2))
+* **core:** global node_id identity for Aegis Connect relay (CORE-467) ([#414](https://github.com/Gustavo324234/Aegis-Core/issues/414)) ([0028bef](https://github.com/Gustavo324234/Aegis-Core/commit/0028bef13b50eec3de737fc2d583a1d04d1427eb))
+* **http:** security headers for served UI (CORE-473) ([#415](https://github.com/Gustavo324234/Aegis-Core/issues/415)) ([dd29966](https://github.com/Gustavo324234/Aegis-Core/commit/dd29966d8e763db15c9e0bec807c8522ebfcc9e2))
+
+
+### Bug Fixes
+
+* **radar:** batch undo lookups and add basic observability (CORE-477) ([#419](https://github.com/Gustavo324234/Aegis-Core/issues/419)) ([93f96d9](https://github.com/Gustavo324234/Aegis-Core/commit/93f96d9709fa2b15af03c93bb65c5ebd48faab82))
+
 ## [0.1.104](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.103...ank-http-v0.1.104) (2026-12-04)
 
 

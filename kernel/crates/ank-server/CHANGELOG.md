@@ -12,6 +12,14 @@
 
 
 
+## [0.1.112](https://github.com/Gustavo324234/Aegis-Core/compare/ank-server-v0.1.111...ank-server-v0.1.112) (2026-12-18)
+
+
+### Features
+
+* **core:** EPIC 70 anticipatory proactivity and outbox resilience (CORE-469..472) ([#410](https://github.com/Gustavo324234/Aegis-Core/issues/410)) ([8ef470e](https://github.com/Gustavo324234/Aegis-Core/commit/8ef470e16c9712aec8f7d6749856d199909004d2))
+* **core:** global node_id identity for Aegis Connect relay (CORE-467) ([#414](https://github.com/Gustavo324234/Aegis-Core/issues/414)) ([0028bef](https://github.com/Gustavo324234/Aegis-Core/commit/0028bef13b50eec3de737fc2d583a1d04d1427eb))
+
 ## [0.1.111](https://github.com/Gustavo324234/Aegis-Core/compare/ank-server-v0.1.110...ank-server-v0.1.111) (2026-12-04)
 
 
