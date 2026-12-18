@@ -1,15 +1,15 @@
+use crate::tunnel::protocol::TunnelFrame;
+use crate::tunnel::ws_proxy::{spawn_local_ws_stream, LocalWsStreams};
 use futures::{SinkExt, StreamExt};
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::{mpsc, RwLock, Semaphore};
 use tokio_tungstenite::{
     connect_async,
     tungstenite::{handshake::client::Request, Message},
 };
 use tracing::{error, info, warn};
-use uuid::Uuid;
 
 /// Concurrencia máxima de peticiones HTTP locales simultáneas despachadas por el túnel.
 const MAX_CONCURRENT_LOCAL_REQUESTS: usize = 64;
@@ -17,23 +17,6 @@ const MAX_CONCURRENT_LOCAL_REQUESTS: usize = 64;
 const CLIENT_WS_QUEUE_CAPACITY: usize = 256;
 /// Tamaño máximo de respuesta local proxificada de vuelta al relay (16 MiB).
 const MAX_LOCAL_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum TunnelFrame {
-    Request {
-        id: Uuid,
-        method: String,
-        path: String,
-        headers: HashMap<String, String>,
-        body: Option<Vec<u8>>,
-    },
-    Response {
-        id: Uuid,
-        status: u16,
-        headers: HashMap<String, String>,
-        body: Option<Vec<u8>>,
-    },
-}
 
 /// Construye la URI WebSocket (`ws://` o `wss://`) y el header `Host` preservando TLS
 /// y sin exponer el token secreto en el query string.
@@ -195,6 +178,7 @@ impl TunnelClient {
 
                     let (mut ws_tx, mut ws_rx) = ws_stream.split();
                     let (tx, mut rx) = mpsc::channel::<Message>(CLIENT_WS_QUEUE_CAPACITY);
+                    let ws_streams: LocalWsStreams = Arc::new(RwLock::new(HashMap::new()));
 
                     let writer_task = tokio::spawn(async move {
                         while let Some(msg) = rx.recv().await {
@@ -217,26 +201,33 @@ impl TunnelClient {
                     while let Some(msg_result) = ws_rx.next().await {
                         match msg_result {
                             Ok(Message::Binary(bytes)) => {
-                                if let Ok(TunnelFrame::Request {
-                                    id,
-                                    method,
-                                    path,
-                                    headers,
-                                    body,
-                                }) = serde_json::from_slice::<TunnelFrame>(&bytes)
-                                {
-                                    let tx_clone = tx.clone();
-                                    let client_clone = local_client.clone();
-                                    let local_url_clone = self.local_url.clone();
-                                    let sem_clone = Arc::clone(&concurrency_limiter);
+                                let Ok(frame) = serde_json::from_slice::<TunnelFrame>(&bytes)
+                                else {
+                                    continue;
+                                };
+                                match frame {
+                                    TunnelFrame::Request {
+                                        id,
+                                        method,
+                                        path,
+                                        headers,
+                                        body,
+                                    } => {
+                                        let tx_clone = tx.clone();
+                                        let client_clone = local_client.clone();
+                                        let local_url_clone = self.local_url.clone();
+                                        let sem_clone = Arc::clone(&concurrency_limiter);
 
-                                    tokio::spawn(async move {
-                                        let Ok(_permit) = sem_clone.acquire_owned().await else {
-                                            return;
-                                        };
+                                        tokio::spawn(async move {
+                                            let Ok(_permit) = sem_clone.acquire_owned().await
+                                            else {
+                                                return;
+                                            };
 
-                                        let target_url =
-                                            match resolve_safe_local_url(&local_url_clone, &path) {
+                                            let target_url = match resolve_safe_local_url(
+                                                &local_url_clone,
+                                                &path,
+                                            ) {
                                                 Ok(u) => u,
                                                 Err(reason) => {
                                                     warn!(
@@ -257,97 +248,156 @@ impl TunnelClient {
                                                 }
                                             };
 
-                                        let mut req_builder = client_clone.request(
-                                            reqwest::Method::from_bytes(method.as_bytes())
-                                                .unwrap_or(reqwest::Method::GET),
-                                            target_url.clone(),
-                                        );
+                                            let mut req_builder = client_clone.request(
+                                                reqwest::Method::from_bytes(method.as_bytes())
+                                                    .unwrap_or(reqwest::Method::GET),
+                                                target_url.clone(),
+                                            );
 
-                                        for (k, v) in headers.iter() {
-                                            let kl = k.to_ascii_lowercase();
-                                            if kl != "host"
-                                                && kl != "connection"
-                                                && kl != "content-length"
-                                                && kl != "transfer-encoding"
-                                            {
-                                                req_builder = req_builder.header(k, v);
+                                            for (k, v) in headers.iter() {
+                                                let kl = k.to_ascii_lowercase();
+                                                if kl != "host"
+                                                    && kl != "connection"
+                                                    && kl != "content-length"
+                                                    && kl != "transfer-encoding"
+                                                {
+                                                    req_builder = req_builder.header(k, v);
+                                                }
                                             }
-                                        }
 
-                                        if let Some(body_bytes) = body {
-                                            req_builder = req_builder.body(body_bytes);
-                                        }
+                                            if let Some(body_bytes) = body {
+                                                req_builder = req_builder.body(body_bytes);
+                                            }
 
-                                        let response_frame = match req_builder.send().await {
-                                            Ok(resp) => {
-                                                let status = resp.status().as_u16();
-                                                let mut resp_headers = HashMap::new();
-                                                for (k, v) in resp.headers().iter() {
-                                                    if let Ok(val) = v.to_str() {
-                                                        resp_headers
-                                                            .insert(k.to_string(), val.to_string());
-                                                    }
-                                                }
-                                                let mut buf = Vec::new();
-                                                let mut stream = resp.bytes_stream();
-                                                let mut overflowed = false;
-                                                while let Some(chunk_res) = stream.next().await {
-                                                    match chunk_res {
-                                                        Ok(chunk) => {
-                                                            if buf.len().saturating_add(chunk.len())
-                                                                > MAX_LOCAL_RESPONSE_BYTES
-                                                            {
-                                                                overflowed = true;
-                                                                break;
-                                                            }
-                                                            buf.extend_from_slice(&chunk);
+                                            let response_frame = match req_builder.send().await {
+                                                Ok(resp) => {
+                                                    let status = resp.status().as_u16();
+                                                    let mut resp_headers = HashMap::new();
+                                                    for (k, v) in resp.headers().iter() {
+                                                        if let Ok(val) = v.to_str() {
+                                                            resp_headers.insert(
+                                                                k.to_string(),
+                                                                val.to_string(),
+                                                            );
                                                         }
-                                                        Err(_) => break,
+                                                    }
+                                                    let mut buf = Vec::new();
+                                                    let mut stream = resp.bytes_stream();
+                                                    let mut overflowed = false;
+                                                    while let Some(chunk_res) = stream.next().await
+                                                    {
+                                                        match chunk_res {
+                                                            Ok(chunk) => {
+                                                                if buf
+                                                                    .len()
+                                                                    .saturating_add(chunk.len())
+                                                                    > MAX_LOCAL_RESPONSE_BYTES
+                                                                {
+                                                                    overflowed = true;
+                                                                    break;
+                                                                }
+                                                                buf.extend_from_slice(&chunk);
+                                                            }
+                                                            Err(_) => break,
+                                                        }
+                                                    }
+
+                                                    if overflowed {
+                                                        TunnelFrame::Response {
+                                                            id,
+                                                            status: 502,
+                                                            headers: HashMap::new(),
+                                                            body: Some(
+                                                                b"Local response exceeded 16 MiB tunnel limit"
+                                                                    .to_vec(),
+                                                            ),
+                                                        }
+                                                    } else {
+                                                        TunnelFrame::Response {
+                                                            id,
+                                                            status,
+                                                            headers: resp_headers,
+                                                            body: Some(buf),
+                                                        }
                                                     }
                                                 }
-
-                                                if overflowed {
+                                                Err(e) => {
+                                                    warn!(
+                                                        "Failed proxying request locally to {}: {}",
+                                                        target_url, e
+                                                    );
                                                     TunnelFrame::Response {
                                                         id,
                                                         status: 502,
                                                         headers: HashMap::new(),
                                                         body: Some(
-                                                            b"Local response exceeded 16 MiB tunnel limit"
-                                                                .to_vec(),
+                                                            format!("Local proxy error: {}", e)
+                                                                .into_bytes(),
                                                         ),
                                                     }
-                                                } else {
-                                                    TunnelFrame::Response {
-                                                        id,
-                                                        status,
-                                                        headers: resp_headers,
-                                                        body: Some(buf),
-                                                    }
                                                 }
-                                            }
-                                            Err(e) => {
-                                                warn!(
-                                                    "Failed proxying request locally to {}: {}",
-                                                    target_url, e
-                                                );
-                                                TunnelFrame::Response {
-                                                    id,
-                                                    status: 502,
-                                                    headers: HashMap::new(),
-                                                    body: Some(
-                                                        format!("Local proxy error: {}", e)
-                                                            .into_bytes(),
-                                                    ),
-                                                }
-                                            }
-                                        };
+                                            };
 
-                                        if let Ok(resp_bytes) = serde_json::to_vec(&response_frame)
-                                        {
-                                            let _ =
-                                                tx_clone.send(Message::Binary(resp_bytes)).await;
+                                            if let Ok(resp_bytes) =
+                                                serde_json::to_vec(&response_frame)
+                                            {
+                                                let _ = tx_clone
+                                                    .send(Message::Binary(resp_bytes))
+                                                    .await;
+                                            }
+                                        });
+                                    }
+                                    TunnelFrame::WsOpen {
+                                        stream_id,
+                                        path,
+                                        headers,
+                                        subprotocols,
+                                    } => {
+                                        spawn_local_ws_stream(
+                                            stream_id,
+                                            path,
+                                            headers,
+                                            subprotocols,
+                                            self.local_url.clone(),
+                                            tx.clone(),
+                                            Arc::clone(&ws_streams),
+                                        );
+                                    }
+                                    frame @ TunnelFrame::WsData { stream_id, .. } => {
+                                        let stream_tx = {
+                                            let guard = ws_streams.read().await;
+                                            guard.get(&stream_id).cloned()
+                                        };
+                                        if let Some(stx) = stream_tx {
+                                            if stx.try_send(frame).is_err() {
+                                                let mut guard = ws_streams.write().await;
+                                                guard.remove(&stream_id);
+                                                let close = TunnelFrame::WsClose {
+                                                    stream_id,
+                                                    code: Some(1008),
+                                                    reason: Some(
+                                                        "Local WS stream backpressure exceeded"
+                                                            .to_string(),
+                                                    ),
+                                                };
+                                                if let Ok(b) = serde_json::to_vec(&close) {
+                                                    let _ = tx.try_send(Message::Binary(b));
+                                                }
+                                            }
                                         }
-                                    });
+                                    }
+                                    frame @ TunnelFrame::WsClose { stream_id, .. } => {
+                                        let stream_tx = {
+                                            let mut guard = ws_streams.write().await;
+                                            guard.remove(&stream_id)
+                                        };
+                                        if let Some(stx) = stream_tx {
+                                            let _ = stx.try_send(frame);
+                                        }
+                                    }
+                                    TunnelFrame::Response { .. }
+                                    | TunnelFrame::WsAccepted { .. }
+                                    | TunnelFrame::WsRejected { .. } => {}
                                 }
                             }
                             Ok(Message::Ping(payload)) => {
@@ -365,6 +415,10 @@ impl TunnelClient {
                         }
                     }
 
+                    {
+                        let mut guard = ws_streams.write().await;
+                        guard.clear();
+                    }
                     writer_task.abort();
                     heartbeat_task.abort();
                 }

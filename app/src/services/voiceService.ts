@@ -3,6 +3,13 @@ import { Audio } from 'expo-av';
 import * as FileSystem from 'expo-file-system';
 import * as bffClient from '@/services/bffClient';
 import {
+  isFarewellUtterance,
+  PersonaTone,
+  pickWakeFarewell,
+  pickWakeGreeting,
+  UserGender,
+} from '@/audio/wakePhrases';
+import {
   hasNativeAssistantModule,
   recordNativePcm16Utterance,
 } from '@/services/aegisAssistantNative';
@@ -170,6 +177,84 @@ export async function captureAndProcessUtterance(
     throw new Error(errBody || `HTTP ${resp.status}`);
   }
   return (await resp.json()) as UtteranceApiResult;
+}
+
+export interface InteractiveVoiceOutcome {
+  kind: 'command' | 'wake_farewell' | 'rejected' | 'empty';
+  command?: string;
+  reason?: string;
+}
+
+function speakAsync(text: string, lang: string): Promise<void> {
+  return new Promise((resolve) => {
+    void speak(text, lang, () => resolve());
+  });
+}
+
+/**
+ * Runs an interactive voice turn with zero-token local wakeword greeting and
+ * follow-up farewell handling, matching the web `sirenSlice` flow.
+ */
+export async function processInteractiveVoiceTurn(
+  serverUrl: string,
+  tenantId: string,
+  sessionKey: string,
+  options?: {
+    hangoverMs?: number;
+    mode?: 'direct' | 'wakeword' | 'followup';
+    lang?: string;
+    userGender?: UserGender;
+    personaTone?: PersonaTone;
+  },
+): Promise<InteractiveVoiceOutcome> {
+  const mode = options?.mode ?? 'direct';
+  const lang = options?.lang ?? 'es-AR';
+  const userGender = options?.userGender ?? 'neutral';
+  const personaTone = options?.personaTone ?? 'cordial';
+  const ttsLang = lang.startsWith('es') ? 'es-ES' : 'en-US';
+
+  const res = await captureAndProcessUtterance(serverUrl, tenantId, sessionKey, {
+    hangoverMs: options?.hangoverMs ?? 2400,
+    mode,
+    lang,
+  });
+
+  if (!res.accepted) {
+    if (res.reason === 'speaker_mismatch') {
+      return { kind: 'rejected', reason: res.reason };
+    }
+    return { kind: 'empty', reason: res.reason };
+  }
+
+  if (res.wake_only) {
+    const greeting = pickWakeGreeting(userGender, personaTone);
+    await speakAsync(greeting, ttsLang);
+    const followupRes = await captureAndProcessUtterance(serverUrl, tenantId, sessionKey, {
+      hangoverMs: options?.hangoverMs ?? 2400,
+      mode: 'followup',
+      lang,
+    });
+    if (!followupRes.accepted) {
+      return { kind: 'empty', reason: followupRes.reason };
+    }
+    const followCmd = (followupRes.command || followupRes.transcript || '').trim();
+    if (!followCmd) return { kind: 'empty' };
+    if (isFarewellUtterance(followCmd)) {
+      await speakAsync(pickWakeFarewell(userGender, personaTone), ttsLang);
+      return { kind: 'wake_farewell' };
+    }
+    return { kind: 'command', command: followCmd };
+  }
+
+  const cmd = (res.command || res.transcript || '').trim();
+  if (!cmd) return { kind: 'empty' };
+
+  if (mode === 'followup' && isFarewellUtterance(cmd)) {
+    await speakAsync(pickWakeFarewell(userGender, personaTone), ttsLang);
+    return { kind: 'wake_farewell' };
+  }
+
+  return { kind: 'command', command: cmd };
 }
 
 export async function fetchEnrolledVoices(

@@ -44,9 +44,13 @@ export function setTtsAuthProvider(provider: TtsAuthProvider): void {
     ttsAuthProvider = provider;
 }
 
+export type UserGender = 'male' | 'female' | 'neutral';
+
 export interface VoicePrefs {
     voiceURI: string;          // '' = selección automática inteligente según género e idioma
     voiceGender: VoiceGender;  // 'female' | 'male'
+    userGender?: UserGender;   // 'male' | 'female' | 'neutral' (trato al usuario)
+    personaTone?: 'cordial' | 'warm' | 'direct'; // Tono inferido de la personalidad
     voicePreset: string;       // 'female-warm' | 'female-dynamic' | 'male-natural' | 'male-deep' | 'custom'
     rate: number;              // default 1.02
     pitch: number;             // default 1.0
@@ -107,6 +111,7 @@ const PREFS_STORAGE_KEY = 'aegis_natural_voice_prefs';
 const DEFAULT_PREFS: VoicePrefs = {
     voiceURI: '',
     voiceGender: 'female',
+    userGender: 'neutral',
     voicePreset: 'female-warm',
     rate: 1.02,
     pitch: 1.0,

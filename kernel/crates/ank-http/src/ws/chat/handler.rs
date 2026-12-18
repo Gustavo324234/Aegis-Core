@@ -29,6 +29,8 @@ struct ChatAction {
     ui_lang: Option<String>,
     #[serde(default)]
     images: Vec<IncomingImage>,
+    #[serde(default)]
+    client_msg_id: Option<String>,
 }
 
 fn default_action() -> String {
@@ -354,6 +356,38 @@ pub(super) async fn handle_chat(
                     continue;
                 }
             };
+
+            if let Some(cid) = action
+                .client_msg_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let cid_owned = cid.to_string();
+                let claimed = ank_core::enclave::TenantDB::with_async(
+                    tenant_id.clone(),
+                    hash.clone(),
+                    move |db| db.claim_chat_idempotency_key(&cid_owned, 500),
+                )
+                .await
+                .unwrap_or(true);
+                if !claimed {
+                    let _ = socket
+                        .send(Message::Text(
+                            json!({
+                                "event": "kernel_event",
+                                "data": {
+                                    "deduplicated": true,
+                                    "client_msg_id": cid,
+                                    "status_update": { "state": "STATE_COMPLETED" }
+                                }
+                            })
+                            .to_string(),
+                        ))
+                        .await;
+                    continue;
+                }
+            }
 
             if onboarding::try_handle_onboarding_turn(&mut socket, &tenant_id, &hash, &prompt).await
             {

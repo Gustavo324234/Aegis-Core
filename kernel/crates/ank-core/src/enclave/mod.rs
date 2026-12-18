@@ -5,9 +5,14 @@ use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tracing::info;
 
+mod anticipatory;
+mod anticipatory_open_loops;
+mod anticipatory_standing_orders;
+mod anticipatory_support;
 mod finance_reminders;
 mod kv_oauth;
 pub mod master;
+mod mobile_devices;
 mod panels;
 mod people;
 mod people_parsing;
@@ -17,10 +22,23 @@ mod proactive;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_anticipatory;
+#[cfg(test)]
 mod tests_proactive_people;
 mod vault;
 mod voice_workspace;
 
+pub use anticipatory::{
+    can_transition, compute_opportunity_score, format_db_date, format_db_datetime,
+    is_terminal_status, parse_db_datetime, NewOpportunity, NewProactiveSignal, NewUndoEntry,
+    OpportunityTransitionError, PurgeStats, OPPORTUNITY_DELIVERY_TIERS, OPPORTUNITY_TRANSITIONS,
+    TERMINAL_OPPORTUNITY_STATUSES, UNDO_STATUSES,
+};
+pub use anticipatory_standing_orders::{
+    AnticipatoryMode, AnticipatorySettings, AnticipatoryThresholds, FeedbackTotals,
+    FEEDBACK_EVENTS, KV_ANTICIPATORY_MODE, KV_ANTICIPATORY_THRESHOLDS, MIN_AMBIENT_FLOOR,
+    MIN_CONTEXTUAL_FLOOR, MIN_PUSH_FLOOR, STANDING_ORDER_MODES,
+};
 pub use finance_reminders::{
     compute_next_occurrence, normalize_expense_category, normalize_recurrence, normalize_remind_at,
     parse_reminder_datetime,
@@ -42,6 +60,9 @@ pub struct TenantDB {
     pub(super) connection: ManuallyDrop<Connection>,
     pub(super) pool_key: Option<pool::PoolCacheKey>,
     pub(super) generation: u64,
+    /// CORE-469: identificador del tenant dueño de esta conexión (necesario
+    /// para tablas que particionan por `tenant_id` aunque el archivo ya lo haga).
+    pub(super) tenant_id: String,
     /// CORE-440: llave maestra de la bóveda de sitios, derivada de la
     /// `session_key` con dominio separado (`::aegis_site_vault`). Nunca sale
     /// de este struct ni se serializa hacia prompts/logs.
@@ -93,6 +114,7 @@ impl TenantDB {
                     connection: ManuallyDrop::new(conn),
                     pool_key: Some(cache_key),
                     generation,
+                    tenant_id: tenant_id.to_string(),
                     vault_key,
                 });
             } else {
@@ -120,6 +142,7 @@ impl TenantDB {
             connection: ManuallyDrop::new(conn),
             pool_key: Some(cache_key),
             generation,
+            tenant_id: tenant_id.to_string(),
             vault_key,
         };
 
@@ -517,9 +540,56 @@ impl TenantDB {
                 CREATE INDEX IF NOT EXISTS idx_proactive_proposals_status
                     ON proactive_proposals(status, snoozed_until, expires_at);
                 CREATE INDEX IF NOT EXISTS idx_proactive_outbox_status
-                    ON proactive_outbox(status, priority);",
+                    ON proactive_outbox(status, priority);
+
+                CREATE TABLE IF NOT EXISTS mobile_push_devices (
+                    device_id TEXT PRIMARY KEY,
+                    platform TEXT NOT NULL,
+                    push_token TEXT NOT NULL,
+                    app_version TEXT NOT NULL DEFAULT '',
+                    updated_at INTEGER NOT NULL,
+                    revoked_at INTEGER
+                );
+
+                CREATE TABLE IF NOT EXISTS chat_idempotency_keys (
+                    client_msg_id TEXT PRIMARY KEY,
+                    response_summary TEXT,
+                    created_at INTEGER NOT NULL
+                );",
             )
             .context("Failed to initialize EPIC 67 proactive tables")?;
+
+        // CORE-468: columnas de entrega verificable y reintentos acotados del outbox.
+        // Migración idempotente y no destructiva para bases existentes.
+        for stmt in [
+            "ALTER TABLE proactive_outbox ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE proactive_outbox ADD COLUMN last_error TEXT",
+            "ALTER TABLE proactive_outbox ADD COLUMN next_retry_at DATETIME",
+            "ALTER TABLE proactive_outbox ADD COLUMN card_payload_json TEXT",
+        ] {
+            if let Err(e) = self.connection.execute(stmt, []) {
+                let msg = e.to_string().to_lowercase();
+                if !msg.contains("duplicate column") {
+                    return Err(anyhow::anyhow!(
+                        "Failed to migrate proactive_outbox columns ({}): {}",
+                        stmt,
+                        e
+                    ));
+                }
+            }
+        }
+
+        // CORE-469: bus anticipatorio, oportunidades, auditoría y undo log.
+        self.init_anticipatory_schema()?;
+        // CORE-470: open loops extraídos en IDLE.
+        self.init_open_loops_schema()?;
+        // CORE-471: Standing Orders, eventos de utilidad y entrega contextual.
+        self.init_standing_orders_schema()?;
+        // CORE-469: backfill idempotente de propuestas existentes. Un fallo no
+        // debe impedir operar: el esquema queda listo y se reintenta al abrir.
+        if let Err(err) = self.backfill_opportunities_from_proposals() {
+            tracing::warn!(error = %err, "CORE-469: anticipatory backfill deferred/failed");
+        }
 
         // CORE-420: backfill no destructivo (idempotente por marca en kv_store).
         // Si falla, el esquema queda operativo: degradation graceful.

@@ -95,3 +95,56 @@ fn test_oauth_request_body_deserialization() {
     assert!(cfg.clear);
     assert_eq!(cfg.client_id, "");
 }
+
+#[test]
+fn test_resolve_oauth_redirect_and_mobile_done_html() {
+    let headers = HeaderMap::new();
+    let (uri, state) = resolve_oauth_redirect_and_state(
+        Some("https://connect.orioncrea.com/u/Tavo_Dev"),
+        &headers,
+        None,
+        None,
+        "google",
+        "Tavo_Dev",
+        "nonce12345678",
+    );
+    assert_eq!(uri, "https://connect.orioncrea.com/oauth/callback/google");
+    assert_eq!(state, "tavo-dev.nonce12345678");
+
+    // Loopback tunnel falls back to local redirect without tenant prefix
+    let (local_uri, local_state) = resolve_oauth_redirect_and_state(
+        Some("http://127.0.0.1:8083/u/tavo"),
+        &headers,
+        None,
+        None,
+        "spotify",
+        "tavo",
+        "nonce12345678",
+    );
+    assert_eq!(
+        local_uri,
+        "http://127.0.0.1:8090/api/oauth/spotify/callback"
+    );
+    assert_eq!(local_state, "nonce12345678");
+
+    let mobile_html =
+        render_callback_for_flow("mobile", "spotify", true, "Spotify conectado", "OK", None).0;
+    assert!(mobile_html.contains("aegis://oauth-done?provider=spotify&status=ok"));
+    assert!(!mobile_html.contains("access_token"));
+
+    // Auto-generated per-tenant body_uri does not bypass the active relay bounce
+    let (relay_uri, relay_state) = resolve_oauth_redirect_and_state(
+        Some("https://connect.orioncrea.com/u/Tavo_Dev"),
+        &headers,
+        None,
+        Some("https://connect.orioncrea.com/u/tavo-dev/api/oauth/spotify/callback".into()),
+        "spotify",
+        "Tavo_Dev",
+        "nonce12345678",
+    );
+    assert_eq!(
+        relay_uri,
+        "https://connect.orioncrea.com/oauth/callback/spotify"
+    );
+    assert_eq!(relay_state, "tavo-dev.nonce12345678");
+}

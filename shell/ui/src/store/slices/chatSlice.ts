@@ -319,14 +319,53 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
 
                             const messages = get().messages;
                             const lastAssistant = [...messages].reverse().find(m => m.role === 'assistant');
+
+                            if (lastAssistant?.content) {
+                                const playMatch = lastAssistant.content.match(/\[MUSIC_PLAY:(spotify|youtube):([A-Za-z0-9_:%-]{5,50})\]/);
+                                const ctrlMatch = lastAssistant.content.match(/\[(MUSIC_PAUSE|MUSIC_RESUME|MUSIC_STOP|MUSIC_VOLUME:(\d{1,3}))\]/);
+                                if (playMatch || ctrlMatch) {
+                                    const cleaned = lastAssistant.content
+                                        .replace(/\s*\[MUSIC_PLAY:(spotify|youtube):([A-Za-z0-9_:%-]{5,50})\]/g, '')
+                                        .replace(/\s*\[(MUSIC_PAUSE|MUSIC_RESUME|MUSIC_STOP|MUSIC_VOLUME:\d{1,3})\]/g, '')
+                                        .trim();
+                                    set({
+                                        messages: messages.map(m =>
+                                            m.id === lastAssistant.id ? { ...m, content: cleaned } : m
+                                        ),
+                                    });
+                                    const musicStore = useMusicStore.getState();
+                                    if (playMatch) {
+                                        const prov = playMatch[1] as 'spotify' | 'youtube';
+                                        const trackId = playMatch[2];
+                                        musicStore.playTrack({
+                                            videoId: trackId,
+                                            title: cleaned.split('\n')[0]?.slice(0, 80) || 'Reproduciendo',
+                                            channel: prov === 'spotify' ? 'Spotify' : 'YouTube',
+                                            thumbnail: '',
+                                            provider: prov,
+                                        });
+                                    } else if (ctrlMatch) {
+                                        const tag = ctrlMatch[1];
+                                        if (tag === 'MUSIC_PAUSE') musicStore.setPlaying(false);
+                                        else if (tag === 'MUSIC_RESUME') musicStore.setPlaying(true);
+                                        else if (tag === 'MUSIC_STOP') musicStore.closePlayer();
+                                        else if (ctrlMatch[2]) {
+                                            musicStore.setVolume(Math.max(0, Math.min(100, Number(ctrlMatch[2]))));
+                                        }
+                                    }
+                                }
+                            }
+
+                            const latestMessages = get().messages;
+                            const latestAssistant = [...latestMessages].reverse().find(m => m.role === 'assistant');
                             const speakingViaBrowserTts =
                                 get().voiceEnabled
                                 && typeof window !== 'undefined'
                                 && !!window.speechSynthesis
-                                && !!lastAssistant?.content;
+                                && !!latestAssistant?.content;
 
-                            if (speakingViaBrowserTts && lastAssistant?.content) {
-                                speakNaturalText(lastAssistant.content, () => {
+                            if (speakingViaBrowserTts && latestAssistant?.content) {
+                                speakNaturalText(latestAssistant.content, () => {
                                     const mode = get().inputMode;
                                     const autoContinue = loadVoicePrefs().autoContinueMic;
                                     if (mode === 'conversation' || mode === 'wakeword' || autoContinue) {

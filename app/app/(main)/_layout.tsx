@@ -6,6 +6,7 @@ export default function MainLayout() {
       <Stack.Screen name="chat" />
       <Stack.Screen name="settings" />
       <Stack.Screen name="connected-accounts" />
+      <Stack.Screen name="proactive-cards" />
     </Stack>
   );
 }

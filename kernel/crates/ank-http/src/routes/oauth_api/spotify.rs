@@ -1,7 +1,7 @@
 use super::google::{GoogleCallbackQuery, GoogleClientConfigBody, GoogleStartBody};
 use super::{
-    fetch_provider_email, infer_redirect_uri_for, now_epoch, render_callback_html_for,
-    PendingOAuthFlow, OAUTH_FLOW_TTL_SECS,
+    fetch_provider_email, now_epoch, render_callback_for_flow, render_callback_html_for,
+    resolve_oauth_redirect_and_state, PendingOAuthFlow, OAUTH_FLOW_TTL_SECS,
 };
 use crate::citadel::CitadelAuthenticated;
 use crate::error::AegisHttpError;
@@ -16,9 +16,22 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-/// CORE-437: Client ID público PKCE de Spotify registrado para Aegis OS
-/// (mismo valor usado en `app/src/constants/oauth.ts`).
-const DEFAULT_SPOTIFY_CLIENT_ID: &str = "3b1ff5d1f6d04fb3af5bdb1489062644";
+pub async fn get_spotify_access_token(
+    auth: CitadelAuthenticated,
+) -> Result<Json<serde_json::Value>, AegisHttpError> {
+    let http = std::sync::Arc::new(reqwest::Client::new());
+    let token = ank_core::oauth::get_or_refresh_token_for_tenant(
+        &http,
+        &auth.tenant_id,
+        &auth.session_key_hash,
+        "spotify",
+        false,
+    )
+    .await
+    .map_err(|e| AegisHttpError::BadRequest(e.to_string()))?;
+
+    Ok(Json(json!({ "access_token": token })))
+}
 
 pub async fn save_spotify_config(
     auth: CitadelAuthenticated,
@@ -79,16 +92,24 @@ pub async fn start_spotify_oauth(
 
     let client_id = creds
         .client_id
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            std::env::var("SPOTIFY_OAUTH_CLIENT_ID")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-        })
-        .unwrap_or_else(|| DEFAULT_SPOTIFY_CLIENT_ID.to_string());
+        .unwrap_or_else(|| ank_core::oauth::DEFAULT_SPOTIFY_CLIENT_ID.to_string());
 
-    let redirect_uri =
-        infer_redirect_uri_for(&headers, creds.redirect_uri, body.redirect_uri, "spotify");
+    let tunnel_url = state.tunnel_url.read().await.clone();
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let (redirect_uri, oauth_state) = resolve_oauth_redirect_and_state(
+        tunnel_url.as_deref(),
+        &headers,
+        creds.redirect_uri,
+        body.redirect_uri,
+        "spotify",
+        &auth.tenant_id,
+        &nonce,
+    );
+    let client_mode = if body.client.as_deref() == Some("mobile") {
+        "mobile".to_string()
+    } else {
+        "web".to_string()
+    };
     let scopes = [
         "user-read-playback-state",
         "user-modify-playback-state",
@@ -106,7 +127,6 @@ pub async fn start_spotify_oauth(
     );
     let challenge_hash = Sha256::digest(code_verifier.as_bytes());
     let code_challenge = URL_SAFE_NO_PAD.encode(challenge_hash);
-    let oauth_state = uuid::Uuid::new_v4().simple().to_string();
 
     let now = now_epoch();
     state
@@ -121,6 +141,7 @@ pub async fn start_spotify_oauth(
             redirect_uri: redirect_uri.clone(),
             client_id: client_id.clone(),
             client_secret: creds.client_secret,
+            client_mode,
             created_at: now,
         },
     );
@@ -327,7 +348,8 @@ pub async fn spotify_oauth_callback(
 
     (
         StatusCode::OK,
-        render_callback_html_for(
+        render_callback_for_flow(
+            &flow.client_mode,
             "spotify",
             true,
             "Spotify conectado",

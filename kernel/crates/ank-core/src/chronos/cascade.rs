@@ -1,6 +1,6 @@
 use crate::chal::CognitiveHAL;
 use crate::chronos::lookahead::CandidateSignal;
-use crate::enclave::TenantDB;
+use crate::enclave::{AnticipatoryMode, AnticipatoryThresholds, TenantDB};
 use crate::pcb::PCB;
 use crate::proactive_outbox::ProactiveOutboxRouter;
 use crate::scheduler::ModelPreference;
@@ -46,12 +46,25 @@ pub fn try_consume_daily_llm_budget(db: &TenantDB, daily_budget: u32) -> Result<
 }
 
 /// Computes the confidence threshold for a `(kind, source_sensor)` pair.
-/// If `dismissed_count >= 5 && approved_count == 0`, raises the threshold to `0.95`.
 pub fn confidence_threshold_for_feedback(approved_count: i64, dismissed_count: i64) -> f64 {
     if dismissed_count >= 5 && approved_count == 0 {
         0.95
     } else {
         0.70
+    }
+}
+
+/// CORE-471: umbrales configurables por tenant con pisos de seguridad.
+pub fn confidence_threshold_with_config(
+    approved_count: i64,
+    dismissed_count: i64,
+    thresholds: &AnticipatoryThresholds,
+) -> f64 {
+    let safe = thresholds.with_safety_floors();
+    if dismissed_count >= 5 && approved_count == 0 {
+        safe.min_push_score
+    } else {
+        safe.min_contextual_score
     }
 }
 
@@ -79,11 +92,13 @@ pub async fn evaluate_signal_cascade(
     let kind_clone = signal.kind.clone();
     let sensor_clone = signal.source_sensor.clone();
 
-    let (threshold, allowed) = TenantDB::with_async(tid.clone(), sk.clone(), move |db| {
+    let (mode, threshold, allowed) = TenantDB::with_async(tid.clone(), sk.clone(), move |db| {
+        let settings = db.get_anticipatory_settings()?;
         let (approved, dismissed) = db.get_proactive_feedback(&kind_clone, &sensor_clone)?;
-        let threshold = confidence_threshold_for_feedback(approved, dismissed);
-        let allowed = try_consume_daily_llm_budget(db, daily_budget)?;
-        Ok((threshold, allowed))
+        let threshold = confidence_threshold_with_config(approved, dismissed, &settings.thresholds);
+        let allowed = settings.mode != AnticipatoryMode::Off
+            && try_consume_daily_llm_budget(db, daily_budget)?;
+        Ok((settings.mode, threshold, allowed))
     })
     .await?;
 
@@ -184,22 +199,25 @@ pub async fn evaluate_signal_cascade(
     })
     .await?;
 
-    let msg = format!("{}: {}", signal.title, final_summary);
-    let _ = outbox
-        .dispatch(
-            tenant_id,
-            session_key,
-            Some(prop_id),
-            &msg,
-            "normal",
-            Some(json!({
-                "id": prop_id,
-                "kind": signal.kind,
-                "title": signal.title,
-                "rationale": final_summary,
-            })),
-        )
-        .await;
+    // CORE-471: en modo shadow se registra la propuesta pero no se despacha.
+    if mode == AnticipatoryMode::Active {
+        let msg = format!("{}: {}", signal.title, final_summary);
+        let _ = outbox
+            .dispatch(
+                tenant_id,
+                session_key,
+                Some(prop_id),
+                &msg,
+                "normal",
+                Some(json!({
+                    "id": prop_id,
+                    "kind": signal.kind,
+                    "title": signal.title,
+                    "rationale": final_summary,
+                })),
+            )
+            .await;
+    }
 
     Ok(())
 }
@@ -218,23 +236,39 @@ pub fn persist_consolidated_facts(db: &TenantDB, raw_llm_output: &str) -> Result
     let Ok(parsed) = serde_json::from_str::<Value>(&raw_llm_output[start..=end]) else {
         return Ok(0);
     };
-    let Some(facts) = parsed.get("facts").and_then(|v| v.as_array()) else {
-        return Ok(0);
-    };
     let mut saved = 0usize;
-    for item in facts {
-        let cat = item
-            .get("category")
-            .and_then(|v| v.as_str())
-            .unwrap_or("general")
-            .trim();
-        let fact = item
-            .get("fact")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim();
-        if !fact.is_empty() && db.add_personal_fact(cat, fact, "chronos")? {
-            saved += 1;
+    if let Some(facts) = parsed.get("facts").and_then(|v| v.as_array()) {
+        for item in facts {
+            let cat = item
+                .get("category")
+                .and_then(|v| v.as_str())
+                .unwrap_or("general")
+                .trim();
+            let fact = item
+                .get("fact")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if !fact.is_empty() && db.add_personal_fact(cat, fact, "chronos")? {
+                saved += 1;
+            }
+        }
+    }
+    // CORE-470: Open Loops en la misma pasada IDLE (0 llamadas LLM extra).
+    if let Some(loops) = parsed.get("open_loops").and_then(|v| v.as_array()) {
+        let now = chrono::Utc::now();
+        for item in loops {
+            let kind = item
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("user_promised");
+            let person = item
+                .get("person_hint")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let topic = item.get("topic").and_then(|v| v.as_str()).unwrap_or("");
+            let due_at = item.get("due_at").and_then(|v| v.as_str());
+            let _ = db.upsert_open_loop(kind, person, topic, due_at, now);
         }
     }
     Ok(saved)

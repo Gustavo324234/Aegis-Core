@@ -515,8 +515,170 @@ impl CognitiveHAL {
                 }
             }
 
+            "manage_standing_order" => {
+                let tenant_id = match &pcb.tenant_id {
+                    Some(t) => t.clone(),
+                    None => return "{\"error\":\"no_tenant_id\"}".to_string(),
+                };
+                let Some(session_key) = Self::valid_pcb_session_key(pcb) else {
+                    return "{\"error\":\"missing_session_key\"}".to_string();
+                };
+                match crate::enclave::TenantDB::open(&tenant_id, session_key) {
+                    Ok(db) => execute_manage_standing_order(&db, &args),
+                    Err(e) => serde_json::json!({
+                        "error": "enclave_open_failed",
+                        "detail": e.to_string()
+                    })
+                    .to_string(),
+                }
+            }
+
             // CORE-385: Puente directo hacia Google Antigravity (SDK + IDE Outbox)
             _ => format!("{{\"error\":\"Unknown tool: {}\"}}", name),
         }
+    }
+}
+
+const STANDING_ORDER_TRIGGERS: &[&str] = &[
+    "log_expense",
+    "create_reminder",
+    "reschedule_reminder",
+    "track_open_loop",
+    "pre_meeting_prep",
+    "vip_quiet_hours_override",
+];
+
+/// CORE-471: ejecuta `manage_standing_order` (list | create | toggle | delete).
+pub(crate) fn execute_manage_standing_order(
+    db: &crate::enclave::TenantDB,
+    args: &serde_json::Value,
+) -> String {
+    let action = args["action"]
+        .as_str()
+        .unwrap_or("list")
+        .trim()
+        .to_lowercase();
+    let now = chrono::Utc::now();
+    match action.as_str() {
+        "list" => match db.list_standing_orders(true) {
+            Ok(orders) => serde_json::json!({
+                "status": "ok",
+                "standing_orders": orders,
+            })
+            .to_string(),
+            Err(e) => serde_json::json!({
+                "error": "list_standing_orders_failed",
+                "detail": e.to_string()
+            })
+            .to_string(),
+        },
+        "create" => {
+            let name = args["name"].as_str().unwrap_or("").trim();
+            let trigger = args["trigger_kind"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_lowercase();
+            if name.is_empty() {
+                return "{\"error\":\"missing_name\",\"detail\":\"Indicá un nombre para la orden permanente.\"}".to_string();
+            }
+            if !STANDING_ORDER_TRIGGERS.contains(&trigger.as_str()) {
+                return serde_json::json!({
+                    "error": "unsupported_trigger_kind",
+                    "detail": format!("trigger_kind no soportado: {}", trigger),
+                    "allowed": STANDING_ORDER_TRIGGERS,
+                })
+                .to_string();
+            }
+            let mode = args["mode"]
+                .as_str()
+                .unwrap_or("auto_execute_with_undo")
+                .trim()
+                .to_lowercase();
+            if !crate::enclave::STANDING_ORDER_MODES.contains(&mode.as_str()) {
+                return serde_json::json!({
+                    "error": "unsupported_mode",
+                    "detail": format!("mode no soportado: {}", mode),
+                })
+                .to_string();
+            }
+            let enabled = args["enabled"].as_bool().unwrap_or(true);
+            let conditions = args
+                .get("conditions")
+                .cloned()
+                .filter(|v| v.is_object())
+                .unwrap_or_else(|| serde_json::json!({}));
+            match db.create_standing_order(name, &trigger, &conditions, &mode, enabled, now) {
+                Ok(id) => match db.get_standing_order(id) {
+                    Ok(order) => serde_json::json!({
+                        "status": "created",
+                        "standing_order": order,
+                    })
+                    .to_string(),
+                    Err(e) => format!(
+                        "{{\"error\":\"read_standing_order_failed\",\"detail\":\"{}\"}}",
+                        e
+                    ),
+                },
+                Err(e) => format!(
+                    "{{\"error\":\"create_standing_order_failed\",\"detail\":\"{}\"}}",
+                    e
+                ),
+            }
+        }
+        "toggle" | "pause" | "resume" => {
+            let Some(id) = args.get("id").and_then(|v| {
+                v.as_i64()
+                    .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            }) else {
+                return "{\"error\":\"missing_id\",\"detail\":\"Indicá el id de la orden permanente.\"}".to_string();
+            };
+            let enabled = if action == "pause" {
+                false
+            } else if action == "resume" {
+                true
+            } else {
+                args["enabled"].as_bool().unwrap_or(true)
+            };
+            match db.set_standing_order_enabled(id, enabled, now) {
+                Ok(true) => match db.get_standing_order(id) {
+                    Ok(order) => serde_json::json!({
+                        "status": "updated",
+                        "standing_order": order,
+                    })
+                    .to_string(),
+                    Err(e) => format!(
+                        "{{\"error\":\"read_standing_order_failed\",\"detail\":\"{}\"}}",
+                        e
+                    ),
+                },
+                Ok(false) => serde_json::json!({"error": "not_found", "id": id}).to_string(),
+                Err(e) => format!(
+                    "{{\"error\":\"update_standing_order_failed\",\"detail\":\"{}\"}}",
+                    e
+                ),
+            }
+        }
+        "delete" => {
+            let Some(id) = args.get("id").and_then(|v| {
+                v.as_i64()
+                    .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            }) else {
+                return "{\"error\":\"missing_id\",\"detail\":\"Indicá el id de la orden permanente.\"}".to_string();
+            };
+            match db.delete_standing_order(id) {
+                Ok(true) => serde_json::json!({"status": "deleted", "id": id}).to_string(),
+                Ok(false) => serde_json::json!({"error": "not_found", "id": id}).to_string(),
+                Err(e) => format!(
+                    "{{\"error\":\"delete_standing_order_failed\",\"detail\":\"{}\"}}",
+                    e
+                ),
+            }
+        }
+        other => serde_json::json!({
+            "error": "unknown_action",
+            "detail": format!("Acción desconocida '{}'. Usá list, create, toggle o delete.", other),
+        })
+        .to_string(),
     }
 }

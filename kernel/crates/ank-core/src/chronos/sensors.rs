@@ -64,6 +64,9 @@ pub async fn run_google_sensors_for_tenant(
                 .await
                 .unwrap_or_default();
 
+                if !created_cards.is_empty() {
+                    crate::chronos::anticipatory::notify_signal(tenant_id);
+                }
                 for (prop_id, summary) in created_cards {
                     let _ = outbox
                         .dispatch(
@@ -179,6 +182,7 @@ pub async fn run_google_sensors_for_tenant(
                                                 "from": from,
                                             }),
                                         };
+                                        crate::chronos::anticipatory::notify_signal(tenant_id);
                                         let _ = cascade::evaluate_signal_cascade(
                                             tenant_id,
                                             session_key,

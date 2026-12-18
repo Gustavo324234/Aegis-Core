@@ -1,3 +1,4 @@
+use super::proactive_exec::execute_claimed_proposal_with_override;
 use crate::citadel::CitadelAuthenticated;
 use crate::error::AegisHttpError;
 use crate::state::AppState;
@@ -14,7 +15,7 @@ use serde_json::{json, Value};
 const DEFAULT_QUIET_START: &str = "23:00";
 const DEFAULT_QUIET_END: &str = "08:00";
 const DEFAULT_DAILY_LLM_BUDGET: u32 = 30;
-const SUPPORTED_PROACTIVE_CHANNELS: &[&str] = &["web", "whatsapp", "telegram"];
+const SUPPORTED_PROACTIVE_CHANNELS: &[&str] = &["web", "whatsapp", "telegram", "mobile_push"];
 
 fn default_proactive_settings() -> Value {
     json!({
@@ -185,11 +186,12 @@ pub(super) async fn get_proactive_cards(
     State(_state): State<AppState>,
     auth: CitadelAuthenticated,
 ) -> Result<Json<Value>, AegisHttpError> {
-    let (proposals, queued_outbox) =
+    let (proposals, queued_outbox, opportunities) =
         TenantDB::with_async(auth.tenant_id, auth.session_key_hash, |db| {
             let proposals = db.list_pending_proposals(50)?;
             let queued = db.list_queued_outbox(50)?;
-            Ok((proposals, queued))
+            let opportunities = db.list_opportunities_since(0, 50)?;
+            Ok((proposals, queued, opportunities))
         })
         .await
         .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("Failed to open TenantDB: {}", e)))?;
@@ -197,39 +199,23 @@ pub(super) async fn get_proactive_cards(
     Ok(Json(json!({
         "proposals": proposals,
         "queued_outbox": queued_outbox,
+        "opportunities": opportunities,
     })))
 }
 
-fn payload_str(payload: &Value, keys: &[&str]) -> Option<String> {
-    for key in keys {
-        if let Some(text) = payload.get(*key).and_then(|v| v.as_str()) {
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
-            }
-        }
-    }
-    None
-}
-
-async fn resolve_and_deliver(
-    tenant_id: String,
-    session_key: String,
-    proposal_id: i64,
-) -> Result<(), AegisHttpError> {
-    TenantDB::with_async(tenant_id, session_key, move |db| {
-        db.resolve_proposal(proposal_id, "approved", None)?;
-        db.mark_outbox_delivered_for_proposal(proposal_id, "ui_approve")?;
-        Ok(())
-    })
-    .await
-    .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("Failed to close proposal: {}", e)))
+/// CORE-469: edición segura del borrador antes de aprobar. Sólo se permiten
+/// campos de contenido conocidos; nunca se aceptan claves estructurales nuevas.
+#[derive(Debug, Deserialize, Default)]
+pub struct ApproveRequest {
+    #[serde(default)]
+    pub override_payload: Option<Value>,
 }
 
 pub(super) async fn approve_proactive_card(
     State(state): State<AppState>,
     auth: CitadelAuthenticated,
     Path(id): Path<i64>,
+    body: Option<Json<ApproveRequest>>,
 ) -> Result<Json<Value>, AegisHttpError> {
     let proposal = TenantDB::with_async(
         auth.tenant_id.clone(),
@@ -252,7 +238,10 @@ pub(super) async fn approve_proactive_card(
     .await
     .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("Failed to claim proposal: {}", e)))??;
 
-    match execute_claimed_proposal(&state, &auth, id, proposal).await {
+    let override_payload = body.and_then(|Json(req)| req.override_payload);
+    match execute_claimed_proposal_with_override(&state, &auth, id, proposal, override_payload)
+        .await
+    {
         Ok(execution_result) => Ok(Json(json!({
             "success": true,
             "execution_result": execution_result,
@@ -270,358 +259,6 @@ pub(super) async fn approve_proactive_card(
             Err(err)
         }
     }
-}
-
-pub(crate) async fn execute_claimed_proposal(
-    state: &AppState,
-    auth: &CitadelAuthenticated,
-    id: i64,
-    proposal: Value,
-) -> Result<Value, AegisHttpError> {
-    let kind = proposal
-        .get("kind")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
-    let title = proposal
-        .get("title")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
-    let payload = proposal
-        .get("payload")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-
-    let execution_result = match kind.as_str() {
-        "log_expense" => {
-            let amount = payload
-                .get("amount")
-                .and_then(|v| v.as_f64())
-                .or_else(|| {
-                    payload
-                        .get("amount")
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| s.parse().ok())
-                })
-                .ok_or_else(|| {
-                    AegisHttpError::BadRequest("Falta 'amount' en la propuesta".to_string())
-                })?;
-            let description = payload_str(&payload, &["description", "title", "detail"])
-                .unwrap_or_else(|| title.clone());
-            let raw_category = payload_str(&payload, &["category"]).unwrap_or_default();
-            let category =
-                ank_core::enclave::normalize_expense_category(&raw_category, &description);
-
-            TenantDB::with_async(
-                auth.tenant_id.clone(),
-                auth.session_key_hash.clone(),
-                move |db| {
-                    db.add_expense(amount, &description, Some(&category))?;
-                    db.resolve_proposal(id, "approved", None)?;
-                    db.mark_outbox_delivered_for_proposal(id, "ui_approve")?;
-                    Ok(json!({
-                        "kind": "log_expense",
-                        "amount": amount,
-                        "description": description,
-                        "category": category,
-                    }))
-                },
-            )
-            .await
-            .map_err(|e| {
-                AegisHttpError::Internal(anyhow::anyhow!("Failed to log expense: {}", e))
-            })?
-        }
-        "create_reminder" => {
-            let remind_at = payload_str(
-                &payload,
-                &["remind_at", "when", "datetime", "start_at", "start"],
-            )
-            .ok_or_else(|| {
-                AegisHttpError::BadRequest("Falta 'remind_at' en la propuesta".to_string())
-            })?;
-            let description =
-                payload_str(&payload, &["description", "title"]).unwrap_or_else(|| title.clone());
-            let recurrence = payload_str(&payload, &["recurrence"]);
-
-            TenantDB::with_async(
-                auth.tenant_id.clone(),
-                auth.session_key_hash.clone(),
-                move |db| {
-                    let reminder_id = db.add_reminder_with_recurrence(
-                        &remind_at,
-                        &description,
-                        recurrence.as_deref(),
-                    )?;
-                    db.resolve_proposal(id, "approved", None)?;
-                    db.mark_outbox_delivered_for_proposal(id, "ui_approve")?;
-                    Ok(json!({
-                        "kind": "create_reminder",
-                        "reminder_id": reminder_id,
-                        "remind_at": remind_at,
-                        "description": description,
-                    }))
-                },
-            )
-            .await
-            .map_err(|e| {
-                AegisHttpError::Internal(anyhow::anyhow!("Failed to create reminder: {}", e))
-            })?
-        }
-        "reschedule_reminder" => {
-            let reminder_id = payload
-                .get("reminder_id")
-                .or_else(|| payload.get("id"))
-                .and_then(|v| {
-                    v.as_i64()
-                        .or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
-                })
-                .ok_or_else(|| {
-                    AegisHttpError::BadRequest("Falta 'reminder_id' en la propuesta".to_string())
-                })?;
-            let remind_at = payload_str(&payload, &["remind_at", "when", "datetime", "start_at"]);
-            let description = payload_str(&payload, &["description", "title"]);
-            let recurrence = payload_str(&payload, &["recurrence"]);
-
-            TenantDB::with_async(
-                auth.tenant_id.clone(),
-                auth.session_key_hash.clone(),
-                move |db| {
-                    let updated = db.update_reminder(
-                        &reminder_id.to_string(),
-                        remind_at.as_deref(),
-                        description.as_deref(),
-                        recurrence.as_deref(),
-                    )?;
-                    if updated == 0 {
-                        anyhow::bail!("Recordatorio #{} no encontrado", reminder_id);
-                    }
-                    db.resolve_proposal(id, "approved", None)?;
-                    db.mark_outbox_delivered_for_proposal(id, "ui_approve")?;
-                    Ok(json!({
-                        "kind": "reschedule_reminder",
-                        "reminder_id": reminder_id,
-                        "remind_at": remind_at,
-                    }))
-                },
-            )
-            .await
-            .map_err(|e| {
-                AegisHttpError::Internal(anyhow::anyhow!("Failed to reschedule reminder: {}", e))
-            })?
-        }
-        "send_whatsapp" => {
-            let pending_id = payload_str(&payload, &["pending_wa_id", "pending_id"]);
-            let to = payload_str(&payload, &["to_jid", "to", "recipient"]);
-            let text = payload_str(&payload, &["text", "message", "body"]);
-
-            let delivery = if let Some(pending) = pending_id {
-                state
-                    .whatsapp
-                    .confirm_pending_and_send(
-                        &auth.tenant_id,
-                        &auth.session_key_hash,
-                        Some(&pending),
-                    )
-                    .await
-            } else {
-                let to = to.ok_or_else(|| {
-                    AegisHttpError::BadRequest("Falta 'to_jid' en la propuesta".to_string())
-                })?;
-                let text = text.ok_or_else(|| {
-                    AegisHttpError::BadRequest("Falta 'text' en la propuesta".to_string())
-                })?;
-                state
-                    .whatsapp
-                    .send_or_queue_message(&auth.tenant_id, &auth.session_key_hash, &to, &text)
-                    .await
-            }
-            .map_err(|e| AegisHttpError::BadGateway(format!("WhatsApp: {}", e)))?;
-
-            resolve_and_deliver(auth.tenant_id.clone(), auth.session_key_hash.clone(), id).await?;
-
-            json!({ "kind": "send_whatsapp", "delivery": delivery })
-        }
-        "create_calendar_event" => {
-            let summary =
-                payload_str(&payload, &["summary", "title"]).unwrap_or_else(|| title.clone());
-            let start = payload_str(
-                &payload,
-                &["start", "start_at", "start_time", "start_date_time"],
-            )
-            .ok_or_else(|| {
-                AegisHttpError::BadRequest("Falta 'start' en el evento de calendario".to_string())
-            })?;
-            let end = payload_str(&payload, &["end", "end_at", "end_time", "end_date_time"])
-                .or_else(|| {
-                    chrono::DateTime::parse_from_rfc3339(&start)
-                        .ok()
-                        .map(|dt| (dt + chrono::Duration::hours(1)).to_rfc3339())
-                })
-                .ok_or_else(|| {
-                    AegisHttpError::BadRequest(
-                        "Falta 'end' y no se pudo inferir desde 'start'".to_string(),
-                    )
-                })?;
-            let description = payload_str(&payload, &["description", "rationale"]);
-
-            let token = TenantDB::with_async(
-                auth.tenant_id.clone(),
-                auth.session_key_hash.clone(),
-                |db| db.get_valid_access_token("google"),
-            )
-            .await
-            .map_err(|e| {
-                AegisHttpError::Internal(anyhow::anyhow!("Failed to read OAuth token: {}", e))
-            })?;
-            let Some(token) = token else {
-                return Err(AegisHttpError::BadRequest(
-                    "Google Calendar no está conectado o el token expiró".to_string(),
-                ));
-            };
-
-            let event_body = json!({
-                "summary": summary,
-                "description": description,
-                "start": { "dateTime": start },
-                "end": { "dateTime": end },
-            });
-            let response = state
-                .hal
-                .http_client
-                .post("https://www.googleapis.com/calendar/v3/calendars/primary/events")
-                .timeout(std::time::Duration::from_secs(15))
-                .bearer_auth(&token)
-                .json(&event_body)
-                .send()
-                .await
-                .map_err(|e| AegisHttpError::BadGateway(format!("Google Calendar: {}", e)))?;
-            let status = response.status();
-            let body: Value = response.json().await.unwrap_or_else(|_| json!({}));
-            if !status.is_success() {
-                return Err(AegisHttpError::BadGateway(format!(
-                    "Google Calendar rechazó el evento ({}): {}",
-                    status, body
-                )));
-            }
-
-            resolve_and_deliver(auth.tenant_id.clone(), auth.session_key_hash.clone(), id).await?;
-
-            json!({
-                "kind": "create_calendar_event",
-                "event_id": body.get("id").cloned().unwrap_or(Value::Null),
-                "html_link": body.get("htmlLink").cloned().unwrap_or(Value::Null),
-            })
-        }
-        "send_telegram" => {
-            let text = payload_str(&payload, &["text", "message", "body"]).ok_or_else(|| {
-                AegisHttpError::BadRequest("Falta 'text' en la propuesta de Telegram".to_string())
-            })?;
-            let override_chat_id = payload.get("chat_id").and_then(|v| {
-                v.as_i64()
-                    .or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
-            });
-            let cfg = TenantDB::with_async(
-                auth.tenant_id.clone(),
-                auth.session_key_hash.clone(),
-                ank_core::telegram::load_config,
-            )
-            .await
-            .map_err(|e| {
-                AegisHttpError::Internal(anyhow::anyhow!("Failed to read Telegram config: {}", e))
-            })?;
-            let Some(cfg) = cfg.filter(|c| c.enabled && !c.bot_token.trim().is_empty()) else {
-                return Err(AegisHttpError::BadRequest(
-                    "Telegram no está vinculado o habilitado".to_string(),
-                ));
-            };
-            let target_chat_id = override_chat_id.or(cfg.linked_chat_id).ok_or_else(|| {
-                AegisHttpError::BadRequest("Telegram aún no tiene un chat vinculado".to_string())
-            })?;
-
-            state
-                .telegram
-                .send_message(&cfg.bot_token, target_chat_id, &text, None)
-                .await
-                .map_err(|e| AegisHttpError::BadGateway(format!("Telegram: {}", e)))?;
-
-            resolve_and_deliver(auth.tenant_id.clone(), auth.session_key_hash.clone(), id).await?;
-
-            json!({
-                "kind": "send_telegram",
-                "chat_id": target_chat_id,
-            })
-        }
-        "web_action" => {
-            let action = payload_str(&payload, &["action"]).unwrap_or_else(|| "click".to_string());
-            let ref_id = payload
-                .get("ref_id")
-                .and_then(|v| v.as_u64())
-                .map(|n| n as usize);
-            let selector = payload_str(&payload, &["selector"]);
-            let key = payload_str(&payload, &["key"]);
-
-            let snapshot = state
-                .browser
-                .execute_confirmed_action(
-                    &auth.tenant_id,
-                    &action,
-                    ref_id,
-                    selector.as_deref(),
-                    key.as_deref(),
-                )
-                .await
-                .map_err(|e| AegisHttpError::BadRequest(format!("Navegador: {}", e)))?;
-
-            resolve_and_deliver(auth.tenant_id.clone(), auth.session_key_hash.clone(), id).await?;
-
-            json!({
-                "kind": "web_action",
-                "action": action,
-                "snapshot": snapshot,
-            })
-        }
-        "whatsapp_inbound" => {
-            let reply_text = payload_str(&payload, &["reply_text", "text"]);
-            let to_jid = payload_str(&payload, &["chat_jid", "to_jid", "to"]);
-            if let (Some(to), Some(reply)) = (to_jid, reply_text) {
-                let delivery = state
-                    .whatsapp
-                    .send_or_queue_message(&auth.tenant_id, &auth.session_key_hash, &to, &reply)
-                    .await
-                    .map_err(|e| AegisHttpError::BadGateway(format!("WhatsApp: {}", e)))?;
-                resolve_and_deliver(auth.tenant_id.clone(), auth.session_key_hash.clone(), id)
-                    .await?;
-                json!({
-                    "kind": "whatsapp_inbound",
-                    "delivery": delivery,
-                })
-            } else {
-                resolve_and_deliver(auth.tenant_id.clone(), auth.session_key_hash.clone(), id)
-                    .await?;
-                json!({
-                    "kind": "whatsapp_inbound",
-                    "acknowledged": true,
-                })
-            }
-        }
-        "web_watcher_change" | "gmail_anticipation" | "pre_meeting_prep" | "calendar_conflict" => {
-            resolve_and_deliver(auth.tenant_id.clone(), auth.session_key_hash.clone(), id).await?;
-            json!({
-                "kind": kind,
-                "acknowledged": true,
-            })
-        }
-        other => {
-            return Err(AegisHttpError::BadRequest(format!(
-                "Tipo de Action Card no soportado: {}",
-                other
-            )));
-        }
-    };
-
-    Ok(execution_result)
 }
 
 #[derive(Debug, Deserialize)]
@@ -645,7 +282,14 @@ pub(super) async fn snooze_proactive_card(
 
     let until_for_db = until.clone();
     let resolved = TenantDB::with_async(auth.tenant_id, auth.session_key_hash, move |db| {
-        db.resolve_proposal(id, "pending", Some(&until_for_db))
+        let resolved = db.resolve_proposal(id, "pending", Some(&until_for_db))?;
+        if let Some(proposal) = resolved.as_ref() {
+            // CORE-471: evento de utilidad `snoozed` sin PII.
+            if let Some(kind) = proposal.get("kind").and_then(|v| v.as_str()) {
+                let _ = db.record_feedback_event(kind, "snoozed", chrono::Utc::now());
+            }
+        }
+        Ok(resolved)
     })
     .await
     .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("Failed to snooze proposal: {}", e)))?

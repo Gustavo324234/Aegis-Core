@@ -106,6 +106,46 @@ irm https://raw.githubusercontent.com/Gustavo324234/Aegis-Core/main/installer/in
 
 Ver [docs/CLI_REFERENCE.md](../docs/CLI_REFERENCE.md) para referencia completa y tabla de equivalencias.
 
+## Aegis Connect Relay (`wss://`) — Hostinger VPS & BYO-Relay
+
+Los templates de producción del relay público se encuentran en `installer/relay/`:
+
+- `installer/relay/aegis-connect-relay.service`: unidad `systemd` endurecida.
+- `installer/relay/Caddyfile`: reverse proxy TLS automático con soporte WebSocket (`/ws/connect`, `/u/<tenant>/*`, `/oauth/callback/*`, `/push/wake`).
+- `installer/relay/relay.env.example`: variables de entorno (`AEGIS_RELAY_SECRET`, `AEGIS_FCM_PROJECT_ID`, etc.).
+
+### Despliegue rápido en Ubuntu 22.04+ (Hostinger VPS o BYO)
+
+```bash
+# 1. Descargar binario release Linux x86_64 (baseline glibc 2.35)
+curl -fsSLO https://github.com/Gustavo324234/Aegis-Core/releases/latest/download/aegis-connect-relay-linux-x86_64.tar.gz
+tar -xzf aegis-connect-relay-linux-x86_64.tar.gz
+sudo install -m 0755 aegis-connect-relay-linux-x86_64 /usr/local/bin/aegis-connect-relay
+
+# 2. Configurar entorno y systemd
+sudo mkdir -p /etc/aegis-relay
+sudo cp installer/relay/relay.env.example /etc/aegis-relay/relay.env
+sudo chmod 0600 /etc/aegis-relay/relay.env
+sudo cp installer/relay/aegis-connect-relay.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now aegis-connect-relay
+
+# 3. Configurar Caddy con tu subdominio DNS (puerto 80/443 abiertos)
+# Verificar salud externa:
+curl -fsS https://<tu-subdominio>/health
+```
+
+### Conexión de tu nodo `ank-server` (`aegis_connect.json`)
+
+Generar el token HMAC del tenant (`HMAC-SHA256(AEGIS_RELAY_SECRET, "aegis-relay:<tenant>")`) y configurar `aegis_connect.json` en `AEGIS_DATA_DIR` (o variables `AEGIS_CONNECT_RELAY` + `AEGIS_CONNECT_TOKEN` + `AEGIS_CONNECT_TENANT`):
+
+```json
+{
+  "tenant": "tavo",
+  "token": "orion_id_tok_live_aegis_tavo_<hmac_hex>",
+  "relay_url": "wss://<tu-subdominio>/ws/connect"
+}
+```
+
 ## Source
 
 Migrado de: `Aegis-Installer` (archivado)

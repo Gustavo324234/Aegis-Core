@@ -1,17 +1,7 @@
-import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
-import { OAUTH_CONFIG } from '@/constants/oauth';
 import { buildUrl } from './bffClient';
 
 WebBrowser.maybeCompleteAuthSession();
-
-export interface OAuthTokens {
-  provider: 'google' | 'spotify';
-  accessToken: string;
-  refreshToken: string | null;
-  expiresIn: number;
-  scope: string;
-}
 
 export interface ConnectedAccountStatus {
   connected: boolean;
@@ -19,68 +9,20 @@ export interface ConnectedAccountStatus {
   scope?: string;
 }
 
-export async function connectProvider(
-  provider: 'google' | 'spotify'
-): Promise<OAuthTokens> {
-  const config = OAUTH_CONFIG[provider];
-  const redirectUri = AuthSession.makeRedirectUri({
-    scheme: 'aegis',
-    path: `oauth/${provider}`,
-  });
+export type OAuthProvider = 'google' | 'spotify';
 
-  const discovery = {
-    authorizationEndpoint: config.authorizationEndpoint,
-    tokenEndpoint: config.tokenEndpoint,
-  };
-
-  const request = new AuthSession.AuthRequest({
-    clientId: config.clientId,
-    scopes: [...config.scopes],
-    redirectUri,
-    usePKCE: true,
-    responseType: AuthSession.ResponseType.Code,
-  });
-
-  const result = await request.promptAsync(discovery);
-
-  if (result.type !== 'success') {
-    throw new Error(
-      result.type === 'cancel'
-        ? 'Cancelado por el usuario'
-        : `OAuth error: ${result.type}`
-    );
-  }
-
-  const tokenResult = await AuthSession.exchangeCodeAsync(
-    {
-      clientId: config.clientId,
-      code: result.params.code,
-      redirectUri,
-      extraParams: { code_verifier: request.codeVerifier ?? '' },
-    },
-    discovery
-  );
-
-  if (!tokenResult.accessToken) {
-    throw new Error('No se recibió access token');
-  }
-
-  return {
-    provider,
-    accessToken: tokenResult.accessToken,
-    refreshToken: tokenResult.refreshToken ?? null,
-    expiresIn: tokenResult.expiresIn ?? 3600,
-    scope: tokenResult.scope ?? config.scopes.join(' '),
-  };
-}
-
-export async function saveTokensToServer(
+/**
+ * CORE-464: Unified HTTPS OAuth PKCE flow via ank-server + relay bounce (`/oauth/callback/:provider`).
+ * Opens Chrome Custom Tabs / ASWebAuthenticationSession and returns on `aegis://oauth-done`.
+ * No tokens touch the mobile JS layer or relay storage.
+ */
+export async function connectProviderUnified(
   serverUrl: string,
   tenantId: string,
   sessionKey: string,
-  tokens: OAuthTokens
-): Promise<void> {
-  const res = await fetch(buildUrl(serverUrl, '/api/oauth/tokens'), {
+  provider: OAuthProvider,
+): Promise<{ status: 'ok' | 'cancel' }> {
+  const startRes = await fetch(buildUrl(serverUrl, `/api/oauth/${provider}/start`), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -88,23 +30,52 @@ export async function saveTokensToServer(
       'x-citadel-key': sessionKey,
     },
     body: JSON.stringify({
-      provider: tokens.provider,
-      access_token: tokens.accessToken,
-      refresh_token: tokens.refreshToken,
-      expires_in: tokens.expiresIn,
-      scope: tokens.scope,
+      client: 'mobile',
+      ...(provider === 'google' ? { include_extra_scopes: true } : {}),
     }),
   });
 
-  if (!res.ok) {
-    throw new Error(`Server error saving tokens: ${res.status}`);
+  if (!startRes.ok) {
+    const detail = (await startRes.text().catch(() => '')).slice(0, 180);
+    throw new Error(detail || `No se pudo iniciar OAuth para ${provider} (HTTP ${startRes.status})`);
   }
+
+  const startData = await startRes.json();
+  const authUrl = startData?.auth_url as string | undefined;
+  if (!authUrl) {
+    throw new Error('El servidor no devolvió auth_url.');
+  }
+
+  const returnUri = 'aegis://oauth-done';
+  const result = await WebBrowser.openAuthSessionAsync(authUrl, returnUri);
+
+  if (result.type === 'cancel' || result.type === 'dismiss') {
+    return { status: 'cancel' };
+  }
+  if (result.type !== 'success') {
+    throw new Error(`OAuth no completado (${result.type})`);
+  }
+
+  try {
+    const callbackUrl = new URL(result.url);
+    const statusParam = callbackUrl.searchParams.get('status');
+    if (statusParam && statusParam !== 'ok') {
+      const reason = callbackUrl.searchParams.get('reason') || 'Autorización rechazada';
+      throw new Error(reason);
+    }
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('Invalid URL')) {
+      throw err;
+    }
+  }
+
+  return { status: 'ok' };
 }
 
 export async function getOAuthStatus(
   serverUrl: string,
   tenantId: string,
-  sessionKey: string
+  sessionKey: string,
 ): Promise<Record<string, ConnectedAccountStatus>> {
   const res = await fetch(buildUrl(serverUrl, '/api/oauth/status'), {
     headers: {
@@ -120,7 +91,7 @@ export async function disconnectProvider(
   serverUrl: string,
   tenantId: string,
   sessionKey: string,
-  provider: string
+  provider: string,
 ): Promise<void> {
   await fetch(buildUrl(serverUrl, `/api/oauth/${provider}`), {
     method: 'DELETE',

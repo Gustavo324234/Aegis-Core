@@ -1,0 +1,22 @@
+[Unit]
+Description=Aegis Connect Relay (Public WSS Tunnel & Zero-Knowledge Push)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+EnvironmentFile=/etc/aegis-relay/relay.env
+ExecStart=/usr/local/bin/aegis-connect-relay
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

@@ -116,6 +116,16 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         push_unique("manage_google_calendar");
     }
 
+    // 2b. Music & Spotify/YouTube playback
+    let music_kws = [
+        "musica", "música", "cancion", "canción", "spotify", "youtube", "reproduc", "pone ",
+        "poné ", "escuchar", "playlist", "pausa", "volumen", "rock", "jazz", "pop", "tema ",
+        "album", "álbum", "banda ", "artista",
+    ];
+    if has_any(&recent_window, &music_kws) {
+        push_unique("play_music");
+    }
+
     // 3. WhatsApp & contacts
     let whatsapp_kws = [
         "whatsapp",
@@ -284,6 +294,25 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         push_unique("manage_dashboard_panel");
     }
 
+    // 5.4 CORE-471: Órdenes Permanentes (*Standing Orders*)
+    let standing_kws = [
+        "orden permanente",
+        "órdenes permanentes",
+        "standing order",
+        "standing orders",
+        "auto-ejecut",
+        "auto ejecut",
+        "delegá",
+        "delegar",
+        "automatizá",
+        "automatiza",
+        "sin pedirme permiso",
+        "sin confirmar",
+    ];
+    if has_any(&recent_window, &standing_kws) {
+        push_unique("manage_standing_order");
+    }
+
     // 5.5 CORE-420: Directorio de Personas Unificado (ficha por vínculo/nombre).
     // El bloque determinístico del directorio se inyecta en el prompt desde el
     // enclave; acá solo garantizamos que la herramienta esté disponible.
@@ -366,8 +395,10 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
                         "manage_people" => push_unique("manage_people"),
                         "manage_reminder" => push_unique("manage_reminder"),
                         "manage_google_calendar" => push_unique("manage_google_calendar"),
+                        "play_music" => push_unique("play_music"),
                         "manage_whatsapp" => push_unique("manage_whatsapp"),
                         "manage_users" => push_unique("manage_users"),
+                        "manage_standing_order" => push_unique("manage_standing_order"),
                         "inspect_github_repo" => push_unique("inspect_github_repo"),
                         _ => {}
                     }
@@ -592,22 +623,15 @@ impl CognitiveHAL {
             _ => String::new(),
         };
 
-        let has_music_plugin = !casual_turn
-            && self
-                .plugin_manager
-                .read()
-                .await
-                .is_plugin_active("music_search");
+        let has_music_tool = !casual_turn
+            && select_chat_tool_names(&pcb.memory_pointers.l1_instruction, &[])
+                .contains(&"play_music");
 
-        let music_section = if has_music_plugin {
+        let music_section = if has_music_tool {
             "\n\nMÚSICA — INSTRUCCIONES:\
-             \n- Para reproducir: [SYS_CALL_PLUGIN(\"music_search\", {\"query\": \"<artista canción>\", \"max_results\": 1})] y luego [MUSIC_PLAY:youtube:<video_id>] (o [MUSIC_PLAY:spotify:<track_id>] si usas Spotify)\
-             \n- Para pausar: responde brevemente y termina con [MUSIC_PAUSE]\
-             \n- Para continuar: responde brevemente y termina con [MUSIC_RESUME]\
-             \n- Para detener: responde brevemente y termina con [MUSIC_STOP]\
-             \n- Para cambiar volumen: termina con [MUSIC_VOLUME:<0-100>]\
-             \n- Para cambiar canción: haz una nueva búsqueda y usa [MUSIC_PLAY:youtube:<nuevo_video_id>]\
-             \nNunca expliques estos tags al usuario. Solo úsalos.\n"
+             \n- Usá siempre la tool `play_music` (no digas que no tenés reproductor).\
+             \n- Al responder luego de usar `play_music`, incluí al final de tu respuesta el tag exacto devuelto por la tool (por ejemplo `[MUSIC_PLAY:spotify:<track_id>]`, `[MUSIC_PLAY:youtube:<video_id>]`, `[MUSIC_PAUSE]`, `[MUSIC_RESUME]`, `[MUSIC_STOP]` o `[MUSIC_VOLUME:<0-100>]`).\
+             \n- Nunca expliques esos tags al usuario; solo incluilos al final.\n"
         } else {
             ""
         };
@@ -697,27 +721,88 @@ impl CognitiveHAL {
                         "ChronosConsolidator" | "ChronosTriage" | "ChronosDeepPrep"
                     );
                     if !is_chronos_bg {
-                        if let Ok(queued) = db.list_queued_outbox(3) {
-                            if !queued.is_empty() {
-                                let mut lines = Vec::new();
-                                for item in &queued {
-                                    let id = item.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-                                    let msg = item
-                                        .get("message_text")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("")
-                                        .trim();
-                                    if id > 0 && !msg.is_empty() {
-                                        lines.push(format!("- (#{}) {}", id, msg));
-                                    }
+                        // CORE-471: piggyback contextual inteligente. Sólo se
+                        // inyecta en `dynamic_ctx` (messages[0] queda estático)
+                        // si el turno es casual, hay coincidencia de tema o el
+                        // aviso es de prioridad alta/crítica.
+                        let user_prompt = pcb.memory_pointers.l1_instruction.clone();
+                        let mut lines: Vec<String> = Vec::new();
+                        if let Ok(queued) = db.list_queued_outbox(5) {
+                            for item in &queued {
+                                if lines.len() >= 3 {
+                                    break;
                                 }
-                                if !lines.is_empty() {
-                                    pending_outbox_section = format!(
-                                        "\n[PENDIENTE POR COMENTAR AL USUARIO]\nMientras el usuario no estaba, dejaste anotado esto para comentarle apenas hablen:\n{}\nInstrucción: Respondé primero a lo que el usuario acaba de pedirte y, en el mismo mensaje con total naturalidad y brevedad, comentale este aviso pendiente.\n",
-                                        lines.join("\n")
+                                let id = item.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                                let msg = item
+                                    .get("message_text")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .trim();
+                                let priority = item
+                                    .get("priority")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("normal");
+                                if id > 0
+                                    && !msg.is_empty()
+                                    && piggyback_allowed(&user_prompt, casual_turn, priority, msg)
+                                {
+                                    lines.push(format!("- (#{}) {}", id, msg));
+                                }
+                            }
+                        }
+                        if let Ok(opportunities) = db.list_undelivered_contextual_opportunities(5) {
+                            let thresholds = db
+                                .get_anticipatory_settings()
+                                .map(|s| s.thresholds)
+                                .unwrap_or_default();
+                            let now_utc = chrono::Utc::now();
+                            for opp in &opportunities {
+                                if lines.len() >= 3 {
+                                    break;
+                                }
+                                let id = opp.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                                let title = opp
+                                    .get("title")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .trim();
+                                let rationale = opp
+                                    .get("rationale")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .trim();
+                                let kind = opp.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+                                let score =
+                                    opp.get("score").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                                let text = if rationale.is_empty() {
+                                    title.to_string()
+                                } else {
+                                    format!("{} — {}", title, rationale)
+                                };
+                                let priority = if score >= thresholds.min_push_score {
+                                    "high"
+                                } else {
+                                    "normal"
+                                };
+                                let hint = format!("{} {} {}", kind, title, rationale);
+                                if id > 0
+                                    && !text.trim().is_empty()
+                                    && piggyback_allowed(&user_prompt, casual_turn, priority, &hint)
+                                {
+                                    lines.push(format!("- (#{}) {}", id, text));
+                                    let _ = db.mark_opportunity_delivered_via(
+                                        id,
+                                        "delivered_chat",
+                                        now_utc,
                                     );
                                 }
                             }
+                        }
+                        if !lines.is_empty() {
+                            pending_outbox_section = format!(
+                                "\n[PENDIENTE POR COMENTAR AL USUARIO]\nMientras el usuario no estaba, dejaste anotado esto para comentarle apenas hablen:\n{}\nInstrucción: Respondé primero a lo que el usuario acaba de pedirte y, en el mismo mensaje con total naturalidad y brevedad, comentale este aviso pendiente.\n",
+                                lines.join("\n")
+                            );
                         }
                     }
                     if !casual_turn {
@@ -837,5 +922,133 @@ impl CognitiveHAL {
 
             (messages, warnings)
         }
+    }
+}
+
+/// CORE-471: decide si un aviso pendiente puede inyectarse en este turno.
+/// Se permite si (a) es un turno casual/saludo, (b) hay coincidencia de
+/// entidad/tema con el mensaje, o (c) la prioridad es alta/crítica. Una
+/// consulta técnica enfocada sin relación se pospone.
+pub(crate) fn piggyback_allowed(
+    prompt: &str,
+    casual_turn: bool,
+    priority: &str,
+    item_text: &str,
+) -> bool {
+    let priority = priority.trim().to_lowercase();
+    if matches!(priority.as_str(), "high" | "critical") {
+        return true;
+    }
+    if casual_turn || is_casual_opening(prompt) {
+        return true;
+    }
+    let overlap = shares_topic_token(prompt, item_text);
+    if CognitiveHAL::is_technical_request(prompt) && !overlap {
+        return false;
+    }
+    overlap
+}
+
+fn is_casual_opening(prompt: &str) -> bool {
+    let cleaned: String = prompt
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| !matches!(c, '!' | '?' | '.' | ',' | '¡' | '¿'))
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() || trimmed.len() > 32 {
+        return false;
+    }
+    matches!(
+        trimmed,
+        "hola"
+            | "holi"
+            | "holis"
+            | "buenas"
+            | "buen dia"
+            | "buen día"
+            | "buenos dias"
+            | "buenos días"
+            | "buenas tardes"
+            | "buenas noches"
+            | "hello"
+            | "hi"
+            | "hey"
+            | "que tal"
+            | "qué tal"
+            | "como estas"
+            | "cómo estás"
+            | "todo bien"
+            | "gracias"
+            | "muchas gracias"
+            | "chau"
+            | "adios"
+            | "adiós"
+            | "novedades"
+            | "que hay de nuevo"
+            | "como venimos"
+            | "cómo venimos"
+    )
+}
+
+fn topic_tokens(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| t.chars().count() >= 4)
+        .map(|t| t.to_string())
+        .collect()
+}
+
+fn shares_topic_token(prompt: &str, item_text: &str) -> bool {
+    let prompt_tokens = topic_tokens(prompt);
+    if prompt_tokens.is_empty() {
+        return false;
+    }
+    topic_tokens(item_text)
+        .iter()
+        .any(|token| prompt_tokens.contains(token))
+}
+
+#[cfg(test)]
+mod piggyback_tests {
+    use super::*;
+
+    #[test]
+    fn piggyback_blocks_unrelated_technical_turn() {
+        let prompt = "Corregí un bug de compilación en el módulo de scheduler Rust";
+        assert!(!piggyback_allowed(
+            prompt,
+            false,
+            "normal",
+            "Recordatorio: pagar la factura de luz"
+        ));
+    }
+
+    #[test]
+    fn piggyback_allows_casual_opening_and_high_priority() {
+        assert!(piggyback_allowed(
+            "Hola!",
+            false,
+            "normal",
+            "Recordatorio: pagar la factura de luz"
+        ));
+        assert!(piggyback_allowed(
+            "Corregí un bug de compilación en scheduler",
+            false,
+            "high",
+            "Recordatorio: pagar la factura"
+        ));
+    }
+
+    #[test]
+    fn piggyback_allows_entity_overlap_even_on_technical_turn() {
+        let prompt = "Cómo viene el presupuesto de la imprenta?";
+        assert!(piggyback_allowed(
+            prompt,
+            false,
+            "normal",
+            "Compromiso abierto: enviar presupuesto comercial"
+        ));
     }
 }

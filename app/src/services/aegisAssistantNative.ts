@@ -15,7 +15,9 @@ interface AegisNativeInterface {
     tenantId: string,
     sessionKey: string,
     agentName: string,
-    hangoverMs: number
+    hangoverMs: number,
+    userGender?: string,
+    personaTone?: string
   ): Promise<boolean>;
   stopContinuousListening(): Promise<boolean>;
   isContinuousListening(): Promise<boolean>;
@@ -54,7 +56,9 @@ export async function startAlwaysOnListening(
   tenantId: string,
   sessionKey: string,
   agentName: string,
-  hangoverMs = 2400
+  hangoverMs = 2400,
+  userGender: 'male' | 'female' | 'neutral' = 'neutral',
+  personaTone: 'cordial' | 'warm' | 'direct' = 'cordial'
 ): Promise<boolean> {
   if (!nativeModule) return false;
   return nativeModule.startContinuousListening(
@@ -62,7 +66,9 @@ export async function startAlwaysOnListening(
     tenantId,
     sessionKey,
     agentName || 'Aegis',
-    hangoverMs
+    hangoverMs,
+    userGender,
+    personaTone
   );
 }
 

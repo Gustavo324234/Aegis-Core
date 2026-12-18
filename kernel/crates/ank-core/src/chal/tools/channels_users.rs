@@ -144,6 +144,250 @@ impl CognitiveHAL {
                 }
             }
 
+            "play_music" => {
+                let tenant_id = match &pcb.tenant_id {
+                    Some(t) => t.clone(),
+                    None => return "{\"error\":\"no_tenant_id\"}".to_string(),
+                };
+                let Some(session_key) = Self::valid_pcb_session_key(pcb) else {
+                    return "{\"error\":\"missing_session_key\"}".to_string();
+                };
+                let action = args["action"]
+                    .as_str()
+                    .unwrap_or("play")
+                    .trim()
+                    .to_lowercase();
+
+                match action.as_str() {
+                    "pause" => {
+                        return serde_json::json!({
+                            "status": "ok",
+                            "action": "pause",
+                            "tag": "[MUSIC_PAUSE]",
+                            "instruction": "Incluí exactamente [MUSIC_PAUSE] al final de tu respuesta."
+                        })
+                        .to_string();
+                    }
+                    "resume" => {
+                        return serde_json::json!({
+                            "status": "ok",
+                            "action": "resume",
+                            "tag": "[MUSIC_RESUME]",
+                            "instruction": "Incluí exactamente [MUSIC_RESUME] al final de tu respuesta."
+                        })
+                        .to_string();
+                    }
+                    "stop" => {
+                        return serde_json::json!({
+                            "status": "ok",
+                            "action": "stop",
+                            "tag": "[MUSIC_STOP]",
+                            "instruction": "Incluí exactamente [MUSIC_STOP] al final de tu respuesta."
+                        })
+                        .to_string();
+                    }
+                    "volume" => {
+                        let vol = args["volume"].as_u64().unwrap_or(70).clamp(0, 100);
+                        let tag = format!("[MUSIC_VOLUME:{}]", vol);
+                        return serde_json::json!({
+                            "status": "ok",
+                            "action": "volume",
+                            "volume": vol,
+                            "tag": tag,
+                            "instruction": format!("Incluí exactamente {} al final de tu respuesta.", tag)
+                        })
+                        .to_string();
+                    }
+                    _ => {}
+                }
+
+                let query = args["query"].as_str().unwrap_or("").trim().to_string();
+                if query.is_empty() {
+                    return "{\"error\":\"missing_query\"}".to_string();
+                }
+                let preferred = args["provider"]
+                    .as_str()
+                    .unwrap_or("auto")
+                    .trim()
+                    .to_lowercase();
+
+                let (has_spotify, has_google) =
+                    match crate::enclave::TenantDB::open(&tenant_id, session_key) {
+                        Ok(db) => (
+                            db.is_oauth_connected("spotify").unwrap_or(false),
+                            db.is_oauth_connected("google").unwrap_or(false),
+                        ),
+                        Err(_) => (false, false),
+                    };
+
+                if !has_spotify && !has_google {
+                    return serde_json::json!({
+                        "error": "no_music_provider",
+                        "message": "No hay Spotify ni Google conectado. Pedile al usuario que conecte uno en Settings → Cuentas."
+                    })
+                    .to_string();
+                }
+
+                // 1. Try Spotify when requested or available in auto mode
+                if has_spotify && preferred != "youtube" {
+                    if let Ok(token) = crate::oauth::get_or_refresh_token_for_tenant(
+                        &self.http_client,
+                        &tenant_id,
+                        session_key,
+                        "spotify",
+                        false,
+                    )
+                    .await
+                    {
+                        let url = format!(
+                            "https://api.spotify.com/v1/search?q={}&type=track&limit=5",
+                            urlencoding::encode(&query)
+                        );
+                        if let Ok(resp) = self
+                            .http_client
+                            .get(&url)
+                            .bearer_auth(&token)
+                            .timeout(std::time::Duration::from_secs(6))
+                            .send()
+                            .await
+                        {
+                            if resp.status().is_success() {
+                                if let Ok(data) = resp.json::<serde_json::Value>().await {
+                                    let items = data["tracks"]["items"]
+                                        .as_array()
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    if let Some(first) = items.first() {
+                                        let track_id =
+                                            first["id"].as_str().unwrap_or("").to_string();
+                                        let track_uri =
+                                            first["uri"].as_str().unwrap_or("").to_string();
+                                        let title =
+                                            first["name"].as_str().unwrap_or("").to_string();
+                                        let artist = first["artists"][0]["name"]
+                                            .as_str()
+                                            .unwrap_or("")
+                                            .to_string();
+
+                                        if action == "play" && !track_uri.is_empty() {
+                                            // Best-effort trigger on active Spotify Connect device
+                                            let _ = self
+                                                .http_client
+                                                .put("https://api.spotify.com/v1/me/player/play")
+                                                .bearer_auth(&token)
+                                                .json(&serde_json::json!({ "uris": [track_uri] }))
+                                                .timeout(std::time::Duration::from_secs(4))
+                                                .send()
+                                                .await;
+                                        }
+
+                                        let results: Vec<serde_json::Value> = items
+                                            .iter()
+                                            .map(|t| {
+                                                serde_json::json!({
+                                                    "track_id": t["id"].as_str().unwrap_or(""),
+                                                    "title": t["name"].as_str().unwrap_or(""),
+                                                    "artist": t["artists"][0]["name"].as_str().unwrap_or(""),
+                                                    "album": t["album"]["name"].as_str().unwrap_or(""),
+                                                })
+                                            })
+                                            .collect();
+
+                                        let tag = format!("[MUSIC_PLAY:spotify:{}]", track_id);
+                                        return serde_json::json!({
+                                            "status": "ok",
+                                            "provider": "spotify",
+                                            "track_id": track_id,
+                                            "title": title,
+                                            "artist": artist,
+                                            "tag": tag,
+                                            "instruction": format!("Incluí exactamente {} al final de tu respuesta.", tag),
+                                            "results": results,
+                                        })
+                                        .to_string();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Fallback to YouTube via Google OAuth
+                if has_google && preferred != "spotify" {
+                    if let Ok(token) = crate::oauth::get_or_refresh_token_for_tenant(
+                        &self.http_client,
+                        &tenant_id,
+                        session_key,
+                        "google",
+                        false,
+                    )
+                    .await
+                    {
+                        let url = format!(
+                            "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&q={}&maxResults=5",
+                            urlencoding::encode(&query)
+                        );
+                        if let Ok(resp) = self
+                            .http_client
+                            .get(&url)
+                            .bearer_auth(&token)
+                            .timeout(std::time::Duration::from_secs(6))
+                            .send()
+                            .await
+                        {
+                            if resp.status().is_success() {
+                                if let Ok(data) = resp.json::<serde_json::Value>().await {
+                                    let items =
+                                        data["items"].as_array().cloned().unwrap_or_default();
+                                    if let Some(first) = items.first() {
+                                        let video_id = first["id"]["videoId"]
+                                            .as_str()
+                                            .unwrap_or("")
+                                            .to_string();
+                                        let title = first["snippet"]["title"]
+                                            .as_str()
+                                            .unwrap_or("")
+                                            .to_string();
+                                        let channel = first["snippet"]["channelTitle"]
+                                            .as_str()
+                                            .unwrap_or("")
+                                            .to_string();
+                                        let results: Vec<serde_json::Value> = items
+                                            .iter()
+                                            .map(|item| {
+                                                serde_json::json!({
+                                                    "video_id": item["id"]["videoId"].as_str().unwrap_or(""),
+                                                    "title": item["snippet"]["title"].as_str().unwrap_or(""),
+                                                    "channel": item["snippet"]["channelTitle"].as_str().unwrap_or(""),
+                                                })
+                                            })
+                                            .collect();
+                                        let tag = format!("[MUSIC_PLAY:youtube:{}]", video_id);
+                                        return serde_json::json!({
+                                            "status": "ok",
+                                            "provider": "youtube",
+                                            "video_id": video_id,
+                                            "title": title,
+                                            "channel": channel,
+                                            "tag": tag,
+                                            "instruction": format!("Incluí exactamente {} al final de tu respuesta.", tag),
+                                            "results": results,
+                                        })
+                                        .to_string();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                serde_json::json!({
+                    "error": "music_search_failed",
+                    "message": "No se encontraron resultados o faltan permisos en Spotify/YouTube."
+                })
+                .to_string()
+            }
+
             "manage_whatsapp" => {
                 let tenant_id = match &pcb.tenant_id {
                     Some(t) => t.clone(),

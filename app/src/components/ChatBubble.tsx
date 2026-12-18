@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as voiceService from '@/services/voiceService';
+import type { SyncDeliveryStatus } from '@/types/chat';
 
 interface ChatBubbleProps {
   message: {
@@ -10,6 +11,7 @@ interface ChatBubbleProps {
     isStreaming: boolean;
     timestamp: number;
     proactiveProposalId?: number;
+    syncStatus?: SyncDeliveryStatus;
   };
   language: 'en' | 'es';
   onApproveProposal?: (id: number) => void;
@@ -23,6 +25,20 @@ export default function ChatBubble({
   onDismissProposal,
 }: ChatBubbleProps) {
   const isUser = message.role === 'user';
+  const syncLabel =
+    message.syncStatus === 'pending'
+      ? language === 'es'
+        ? '· Pendiente'
+        : '· Pending'
+      : message.syncStatus === 'syncing'
+        ? language === 'es'
+          ? '· Sincronizando'
+          : '· Syncing'
+        : message.syncStatus === 'failed'
+          ? language === 'es'
+            ? '· Reintentar al conectar'
+            : '· Retry on reconnect'
+          : '';
 
   return (
     <View style={[styles.bubble, isUser ? styles.userBubble : styles.assistantBubble]}>
@@ -31,7 +47,9 @@ export default function ChatBubble({
           {isUser ? 'USER' : 'AEGIS'}
         </Text>
         {!isUser && !message.isStreaming && (
-          <TouchableOpacity onPress={() => voiceService.speak(message.content, language === 'es' ? 'es-ES' : 'en-US')}>
+          <TouchableOpacity
+            onPress={() => voiceService.speak(message.content, language === 'es' ? 'es-ES' : 'en-US')}
+          >
             <Ionicons name="volume-medium-outline" size={16} color="#7C6FE0" />
           </TouchableOpacity>
         )}
@@ -58,6 +76,7 @@ export default function ChatBubble({
       )}
       <Text style={styles.timestamp}>
         {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+        {syncLabel ? ` ${syncLabel}` : ''}
       </Text>
     </View>
   );
@@ -70,15 +89,35 @@ const styles = StyleSheet.create({
   userRole: { color: '#666' },
   assistantRole: { color: '#7C6FE0' },
   userBubble: { alignSelf: 'flex-end', backgroundColor: '#1A1A1A', borderBottomRightRadius: 2 },
-  assistantBubble: { alignSelf: 'flex-start', backgroundColor: '#0A0A0A', borderWidth: 1, borderColor: '#1A1A1A', borderBottomLeftRadius: 2 },
+  assistantBubble: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#0A0A0A',
+    borderWidth: 1,
+    borderColor: '#1A1A1A',
+    borderBottomLeftRadius: 2,
+  },
   messageText: { fontSize: 15, lineHeight: 22 },
   userText: { color: '#FFF' },
   assistantText: { color: '#EEE' },
   cursor: { color: '#00E5CC', fontWeight: 'bold' },
   actionRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
-  approveBtn: { backgroundColor: 'rgba(16,185,129,0.2)', borderWidth: 1, borderColor: 'rgba(16,185,129,0.45)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
+  approveBtn: {
+    backgroundColor: 'rgba(16,185,129,0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(16,185,129,0.45)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
   approveText: { color: '#6EE7B7', fontSize: 12, fontWeight: '600' },
-  dismissBtn: { backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
+  dismissBtn: {
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.15)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
   dismissText: { color: '#AAA', fontSize: 12 },
-  timestamp: { fontSize: 9, color: '#444', marginTop: 6, textAlign: 'right' },
+  timestamp: { fontSize: 9, color: '#666', marginTop: 6, textAlign: 'right' },
 });

@@ -1,3 +1,4 @@
+pub mod anticipatory;
 pub mod cascade;
 pub mod lookahead;
 pub mod sensors;
@@ -50,6 +51,11 @@ pub struct ChronosDaemon {
     last_sensor_poll: Arc<RwLock<DateTime<Utc>>>,
     /// Dependencias opcionales v2 para Server Tick 24/7, cascada y persistencia.
     runtime: Option<ChronosRuntimeDeps>,
+    /// CORE-470: configuración, wake reactivo y guardia single-flight del motor anticipatorio.
+    anticipatory_cfg: anticipatory::AnticipatoryConfig,
+    anticipatory_wake: anticipatory::AnticipatoryWakeHandle,
+    anticipatory_inflight: anticipatory::SingleFlight,
+    last_anticipatory_sweep: Arc<RwLock<DateTime<Utc>>>,
 }
 
 impl ChronosDaemon {
@@ -70,12 +76,25 @@ impl ChronosDaemon {
             last_lookahead: Arc::new(RwLock::new(Utc::now() - chrono::Duration::hours(5))),
             last_sensor_poll: Arc::new(RwLock::new(Utc::now() - chrono::Duration::minutes(20))),
             runtime: None,
+            anticipatory_cfg: anticipatory::AnticipatoryConfig::default(),
+            anticipatory_wake: anticipatory::AnticipatoryWakeHandle::new(),
+            anticipatory_inflight: anticipatory::SingleFlight::default(),
+            last_anticipatory_sweep: Arc::new(RwLock::new(Utc::now() - chrono::Duration::hours(1))),
         }
     }
 
     pub fn with_runtime(mut self, deps: ChronosRuntimeDeps) -> Self {
         self.runtime = Some(deps);
         self
+    }
+
+    pub fn with_anticipatory_config(mut self, cfg: anticipatory::AnticipatoryConfig) -> Self {
+        self.anticipatory_cfg = cfg;
+        self
+    }
+
+    pub fn anticipatory_wake_handle(&self) -> anticipatory::AnticipatoryWakeHandle {
+        self.anticipatory_wake.clone()
     }
 
     /// Inicia el bucle infinito del demonio en un hilo de background.
@@ -86,12 +105,19 @@ impl ChronosDaemon {
 
     /// Inicia ChronosDaemon v2 con apagado ordenado vía `shutdown_rx`.
     pub fn start_with_shutdown(self, mut shutdown_rx: tokio::sync::watch::Receiver<bool>) {
+        anticipatory::register_global_wake(self.anticipatory_wake.clone());
+        let wake = self.anticipatory_wake.clone();
+        let debounce = self.anticipatory_cfg.debounce;
         tokio::spawn(async move {
             info!("Chronos Daemon v2 started. Monitoring 24/7 ticks & idle states...");
 
             loop {
                 tokio::select! {
                     _ = sleep(Duration::from_secs(30)) => {}
+                    _ = wake.notified() => {
+                        // CORE-470: micro-debounce reactivo para coalescer ráfagas.
+                        sleep(debounce).await;
+                    }
                     _ = shutdown_rx.changed() => {
                         if *shutdown_rx.borrow() {
                             info!("Chronos Daemon v2 shutting down cleanly.");
@@ -110,8 +136,59 @@ impl ChronosDaemon {
                 if let Err(e) = self.run_step().await {
                     error!("Chronos execution step failed: {}", e);
                 }
+                let pending = wake.take_pending();
+                self.run_anticipatory_pass(pending).await;
             }
         });
+    }
+
+    /// CORE-470: camino reactivo (tenants despertados) + barrido periódico
+    /// de 10-15 min para oportunidades basadas en el paso del tiempo.
+    async fn run_anticipatory_pass(&self, pending: Vec<String>) {
+        let Some(ref rt) = self.runtime else {
+            return;
+        };
+        let tenants = self.resolve_active_tenants().await;
+        let map = anticipatory::active_tenant_map(&tenants);
+        let sweep_due = {
+            let last = self.last_anticipatory_sweep.read().await;
+            let interval = chrono::Duration::from_std(self.anticipatory_cfg.sweep_interval)
+                .unwrap_or_else(|_| chrono::Duration::minutes(12));
+            Utc::now() - *last >= interval
+        };
+        if sweep_due {
+            let mut last = self.last_anticipatory_sweep.write().await;
+            *last = Utc::now();
+        }
+        let mut targets: HashSet<String> = pending.into_iter().collect();
+        if sweep_due {
+            for (tenant_id, _, _) in &tenants {
+                targets.insert(tenant_id.clone());
+            }
+        }
+        if targets.is_empty() {
+            return;
+        }
+        let now = Utc::now();
+        for tenant_id in targets {
+            let Some((session_key, budget)) = map.get(&tenant_id).cloned() else {
+                continue;
+            };
+            if let Err(e) = anticipatory::run_anticipatory_cycle(
+                &tenant_id,
+                &session_key,
+                budget,
+                now,
+                &self.anticipatory_cfg,
+                &self.anticipatory_inflight,
+                Some(rt.hal.clone()),
+                Some(&rt.outbox_router),
+            )
+            .await
+            {
+                error!(tenant = %tenant_id, "Anticipatory cycle failed: {}", e);
+            }
+        }
     }
 
     /// Determina si el sistema está en estado IDLE (Inactivo).
@@ -135,7 +212,7 @@ impl ChronosDaemon {
     pub fn build_consolidation_pcb(&self, tenant_id: &str, raw_text: &str) -> PCB {
         let l1_prompt = format!(
             "Analizá los siguientes fragmentos recientes de conversación con el usuario y extraé hechos personales implícitos o explícitos que valga la pena recordar a largo plazo (gustos, horarios, familia, salud, proyectos, preferencias).\n\
-            Respondé estrictamente en formato JSON: {{\"summary\": \"...\", \"tags\": [\"...\"], \"facts\": [{{\"category\": \"preferencias|rutina|salud|trabajo|general\", \"fact\": \"...\"}}]}}\n\n\
+            Respondé estrictamente en formato JSON: {{\"summary\": \"...\", \"tags\": [\"...\"], \"facts\": [{{\"category\": \"preferencias|rutina|salud|trabajo|general\", \"fact\": \"...\"}}], \"open_loops\": [{{\"kind\": \"user_promised|waiting_on_person\", \"person_hint\": \"...\", \"topic\": \"...\", \"due_at\": \"YYYY-MM-DD HH:MM\"}}]}}\n\n\
             CONVERSATION / EVENTS:\n{}",
             raw_text
         );
@@ -215,6 +292,12 @@ impl ChronosDaemon {
                     }
                 }
             }
+
+            // CORE-468: drenar reintentos vencidos del outbox proactivo.
+            let _ = rt
+                .outbox_router
+                .drain_due_retries(tenant_id, session_key, Utc::now())
+                .await;
 
             // Watchers vencidos: Nivel 0 SHA-256 diff, solo escala a Nivel 1/2 si hubo cambios.
             if let Ok(signals) =
@@ -583,9 +666,9 @@ mod tests {
 
     #[test]
     fn test_chronos_budget_and_level0_dedup() -> anyhow::Result<()> {
-        let dir = std::env::temp_dir().join(format!("aegis_chronos_test_{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        std::env::set_var("AEGIS_DATA_DIR", &dir);
+        // CORE-471: aislamiento con lock para no pisar AEGIS_DATA_DIR de
+        // tests concurrentes que también abren TenantDB.
+        let _env = crate::enclave::ScopedTestDataDir::new()?;
         let db = TenantDB::open("test_chronos_v2", "test_key_chronos")?;
 
         // Daily LLM budget enforcement
@@ -626,7 +709,6 @@ mod tests {
             "Ofertas de verano"
         ));
 
-        let _ = std::fs::remove_dir_all(dir);
         Ok(())
     }
 }

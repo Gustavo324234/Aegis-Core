@@ -75,6 +75,26 @@ impl TenantDB {
             "INSERT",
             Some(&data.to_string()),
         );
+
+        // CORE-469 (EPIC 70): puente transitorio Señal → Oportunidad. Mientras
+        // CORE-470 invierte el flujo en los sensores, toda propuesta emitida
+        // queda registrada en el bus unificado con un `dedup_key` estable.
+        // `signal_ref` referencia la propuesta sin duplicar su payload crudo.
+        let signal = crate::enclave::NewProactiveSignal {
+            source_sensor: source_sensor.to_string(),
+            signal_kind: kind.to_string(),
+            signal_ref: format!("proposal:{}", id),
+            entities: serde_json::json!({ "proposal_id": id }),
+            summary_sandboxed: title.to_string(),
+            urgency_hint: "normal".to_string(),
+            trusted_level0: source_sensor == "android_notification",
+            dedup_key: format!("proposal:{}", id),
+            observed_at: None,
+        };
+        if let Err(err) = self.record_proactive_signal(&signal) {
+            tracing::warn!(error = %err, proposal_id = id, "CORE-469: signal bridge failed");
+        }
+
         Ok(id)
     }
 
@@ -187,8 +207,15 @@ impl TenantDB {
                      ON CONFLICT(kind, source_sensor) DO UPDATE SET
                         approved_count = proactive_feedback.approved_count + excluded.approved_count,
                         dismissed_count = proactive_feedback.dismissed_count + excluded.dismissed_count",
-                    rusqlite::params![kind, sensor, approved, dismissed],
+                    rusqlite::params![&kind, &sensor, approved, dismissed],
                 );
+                // CORE-471: evento de utilidad sin PII para guardrails y métricas.
+                let event = if status == "approved" {
+                    "approved"
+                } else {
+                    "dismissed"
+                };
+                let _ = self.record_feedback_event(&kind, event, chrono::Utc::now());
             }
             let data = serde_json::json!({ "id": id, "status": status });
             let _ = self.record_sync_log(
@@ -288,7 +315,7 @@ impl TenantDB {
         }
         let status = match via {
             "chat_turn" => "delivered_chat",
-            "ui_approve" => "delivered_ui",
+            "ui_approve" | "ws_live" => "delivered_ui",
             _ => "delivered_channel",
         };
         let mut total = 0usize;
@@ -296,17 +323,93 @@ impl TenantDB {
             total += self.connection.execute(
                 "UPDATE proactive_outbox
                  SET status = ?2, delivered_via = ?3, delivered_at = CURRENT_TIMESTAMP
-                 WHERE id = ?1 AND status = 'queued'",
+                 WHERE id = ?1 AND status IN ('queued', 'failed')",
                 rusqlite::params![id, status, via],
             )?;
         }
         Ok(total)
     }
 
+    /// CORE-468: registra un fallo de entrega retryable. Incrementa `attempts`,
+    /// guarda el motivo (sin PII) y, si `next_retry_at` es `Some`, deja el ítem
+    /// en `failed` para que `drain_due_retries` lo reintente. Con `None` vuelve a
+    /// `queued` para que el chat lo surface orgánicamente (fin de reintentos).
+    pub fn mark_outbox_failed(
+        &self,
+        id: i64,
+        reason: &str,
+        next_retry_at: Option<&str>,
+    ) -> Result<usize> {
+        let status = if next_retry_at.is_some() {
+            "failed"
+        } else {
+            "queued"
+        };
+        let changed = self.connection.execute(
+            "UPDATE proactive_outbox
+             SET status = ?2, attempts = attempts + 1, last_error = ?3, next_retry_at = ?4
+             WHERE id = ?1 AND status IN ('queued', 'failed')",
+            rusqlite::params![id, status, reason, next_retry_at],
+        )?;
+        Ok(changed)
+    }
+
+    /// CORE-468: persiste el `card_payload` original para que los reintentos
+    /// emitan exactamente la misma tarjeta en vivo por WebSocket.
+    pub fn set_outbox_card_payload(&self, id: i64, payload_json: &str) -> Result<usize> {
+        let changed = self.connection.execute(
+            "UPDATE proactive_outbox SET card_payload_json = ?2 WHERE id = ?1",
+            rusqlite::params![id, payload_json],
+        )?;
+        Ok(changed)
+    }
+
+    /// CORE-468: lista ítems `failed` cuya ventana de backoff ya venció.
+    pub fn list_due_outbox_retries(
+        &self,
+        now_iso: &str,
+        max_attempts: u32,
+        limit: u32,
+    ) -> Result<Vec<serde_json::Value>> {
+        let mut stmt = self.connection.prepare(
+            "SELECT id, proposal_id, message_text, priority, attempts, last_error, card_payload_json
+             FROM proactive_outbox
+             WHERE status = 'failed'
+               AND next_retry_at IS NOT NULL
+               AND next_retry_at <= ?1
+               AND attempts < ?2
+             ORDER BY next_retry_at ASC, id ASC
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(
+            rusqlite::params![now_iso, max_attempts, limit.clamp(1, 50)],
+            |row| {
+                let payload_raw: Option<String> = row.get(6)?;
+                let card_payload = payload_raw
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+                Ok(serde_json::json!({
+                    "id": row.get::<_, i64>(0)?,
+                    "proposal_id": row.get::<_, Option<i64>>(1)?,
+                    "message_text": row.get::<_, String>(2)?,
+                    "priority": row.get::<_, String>(3)?,
+                    "attempts": row.get::<_, i64>(4)?,
+                    "last_error": row.get::<_, Option<String>>(5)?,
+                    "card_payload": card_payload,
+                }))
+            },
+        )?;
+        let mut results = Vec::new();
+        for row in rows {
+            results.push(row?);
+        }
+        Ok(results)
+    }
+
     pub fn mark_outbox_delivered_for_proposal(&self, proposal_id: i64, via: &str) -> Result<usize> {
         let ids: Vec<i64> = {
             let mut stmt = self.connection.prepare(
-                "SELECT id FROM proactive_outbox WHERE proposal_id = ?1 AND status = 'queued'",
+                "SELECT id FROM proactive_outbox WHERE proposal_id = ?1 AND status IN ('queued', 'failed')",
             )?;
             let mapped = stmt.query_map([proposal_id], |row| row.get(0))?;
             let collected: Vec<i64> = mapped.filter_map(|r| r.ok()).collect();

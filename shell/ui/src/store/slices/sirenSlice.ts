@@ -1,5 +1,6 @@
 import { ttsPlayer } from '../../audio/TTSPlayer';
-import { isSpeakingNow, loadVoicePrefs, stopSpeaking } from '../../audio/naturalVoice';
+import { isSpeakingNow, loadVoicePrefs, speakNaturalText, stopSpeaking } from '../../audio/naturalVoice';
+import { isFarewellUtterance, pickWakeFarewell, pickWakeGreeting } from '../../audio/wakePhrases';
 import {
     playWakeChime,
     startBreathAwareUtteranceCapture,
@@ -72,6 +73,30 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
             },
             body: JSON.stringify({ always_on_enabled: enabled }),
         }).catch(() => {});
+    };
+
+    const respondZeroTokenGreeting = () => {
+        const prefs = loadVoicePrefs();
+        const greeting = pickWakeGreeting(prefs.userGender ?? 'neutral', prefs.personaTone ?? 'cordial');
+        emitPassiveVoiceEvent({ state: 'followup', message: greeting });
+        speakNaturalText(greeting, () => {
+            if (get().inputMode !== 'wakeword') return;
+            playWakeChime('ready');
+            get().armWakeFollowupWindow(Math.max(10, loadVoicePrefs().followupWindowSecs || 8));
+            emitPassiveVoiceEvent({ state: 'followup', message: '¡Te escucho! Decí tu pedido ahora...' });
+        });
+    };
+
+    const respondZeroTokenFarewell = () => {
+        const prefs = loadVoicePrefs();
+        const farewell = pickWakeFarewell(prefs.userGender ?? 'neutral', prefs.personaTone ?? 'cordial');
+        set({ wakeFollowupUntil: 0 });
+        emitPassiveVoiceEvent({ state: 'accepted', message: farewell });
+        speakNaturalText(farewell, () => {
+            if (get().inputMode === 'wakeword') {
+                emitPassiveVoiceEvent({ state: 'standby' });
+            }
+        });
     };
 
     const submitUtteranceToKernel = async (pcmB64: string, mode: 'direct' | 'wakeword' | 'followup') => {
@@ -147,14 +172,16 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
             }
 
             if (data.wake_only) {
-                playWakeChime('ready');
-                get().armWakeFollowupWindow(Math.max(10, loadVoicePrefs().followupWindowSecs || 8));
-                emitPassiveVoiceEvent({ state: 'followup', message: '¡Te escucho! Decí tu pedido ahora...' });
+                respondZeroTokenGreeting();
                 return;
             }
 
             const command = String(data.command || '').trim();
             if (command) {
+                if (mode === 'followup' && isFarewellUtterance(command)) {
+                    respondZeroTokenFarewell();
+                    return;
+                }
                 playWakeChime('done');
                 emitPassiveVoiceEvent({ state: 'accepted', message: `Escuchado: "${command}"` });
                 set({ status: 'thinking' });
@@ -495,13 +522,15 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
 
             recognition.onresult = (event: SpeechRecognitionEvent) => {
                 const { agentName: currentName, inputMode: mode, isRecording: rec } = get();
-                if (mode !== 'wakeword' || rec) return;
+                if (mode !== 'wakeword' || rec || isSpeakingNow()) return;
 
+                const inFollowup = Date.now() < get().wakeFollowupUntil;
                 const variants = stripWakeAndBuildVariants(currentName || 'Aegis');
                 for (let i = event.resultIndex; i < event.results.length; i++) {
                     const res = event.results[i];
                     if (!res.isFinal) continue;
                     const raw = res[0]?.transcript?.trim() ?? '';
+                    if (!raw) continue;
                     const folded = raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
                     for (const alias of variants) {
@@ -509,13 +538,28 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
                         const match = folded.match(re);
                         if (match) {
                             const cmd = (match[1] || '').trim();
-                            get().stopWakewordListener();
                             if (cmd.length > 1) {
+                                playWakeChime('done');
+                                emitPassiveVoiceEvent({ state: 'accepted', message: `Escuchado: "${cmd}"` });
+                                set({ status: 'thinking' });
                                 get().sendMessage(cmd);
                             } else {
-                                playWakeChime('ready');
-                                get().startSirenStream().catch(console.error);
+                                respondZeroTokenGreeting();
                             }
+                            return;
+                        }
+                    }
+
+                    if (inFollowup) {
+                        if (isFarewellUtterance(raw)) {
+                            respondZeroTokenFarewell();
+                            return;
+                        }
+                        if (raw.length > 1) {
+                            playWakeChime('done');
+                            emitPassiveVoiceEvent({ state: 'accepted', message: `Escuchado: "${raw}"` });
+                            set({ status: 'thinking' });
+                            get().sendMessage(raw);
                             return;
                         }
                     }

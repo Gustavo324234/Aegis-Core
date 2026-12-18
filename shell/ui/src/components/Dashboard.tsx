@@ -32,6 +32,7 @@ import { useTranslation } from '../i18n';
 import type { ModuleSummary } from './modules/types';
 import { RemindersCalendarView } from './RemindersCalendarView';
 import { ProactiveTray } from './proactive/ProactiveTray';
+import { RadarPanel } from './proactive/RadarPanel';
 import { CustomPanelsGrid } from './panels/CustomPanelsGrid';
 import type { ChronosEventItem } from '../utils/reminderCalendar';
 import { clsx, type ClassValue } from 'clsx';
@@ -642,6 +643,7 @@ const Dashboard: React.FC = () => {
                                 </div>
                             )}
                             <ProactiveTray />
+                            <RadarPanel />
                             <CustomPanelsGrid />
 
                             {/* Calm Minimalist Empty State when user hasn't used widgets yet */}

@@ -126,6 +126,7 @@ impl ToolRegistry {
                 Self::manage_people(),
                 Self::manage_reminder(),
                 Self::manage_google_calendar(),
+                Self::play_music(),
                 Self::manage_whatsapp(),
                 Self::manage_users(),
                 Self::inspect_github_repo(),
@@ -134,6 +135,7 @@ impl ToolRegistry {
                 Self::browser_fill_saved_login(),
                 Self::manage_web_watcher(),
                 Self::manage_dashboard_panel(),
+                Self::manage_standing_order(),
             ],
             AgentRole::ProjectSupervisor { .. } | AgentRole::Supervisor { .. } => {
                 vec![
@@ -763,6 +765,37 @@ impl ToolRegistry {
         }
     }
 
+    fn play_music() -> ToolDefinition {
+        ToolDefinition {
+            name: "play_music",
+            description: "Busca y reproduce música usando la cuenta conectada de Spotify o YouTube (Google) del usuario, o controla la reproducción actual (pausar, reanudar, detener, volumen).",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["play", "search", "pause", "resume", "stop", "volume"],
+                        "description": "'play' busca y reproduce; 'search' solo busca opciones; 'pause'/'resume'/'stop'/'volume' controlan la reproducción."
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Canción, artista, álbum o género musical (requerido para 'play' y 'search')."
+                    },
+                    "provider": {
+                        "type": "string",
+                        "enum": ["auto", "spotify", "youtube"],
+                        "description": "Proveedor preferido ('auto' prioriza Spotify y hace fallback a YouTube)."
+                    },
+                    "volume": {
+                        "type": "integer",
+                        "description": "Volumen 0-100 (requerido para action='volume')."
+                    }
+                },
+                "required": ["action"]
+            }),
+        }
+    }
+
     fn manage_google_calendar() -> ToolDefinition {
         ToolDefinition {
             name: "manage_google_calendar",
@@ -1287,12 +1320,11 @@ mod tests {
     #[test]
     fn test_chat_agent_gets_only_spawn() {
         // CORE-243: ChatAgent no tiene agent_id, por lo que query_agent y report
-        // fallarían en SyscallExecutor. Solo recibe spawn_agent, answer_supervisor (CORE-263),
-        // get_project_ledger (CORE-272), get_agent_status (CORE-289), las 4 tools
-        // personales (CORE-375) y manage_people (CORE-420).
+        // fallarían en SyscallExecutor. Solo recibe tools personales/chat permitidas.
         let role = AgentRole::ChatAgent;
         let tools = ToolRegistry::tools_for(&role, &ProviderKind::Groq);
-        assert_eq!(tools.len(), 21);
+        // CORE-471
+        assert_eq!(tools.len(), 23);
         let names: Vec<&str> = tools
             .iter()
             .map(|t| t["function"]["name"].as_str().unwrap())
@@ -1304,6 +1336,7 @@ mod tests {
         assert!(names.contains(&"browser_fill_saved_login"));
         assert!(names.contains(&"manage_web_watcher"));
         assert!(names.contains(&"manage_dashboard_panel"));
+        assert!(names.contains(&"manage_standing_order"));
         assert!(names.contains(&"answer_supervisor"));
         assert!(names.contains(&"send_to_antigravity"));
         assert!(names.contains(&"manage_ai_provider"));
@@ -1316,6 +1349,7 @@ mod tests {
         assert!(names.contains(&"manage_people"));
         assert!(names.contains(&"manage_reminder"));
         assert!(names.contains(&"manage_google_calendar"));
+        assert!(names.contains(&"play_music"));
         assert!(names.contains(&"manage_whatsapp"));
         assert!(names.contains(&"manage_users"));
         assert!(

@@ -21,7 +21,9 @@ pub use google::{
     google_oauth_callback, save_google_config, start_google_oauth, GoogleCallbackQuery,
     GoogleClientConfigBody, GoogleStartBody,
 };
-pub use spotify::{save_spotify_config, spotify_oauth_callback, start_spotify_oauth};
+pub use spotify::{
+    get_spotify_access_token, save_spotify_config, spotify_oauth_callback, start_spotify_oauth,
+};
 
 pub(super) const OAUTH_FLOW_TTL_SECS: u64 = 600;
 
@@ -33,6 +35,7 @@ pub struct PendingOAuthFlow {
     pub redirect_uri: String,
     pub client_id: String,
     pub client_secret: Option<String>,
+    pub client_mode: String,
     pub created_at: u64,
 }
 
@@ -237,12 +240,135 @@ pub(super) fn infer_redirect_uri_for(
     raw
 }
 
+#[cfg(test)]
 pub(super) fn infer_redirect_uri(
     headers: &HeaderMap,
     saved: Option<String>,
     body_uri: Option<String>,
 ) -> String {
     infer_redirect_uri_for(headers, saved, body_uri, "google")
+}
+
+pub(super) fn normalize_oauth_tenant_slug(raw: &str) -> String {
+    raw.trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string()
+}
+
+/// Resolves `(redirect_uri, state)` preferring explicit overrides first, then the public HTTPS
+/// relay bounce (`/oauth/callback/:provider` with `<tenant_slug>.<nonce>`), and finally local inference.
+pub(super) fn resolve_oauth_redirect_and_state(
+    tunnel_url: Option<&str>,
+    headers: &HeaderMap,
+    saved: Option<String>,
+    body_uri: Option<String>,
+    provider: &str,
+    tenant_id: &str,
+    nonce: &str,
+) -> (String, String) {
+    let has_saved = saved.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let has_explicit_body = body_uri
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .is_some_and(|s| {
+            !s.contains("/u/") || !s.ends_with(&format!("/api/oauth/{}/callback", provider))
+        });
+
+    if has_saved || has_explicit_body {
+        return (
+            infer_redirect_uri_for(headers, saved, body_uri, provider),
+            nonce.to_string(),
+        );
+    }
+
+    if let Some(raw_tunnel) = tunnel_url.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Ok(parsed) = reqwest::Url::parse(raw_tunnel) {
+            if parsed.scheme() == "https" {
+                if let Some(host) = parsed.host_str() {
+                    let is_loopback =
+                        host == "localhost" || host == "::1" || host.starts_with("127.");
+                    if !is_loopback {
+                        let host_fmt = if host.contains(':') && !host.starts_with('[') {
+                            format!("[{}]", host)
+                        } else {
+                            host.to_string()
+                        };
+                        let authority = match parsed.port() {
+                            Some(p) => format!("{}:{}", host_fmt, p),
+                            None => host_fmt,
+                        };
+                        let slug = normalize_oauth_tenant_slug(tenant_id);
+                        if !slug.is_empty() {
+                            return (
+                                format!("https://{}/oauth/callback/{}", authority, provider),
+                                format!("{}.{}", slug, nonce),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    (
+        infer_redirect_uri_for(headers, saved, body_uri, provider),
+        nonce.to_string(),
+    )
+}
+
+pub(super) fn render_mobile_done_html(
+    provider: &str,
+    success: bool,
+    title: &str,
+    detail: &str,
+) -> Html<String> {
+    let status = if success { "ok" } else { "error" };
+    let deeplink = format!("aegis://oauth-done?provider={}&status={}", provider, status);
+    let esc = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    };
+    Html(format!(
+        r#"<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="refresh" content="0;url={deeplink}" />
+  <title>Aegis OS — OAuth</title>
+</head>
+<body style="background:#07090f;color:#e2e8f0;font-family:sans-serif;text-align:center;padding:32px;">
+  <h2>{title}</h2>
+  <p>{detail}</p>
+  <a href="{deeplink}" style="display:inline-block;padding:12px 20px;background:#00e5cc;color:#000;border-radius:8px;text-decoration:none;font-weight:bold;">Volver a Aegis</a>
+  <script>window.location.replace("{deeplink}");</script>
+</body>
+</html>"#,
+        deeplink = deeplink,
+        title = esc(title),
+        detail = esc(detail)
+    ))
+}
+
+pub(super) fn render_callback_for_flow(
+    client_mode: &str,
+    provider: &str,
+    success: bool,
+    title: &str,
+    detail: &str,
+    email: Option<&str>,
+) -> Html<String> {
+    if client_mode == "mobile" {
+        render_mobile_done_html(provider, success, title, detail)
+    } else {
+        render_callback_html_for(provider, success, title, detail, email)
+    }
 }
 
 pub(super) async fn fetch_provider_email(provider: &str, access_token: &str) -> Option<String> {
@@ -431,6 +557,10 @@ pub fn router() -> axum::Router<crate::AppState> {
         )
         .route("/spotify/config", axum::routing::post(save_spotify_config))
         .route("/spotify/start", axum::routing::post(start_spotify_oauth))
+        .route(
+            "/spotify/token",
+            axum::routing::get(get_spotify_access_token),
+        )
         .route(
             "/spotify/callback",
             axum::routing::get(spotify_oauth_callback),
