@@ -10,7 +10,15 @@ pub mod persistence;
 pub mod project;
 pub mod project_ledger;
 pub mod tool_registry;
+pub mod tool_registry_agents;
+pub mod tool_registry_files;
+pub mod tool_registry_finance;
+pub mod tool_registry_media;
+pub mod tool_registry_memory;
+pub mod tool_registry_reminders;
 pub mod tool_registry_standing_orders;
+pub mod tool_registry_web;
+pub mod tool_registry_whatsapp;
 pub mod tree;
 
 pub use antigravity_runner::{AntigravityRunner, AntigravitySdkStatus};

@@ -418,6 +418,7 @@
 | CORE-456 | refactor | Modularización de componentes monolíticos en `shell/ui` (`SettingsPanel`, `VideoStudioPanel`, `ConnectedAccountsTab`, `ChatTerminal`) | ✅ Done | Media | Shell Engineer |
 | CORE-475 | chore | Reducción del tiempo de compilación de Rust | ✅ Done | Alta | Kernel Engineer |
 | CORE-478 | refactor | Dividir whatsapp/mod.rs en submodulos cohesivos | ✅ Done | Media | Backend Engineer |
+| CORE-479 | refactor | Dividir tool_registry.rs en submodulos cohesivos | ✅ Done | Media | Backend Engineer |
 
 ## EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)
 

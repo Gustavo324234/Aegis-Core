@@ -1,0 +1,197 @@
+use crate::agents::tool_registry::{ToolDefinition, ToolRegistry};
+use serde_json::json;
+
+impl ToolRegistry {
+    pub(crate) fn read_file() -> ToolDefinition {
+        ToolDefinition {
+            name: "read_file",
+            description: "Read the contents of a file. Path is relative to your workspace unless an absolute path was explicitly approved by the user.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "File path. Relative paths resolve inside the tenant workspace."
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "description": "Optional: start reading from this line (0-based). Useful for large files."
+                    },
+                    "length": {
+                        "type": "integer",
+                        "description": "Optional: max number of lines to read. Default: 200."
+                    }
+                },
+                "required": ["path"]
+            }),
+        }
+    }
+
+    pub(crate) fn write_file() -> ToolDefinition {
+        ToolDefinition {
+            name: "write_file",
+            description: "Write or overwrite a file. Creates parent directories if needed. Path must be inside the workspace.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "File path relative to workspace."
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "Full content to write."
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["rewrite", "append"],
+                        "description": "rewrite (default) replaces the file. append adds to the end."
+                    }
+                },
+                "required": ["path", "content"]
+            }),
+        }
+    }
+
+    pub(crate) fn list_files() -> ToolDefinition {
+        ToolDefinition {
+            name: "list_files",
+            description: "List files and directories at a path. Defaults to workspace root.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Directory path. Defaults to workspace root if omitted."
+                    },
+                    "depth": {
+                        "type": "integer",
+                        "description": "Max recursion depth. Default: 2. Max: 4."
+                    }
+                },
+                "required": []
+            }),
+        }
+    }
+
+    // --- CORE-273: ProjectLedger tool ---
+
+    pub(crate) fn approve_path() -> ToolDefinition {
+        ToolDefinition {
+            name: "approve_path",
+            description: "Approve an external path for filesystem access by specialists. Only call this after the user has explicitly authorized access to that path via ask_user.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Absolute path to approve."
+                    }
+                },
+                "required": ["path"]
+            }),
+        }
+    }
+
+    // --- CORE-272: Project ledger read for ChatAgent ---
+
+    pub(crate) fn get_project_ledger() -> ToolDefinition {
+        ToolDefinition {
+            name: "get_project_ledger",
+            description: "Get the history of a project: entries recorded by supervisors and exchanges with the user. Use ONLY when the user explicitly asks about a project's progress, decisions, or what was discussed with supervisors. Do not use proactively.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "project_name": {
+                        "type": "string",
+                        "description": "Name of the project to query."
+                    }
+                },
+                "required": ["project_name"]
+            }),
+        }
+    }
+
+    // --- CORE-289: Agent status for ChatAgent ---
+
+    pub(crate) fn get_agent_status() -> ToolDefinition {
+        ToolDefinition {
+            name: "get_agent_status",
+            description: "Get the current status of all agents working on a project. \
+                          Use this before spawning a new supervisor to check if one \
+                          already exists. Use when the user asks about project progress.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "project_name": {
+                        "type": "string",
+                        "description": "Name of the project to check. Leave empty to get all active projects."
+                    }
+                },
+                "required": []
+            }),
+        }
+    }
+
+    // --- CORE-FIX: shell verification for specialists ---
+
+    pub(crate) fn execute_command() -> ToolDefinition {
+        ToolDefinition {
+            name: "execute_command",
+            description:
+                "Run a shell command for VERIFICATION (build, test, lint, status checks). \
+                          Only whitelisted programs are allowed: cargo, rustc, npm, pnpm, yarn, \
+                          git, python, python3, pytest, node, deno, bun, go, gradle, mvn, make, \
+                          ls, echo, pwd, cat, head, tail. \
+                          60s timeout. Output truncated to 8KB per stream. \
+                          Use this to confirm your work compiles/passes tests, not to install \
+                          packages or modify external state.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "command": {
+                        "type": "string",
+                        "description": "Full command line, e.g. 'cargo check -p my-crate' or 'git status'."
+                    },
+                    "cwd": {
+                        "type": "string",
+                        "description": "Working directory relative to the workspace. Defaults to workspace root."
+                    }
+                },
+                "required": ["command"]
+            }),
+        }
+    }
+
+    pub(crate) fn manage_users() -> ToolDefinition {
+        ToolDefinition {
+            name: "manage_users",
+            description: "Manage system sub-users and permissions (Owner account only). Can list users, create a sub-user account, reset a sub-user password, update sub-user notes/permissions, or delete a sub-user.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["list", "create", "reset_password", "set_permissions", "delete"],
+                        "description": "Action to perform on sub-user accounts."
+                    },
+                    "username": {
+                        "type": "string",
+                        "description": "Sub-user username (lowercase ASCII letters, digits, '_' or '-')."
+                    },
+                    "password": {
+                        "type": "string",
+                        "description": "Optional password when creating (at least 6 characters; omit for temporary passphrase), or required for reset_password."
+                    },
+                    "permissions": {
+                        "type": "string",
+                        "description": "Optional permissions/access scope notes for the sub-user (e.g. 'chat y recordatorios')."
+                    }
+                },
+                "required": ["action"]
+            }),
+        }
+    }
+
+    // --- CORE-277: Web search for specialists ---
+}
