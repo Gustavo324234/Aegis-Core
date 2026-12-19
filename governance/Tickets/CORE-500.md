@@ -1,7 +1,7 @@
 # CORE-500: Aislamiento de agentes en worktrees con propiedad de archivos
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Media
 - **Épica:** EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad
 - **Asignado a:** Kernel Engineer
@@ -14,8 +14,8 @@ Hacer real el spawn paralelo de agentes con aislamiento por worktree/branch y ow
 
 ## Acceptance Criteria
 
-- [ ] `spawn` paralelo crea/usa worktrees o espacios aislados por agente cuando aplica.
-- [ ] Existe registro de ownership/lock de rutas por agente.
-- [ ] Conflictos de escritura se detectan y reportan con acción sugerida.
-- [ ] La síntesis consolida resultados sin perder trazabilidad de cambios.
-- [ ] Tests cubren dos agentes en paralelo, conflicto de archivo y merge/controlado.
+- [x] `spawn` paralelo crea/usa worktrees o espacios aislados por agente cuando aplica.
+- [x] Existe registro de ownership/lock de rutas por agente.
+- [x] Conflictos de escritura se detectan y reportan con acción sugerida.
+- [x] La síntesis consolida resultados sin perder trazabilidad de cambios.
+- [x] Tests cubren dos agentes en paralelo, conflicto de archivo y merge/controlado.
