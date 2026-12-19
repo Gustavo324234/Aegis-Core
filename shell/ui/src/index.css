@@ -18,4 +18,20 @@ body {
     outline: 2px solid rgba(34, 211, 238, 0.9);
     outline-offset: 2px;
   }
+
+  :where(button, a, input, select, textarea, [role='switch'], [role='button']):disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 }

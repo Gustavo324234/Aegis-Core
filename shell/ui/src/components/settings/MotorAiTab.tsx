@@ -82,7 +82,7 @@ export const MotorAiTab: React.FC<{ tenantId: string; sessionKey: string; openCo
 
     if (isLoading) {
         return (
-            <div className="flex items-center justify-center py-12">
+            <div className="flex items-center justify-center py-12" role="status" aria-live="polite" aria-label="Cargando configuración de motor">
                 <Loader2 className="w-6 h-6 text-aegis-cyan animate-spin" />
             </div>
         );
@@ -183,7 +183,7 @@ export const MotorAiTab: React.FC<{ tenantId: string; sessionKey: string; openCo
                                         </div>
                                     </div>
                                     {p.active_models && p.active_models.length > 0 && (
-                                        <div className="text-[9px] font-mono text-white/30 truncate uppercase tracking-wide">
+                                        <div className="text-[9px] font-mono text-white/30 truncate uppercase tracking-wide" title={p.active_models.join(', ')}>
                                             Modelos: {p.active_models.slice(0, 3).join(', ')}
                                             {p.active_models.length > 3 && ` (+${p.active_models.length - 3})`}
                                         </div>
@@ -206,7 +206,9 @@ export const MotorAiTab: React.FC<{ tenantId: string; sessionKey: string; openCo
                 <button
                     type="button"
                     onClick={() => setShowAdvancedAgy((v) => !v)}
-                    className="w-full p-4 flex items-center justify-between text-left hover:bg-white/[0.03] transition-colors"
+                    aria-expanded={showAdvancedAgy}
+                    aria-controls="advanced-agy-panel"
+                    className="w-full p-4 flex items-center justify-between text-left hover:bg-white/[0.03] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-aegis-cyan"
                 >
                     <div className="flex items-center gap-2.5">
                         <Zap className="w-4 h-4 text-aegis-purple" />
@@ -222,7 +224,7 @@ export const MotorAiTab: React.FC<{ tenantId: string; sessionKey: string; openCo
                     {showAdvancedAgy ? <ChevronUp className="w-4 h-4 text-white/40" /> : <ChevronDown className="w-4 h-4 text-white/40" />}
                 </button>
                 {showAdvancedAgy && (
-                    <div className="p-4 pt-2 border-t border-white/5 flex items-start justify-between gap-4">
+                    <div id="advanced-agy-panel" className="p-4 pt-2 border-t border-white/5 flex items-start justify-between gap-4">
                         <div className="space-y-1">
                             {agyStatus?.sdk_installed ? (
                                 <span className="inline-block px-2 py-0.5 rounded-full text-[9px] font-mono bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">

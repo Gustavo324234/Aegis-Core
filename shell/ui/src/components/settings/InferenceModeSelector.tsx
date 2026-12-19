@@ -26,13 +26,15 @@ export const InferenceModeSelector: React.FC = () => {
             <div className="text-[10px] font-mono text-white/40 uppercase tracking-widest">
                 Modo de inferencia
             </div>
-            <div className="flex gap-2">
+            <div className="flex gap-2" role="group" aria-label="Modo de inferencia">
                 {modes.map((item) => (
                     <button
                         key={item}
                         type="button"
                         onClick={() => choose(item)}
-                        className={`px-3 py-2 rounded-lg border text-xs font-mono uppercase tracking-wider transition-all ${
+                        aria-pressed={mode === item}
+                        title={item}
+                        className={`px-3 py-2 rounded-lg border text-xs font-mono uppercase tracking-wider transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-aegis-cyan ${
                             mode === item
                                 ? 'bg-aegis-cyan/20 text-aegis-cyan border-aegis-cyan/30'
                                 : 'text-white/40 hover:text-white hover:bg-white/5 border-white/10'

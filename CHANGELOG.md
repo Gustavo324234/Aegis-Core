@@ -31,6 +31,7 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - **CORE-500 — Agent file ownership**: added deterministic file ownership registry and isolated worktree path helper with conflict tests.
 - **CORE-501 — Docs reconciliation**: aligned protocol/architecture docs with native tool-calling, hybrid fallback and sidecars.
 - **CORE-492 — Tenant BYOK**: verified tenant-isolated BYOK keys in KeyPool with isolation test.
+- **CORE-504 — UI polish**: accessibility, focus, truncation titles and clear loading/error states across key screens.
 - **EPIC 64 — Directorio de Personas y Memoria Relacional** (CORE-420, code in main; live QA pending): unified people directory with `persons` / `person_aliases` / `person_fields`, relationship lookup, E.164 phone normalization and idempotent backfill.
 - **EPIC 65 — Cierre de QA del Sandbox y App Móvil** (CORE-421..433; code in main, physical QA pending): configurable chat history window (`AEGIS_CHAT_HISTORY_LIMIT`), tool-capable fallback after HTTP 429, zero-token thanks shortcut in kernel and UI, local-only tunnel status with LAN QR, direct-distribution Android APK with actionable login errors, sandbox memory backup/restore CLI, mic auto-restart fix, and calendar/agenda view for reminders.
 - **Connected Accounts — Google Calendar & Shared OAuth (`oauth_api.rs`, `google_calendar.rs`)**:

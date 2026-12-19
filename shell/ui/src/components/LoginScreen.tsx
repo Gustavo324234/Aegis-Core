@@ -135,6 +135,8 @@ const LoginScreen: React.FC<{ onNeedsPasswordReset?: () => void; prefillTenantId
                             <motion.div
                                 initial={{ opacity: 0, x: -10 }}
                                 animate={{ opacity: 1, x: 0 }}
+                                role="alert"
+                                aria-live="assertive"
                                 className="bg-red-500/10 border border-red-500/30 p-3 rounded-lg flex items-center gap-3"
                             >
                                 <Terminal className="w-4 h-4 text-red-500" />
@@ -147,6 +149,7 @@ const LoginScreen: React.FC<{ onNeedsPasswordReset?: () => void; prefillTenantId
                         <button
                             type="submit"
                             disabled={isInitializing}
+                            aria-busy={isInitializing}
                             className={cn(
                                 "w-full group relative overflow-hidden rounded-lg py-4 transition-all duration-500",
                                 isInitializing

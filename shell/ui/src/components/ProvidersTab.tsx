@@ -324,7 +324,7 @@ const ModelSelector: React.FC<{
                             checked={selectedModels.includes(model)} 
                             onChange={() => toggle(model)} 
                         />
-                        <span className="text-[11px] font-mono text-white/60 group-hover:text-white transition-colors truncate">
+                        <span className="text-[11px] font-mono text-white/60 group-hover:text-white transition-colors truncate" title={model}>
                             {model}
                         </span>
                     </label>
@@ -480,7 +480,8 @@ const ProviderModal: React.FC<{
             <div className="glass w-full max-w-2xl rounded-3xl border border-white/10 shadow-2xl overflow-hidden relative">
                 <button 
                     onClick={onClose}
-                    className="absolute top-6 right-6 p-2 rounded-full hover:bg-white/5 text-white/30 hover:text-white transition-colors"
+                    aria-label="Cerrar"
+                    className="absolute top-6 right-6 p-2 rounded-full hover:bg-white/5 text-white/30 hover:text-white transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-aegis-cyan"
                 >
                     <X className="w-5 h-5" />
                 </button>
@@ -581,7 +582,7 @@ const ProviderModal: React.FC<{
                                     )}
 
                                     {verifyError && (
-                                        <div className="bg-red-500/10 border border-red-500/30 p-3 rounded-xl flex items-center gap-3">
+                                        <div role="alert" className="bg-red-500/10 border border-red-500/30 p-3 rounded-xl flex items-center gap-3">
                                             <Terminal className="w-4 h-4 text-red-500" />
                                             <p className="text-[10px] font-mono text-red-400 uppercase tracking-tight">{verifyError}</p>
                                         </div>

@@ -484,6 +484,7 @@
 | CORE-458 | fix | Actualizar wasmtime 36.0.23 → 36.0.24 (RUSTSEC-2026-06xx) | ✅ Done | Crítica | Kernel Engineer |
 | CORE-459 | fix | Linux x86_64 compilado contra un baseline de glibc compatible | ✅ Done | Crítica | DevOps Engineer |
 | CORE-503 | docs | Sincronizar CHANGELOG y documentación de la tanda PRs #410–#431 | ✅ Done | Media | Docs Engineer |
+| CORE-504 | fix | Pulido visual y de accesibilidad general de la UI de Aegis en shell/ui | ✅ Done | Media | Frontend Engineer |
 
 ---
 
