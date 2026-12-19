@@ -144,26 +144,26 @@ impl CognitiveHAL {
         } else {
             load_extra_tools().await
         };
-
+        let mut requires_tools =
+            !casual_turn && (!selected_chat_tools.is_empty() || !extra_tools.is_empty());
         let build_tools_for = |prov_str: &str,
-                               dyn_tools: &[crate::pcb::ToolDefinition]|
+                               dyn_tools: &[crate::pcb::ToolDefinition],
+                               supports_tools: bool|
          -> Option<Vec<serde_json::Value>> {
             if casual_turn {
                 return None;
             }
             let prov_kind = ProviderKind::from_string(prov_str);
-            let mut list = ToolRegistry::chat_tools_filtered(&selected_chat_tools, &prov_kind);
-            for dyn_tool in dyn_tools {
-                list.push(ToolRegistry::serialize_canonical(dyn_tool, &prov_kind));
-            }
-            if list.is_empty() {
-                None
-            } else {
-                Some(list)
-            }
+            ToolRegistry::serialize_tools_for_model(
+                &selected_chat_tools,
+                &prov_kind,
+                supports_tools,
+                dyn_tools,
+            )
         };
         let mut active_key_id = decision.key_id.clone();
-        let mut tools = build_tools_for(&decision.provider, &extra_tools);
+        let mut active_supports_tools = decision.supports_tools;
+        let mut tools = build_tools_for(&decision.provider, &extra_tools, decision.supports_tools);
 
         let (mut messages, build_warnings) = self
             .build_messages_for_chat_with_warnings(pcb, persona)
@@ -340,6 +340,15 @@ impl CognitiveHAL {
                                 if !tried_models.insert(fb.model_id.clone()) {
                                     continue;
                                 }
+                                if requires_tools && !fb.supports_tools {
+                                    warn!(
+                                        pid = %pid,
+                                        fallback = %fb.model_id,
+                                        provider = %fb.provider,
+                                        "CORE-498: skipping 429 fallback without tool-use capability for tool-dependent turn"
+                                    );
+                                    continue;
+                                }
                                 let fb_driver = CloudProxyDriver::new_with_callback(
                                     Arc::clone(&self.http_client),
                                     fb.api_url.clone(),
@@ -348,9 +357,8 @@ impl CognitiveHAL {
                                     fb.key_id.clone(),
                                     make_rate_limited_cb(fb.key_id.clone()),
                                 );
-                                let fb_tools = build_tools_for(&fb.provider, &extra_tools);
-                                // CORE-422: prove the failover hop both accepted
-                                // tool-use capability and received the definitions.
+                                let fb_tools =
+                                    build_tools_for(&fb.provider, &extra_tools, fb.supports_tools);
                                 self.note_fallback_selected(
                                     pid,
                                     &fb.model_id,
@@ -366,6 +374,7 @@ impl CognitiveHAL {
                                         active_model_id = fb.model_id.clone();
                                         active_provider = fb.provider.clone();
                                         active_key_id = fb.key_id.clone();
+                                        active_supports_tools = fb.supports_tools;
                                         tools = fb_tools;
                                         driver = fb_driver;
                                         pending_fallback_warning = Some((
@@ -413,6 +422,15 @@ impl CognitiveHAL {
                                         if !tried_models.insert(dyn_dec.model_id.clone()) {
                                             break;
                                         }
+                                        if requires_tools && !dyn_dec.supports_tools {
+                                            warn!(
+                                                pid = %pid,
+                                                fallback = %dyn_dec.model_id,
+                                                provider = %dyn_dec.provider,
+                                                "CORE-498: skipping dynamic fallback without tool-use capability for tool-dependent turn"
+                                            );
+                                            continue;
+                                        }
                                         let dyn_driver = CloudProxyDriver::new_with_callback(
                                             Arc::clone(&self.http_client),
                                             dyn_dec.api_url.clone(),
@@ -421,8 +439,18 @@ impl CognitiveHAL {
                                             dyn_dec.key_id.clone(),
                                             make_rate_limited_cb(dyn_dec.key_id.clone()),
                                         );
-                                        let dyn_tools =
-                                            build_tools_for(&dyn_dec.provider, &extra_tools);
+                                        let dyn_tools = build_tools_for(
+                                            &dyn_dec.provider,
+                                            &extra_tools,
+                                            dyn_dec.supports_tools,
+                                        );
+                                        self.note_fallback_selected(
+                                            pid,
+                                            &dyn_dec.model_id,
+                                            &dyn_dec.provider,
+                                            dyn_dec.supports_tools,
+                                            dyn_tools.is_some(),
+                                        );
                                         match dyn_driver
                                             .generate_stream(
                                                 local_messages.clone(),
@@ -435,6 +463,7 @@ impl CognitiveHAL {
                                                 active_model_id = dyn_dec.model_id.clone();
                                                 active_provider = dyn_dec.provider.clone();
                                                 active_key_id = dyn_dec.key_id.clone();
+                                                active_supports_tools = dyn_dec.supports_tools;
                                                 tools = dyn_tools;
                                                 driver = dyn_driver;
                                                 pending_fallback_warning = Some((
@@ -604,6 +633,15 @@ impl CognitiveHAL {
                                     if !tried_models.insert(fb.model_id.clone()) {
                                         continue;
                                     }
+                                    if requires_tools && !fb.supports_tools {
+                                        warn!(
+                                            pid = %pid,
+                                            fallback = %fb.model_id,
+                                            provider = %fb.provider,
+                                            "CORE-498: skipping continuation fallback without tool-use capability for tool-dependent turn"
+                                        );
+                                        continue;
+                                    }
                                     let fb_driver = CloudProxyDriver::new_with_callback(
                                         Arc::clone(&self.http_client),
                                         fb.api_url.clone(),
@@ -612,7 +650,11 @@ impl CognitiveHAL {
                                         fb.key_id.clone(),
                                         make_rate_limited_cb(fb.key_id.clone()),
                                     );
-                                    let fb_tools = build_tools_for(&fb.provider, &extra_tools);
+                                    let fb_tools = build_tools_for(
+                                        &fb.provider,
+                                        &extra_tools,
+                                        fb.supports_tools,
+                                    );
                                     // CORE-422: QA-2 observability for the 429 hop.
                                     self.note_fallback_selected(
                                         pid,
@@ -635,6 +677,7 @@ impl CognitiveHAL {
                                             active_model_id = fb.model_id.clone();
                                             active_provider = fb.provider.clone();
                                             active_key_id = fb.key_id.clone();
+                                            active_supports_tools = fb.supports_tools;
                                             tools = fb_tools;
                                             driver = fb_driver;
                                             pending_fallback_warning = Some((
@@ -677,6 +720,15 @@ impl CognitiveHAL {
                                         if !tried_models.insert(dyn_dec.model_id.clone()) {
                                             break;
                                         }
+                                        if requires_tools && !dyn_dec.supports_tools {
+                                            warn!(
+                                                pid = %pid,
+                                                fallback = %dyn_dec.model_id,
+                                                provider = %dyn_dec.provider,
+                                                "CORE-498: skipping dynamic continuation fallback without tool-use capability for tool-dependent turn"
+                                            );
+                                            continue;
+                                        }
                                         let dyn_driver = CloudProxyDriver::new_with_callback(
                                             Arc::clone(&self.http_client),
                                             dyn_dec.api_url.clone(),
@@ -685,8 +737,18 @@ impl CognitiveHAL {
                                             dyn_dec.key_id.clone(),
                                             make_rate_limited_cb(dyn_dec.key_id.clone()),
                                         );
-                                        let dyn_tools =
-                                            build_tools_for(&dyn_dec.provider, &extra_tools);
+                                        let dyn_tools = build_tools_for(
+                                            &dyn_dec.provider,
+                                            &extra_tools,
+                                            dyn_dec.supports_tools,
+                                        );
+                                        self.note_fallback_selected(
+                                            pid,
+                                            &dyn_dec.model_id,
+                                            &dyn_dec.provider,
+                                            dyn_dec.supports_tools,
+                                            dyn_tools.is_some(),
+                                        );
                                         match dyn_driver
                                             .generate_stream(
                                                 local_messages.clone(),
@@ -701,6 +763,7 @@ impl CognitiveHAL {
                                                 active_model_id = dyn_dec.model_id.clone();
                                                 active_provider = dyn_dec.provider.clone();
                                                 active_key_id = dyn_dec.key_id.clone();
+                                                active_supports_tools = dyn_dec.supports_tools;
                                                 tools = dyn_tools;
                                                 driver = dyn_driver;
                                                 pending_fallback_warning = Some((
@@ -776,6 +839,7 @@ impl CognitiveHAL {
                         is_video_req,
                         &local_messages,
                         &extra_tools,
+                        requires_tools,
                         &text_tx,
                         &make_rate_limited_cb,
                         &build_tools_for,
@@ -1096,7 +1160,8 @@ impl CognitiveHAL {
             }
             if refresh_module_tools && !casual_turn {
                 extra_tools = load_extra_tools().await;
-                tools = build_tools_for(&active_provider, &extra_tools);
+                requires_tools = !selected_chat_tools.is_empty() || !extra_tools.is_empty();
+                tools = build_tools_for(&active_provider, &extra_tools, active_supports_tools);
             }
         }
 

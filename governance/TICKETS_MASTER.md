@@ -34,7 +34,7 @@
 | EPIC 68 | Modularización Quirúrgica y Salud del Código | ✅ Completa | 100% (7/7 Done) |
 | EPIC 69 | Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First) | 🚧 En Curso | 89% (8/9) |
 | EPIC 70 | Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad | ✅ Completa | 100% (5/5 Done — PR #410) |
-| EPIC 71 | Inferencia Local/Híbrida y Modo Gratuito sin Publicidad | 🚧 En Curso | 8% (1/12 Done — CORE-496) |
+| EPIC 71 | Inferencia Local/Híbrida y Modo Gratuito sin Publicidad | 🚧 En Curso | 17% (2/12 Done — CORE-496, CORE-498) |
 
 ## EPIC 49 — Cognitive Loop
 
@@ -468,7 +468,7 @@
 | CORE-495 | fix | Guardas anti-bucle y límites de ejecución del agent loop | 📥 Todo | Alta | Kernel Engineer |
 | CORE-496 | fix | Ejecutor de comandos unificado y seguro (sin shell interpolation) | ✅ Done | Crítica | Kernel Engineer |
 | CORE-497 | test | Suite de evaluación de agentes para CI (calidad de coding) | 📥 Todo | Alta | QA Engineer + Kernel Engineer |
-| CORE-498 | fix | Contrato de capacidades de modelo/tool y cierre de fallback 429 | 📥 Todo | Alta | Kernel Engineer + AI Architect |
+| CORE-498 | fix | Contrato de capacidades de modelo/tool y cierre de fallback 429 | ✅ Done | Alta | Kernel Engineer + AI Architect |
 | CORE-499 | fix | Redacción centralizada de secretos y hardening de configuración sensible | 📥 Todo | Alta | Kernel Engineer |
 | CORE-500 | feat | Aislamiento de agentes en worktrees con propiedad de archivos | 📥 Todo | Media | Kernel Engineer |
 | CORE-501 | chore | Reconciliación de docs/prompts/tickets de orquestación y runtime | 📥 Todo | Media | AI Architect + Governance |

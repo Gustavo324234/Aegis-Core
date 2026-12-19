@@ -19,7 +19,7 @@ pub use siren::{SirenEngine, SirenRouter};
 use crate::chal::SystemError;
 use crate::pcb::ModelPreference;
 use crate::pcb::{ChatComplexity, TaskType, PCB};
-pub use catalog::{ModelCatalog, ModelEntry, ToolUseSupport};
+pub use catalog::{ModelCapabilities, ModelCatalog, ModelEntry, ToolUseSupport};
 pub use key_pool::KeyPool;
 pub use rate_tracker::{ModelOutcomes, ModelUsageTracker};
 use scoring::{compute_model_score, task_weighted_cost, ScoreCtx};
@@ -298,7 +298,20 @@ impl CognitiveRouter {
         // API key disponible, hacer fallback limpio al CMR automático en vez de fallar.
         if let Some(ref model_id) = pcb.model_override {
             let override_excluded = excluded_models.is_some_and(|ex| ex.contains(model_id));
-            if !override_excluded {
+            // CORE-498: an override to a text-only model must not win a
+            // tool-dependent turn; fall through to automatic selection.
+            let override_incapable = needs_tools
+                && self
+                    .catalog
+                    .find(model_id)
+                    .await
+                    .is_some_and(|e| !e.effective_supports_tools());
+            if !override_excluded && override_incapable {
+                warn!(
+                    model_id = %model_id,
+                    "model_override lacks tool-use capability for a tool-dependent turn — falling through to automatic CMR selection"
+                );
+            } else if !override_excluded {
                 if let Some(entry) = self.catalog.find(model_id).await {
                     let provider_open =
                         self.tracker.is_provider_circuit_open(&entry.provider).await
@@ -463,6 +476,28 @@ impl CognitiveRouter {
             filtered
         };
 
+        // CORE-498: a tool-dependent turn may only route to effective
+        // tool-capable models. If none exists, fail with an explicit,
+        // actionable error instead of letting a text-only model deny tools.
+        let filtered = if needs_tools {
+            let tool_capable: Vec<ModelEntry> = filtered
+                .into_iter()
+                .filter(|e| e.effective_supports_tools())
+                .collect();
+            if tool_capable.is_empty() {
+                return Err(SystemError::ModelNotFound(
+                    "Este pedido requiere herramientas (tool-use), pero no hay modelos con \
+                     soporte de herramientas disponibles para tu cuenta. Activá una API key de \
+                     un proveedor con tool-use (OpenAI, Anthropic, Gemini, Groq u OpenRouter) \
+                     o elegí un modelo que soporte herramientas."
+                        .to_string(),
+                ));
+            }
+            tool_capable
+        } else {
+            filtered
+        };
+
         if filtered.is_empty() {
             return Err(SystemError::ModelNotFound(format!(
                 "No models available for task_type={:?} with model_pref={:?}",
@@ -567,6 +602,18 @@ impl CognitiveRouter {
         }
 
         if available.is_empty() {
+            // CORE-498: if exclusions (e.g. a 429 on the capable primary),
+            // cooldowns or missing keys leave no tool-capable candidate, fail
+            // explicitly instead of reporting a false capability denial.
+            if needs_tools {
+                return Err(SystemError::ModelNotFound(
+                    "Este pedido requiere herramientas (tool-use), pero no hay modelos con \
+                     soporte de herramientas disponibles ahora para tu cuenta. Activá una API \
+                     key de un proveedor con tool-use (OpenAI, Anthropic, Gemini, Groq u \
+                     OpenRouter), esperá a que se libere el límite o reintentá en unos segundos."
+                        .to_string(),
+                ));
+            }
             // CORE-FIX / CORE-362: surface the soonest cooldown expiry across
             // both provider-level and per-model circuits.
             let mut soonest: Option<u64> = None;
@@ -705,11 +752,8 @@ impl CognitiveRouter {
         // Sort by adjusted score descending
         scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
 
-        // CORE-422: on a tool-enabled turn a tool-capable model wins even if a
-        // cheaper conversational model scored higher. Stable sort preserves
-        // the CMR order inside each group; if NO candidate supports tools we
-        // keep the original ranking instead of failing the turn (graceful
-        // degradation — the CHAL still sends the tool definitions in the prompt).
+        // CORE-498: needs_tools already filtered the candidate set to effective
+        // tool-capable models; keep tool-capable first as a stable safeguard.
         if needs_tools && scored.iter().any(|(_, e)| e.effective_supports_tools()) {
             scored.sort_by_key(|(_, e)| !e.effective_supports_tools());
         }
@@ -779,6 +823,8 @@ impl CognitiveRouter {
             tenant = %tenant_id,
             needs_tools = %needs_tools,
             supports_tools = %primary.effective_supports_tools(),
+            tool_use_support = ?primary.tool_use_support,
+            capabilities = ?primary.capabilities(),
             candidates_considered = scored.len(),
             top3 = ?top_breakdown,
             fallback_chain = ?fallback_ids,
@@ -835,12 +881,18 @@ impl CognitiveRouter {
         requires_tools: bool,
     ) -> Vec<FallbackDecision> {
         let mut ordered: Vec<&ModelEntry> = candidates.to_vec();
-        // CORE-422: skip tool-incapable candidates on tool-enabled turns, but
-        // only when a tool-capable alternative exists — otherwise degrade
-        // gracefully and let the CHAL keep the definitions in the prompt.
-        let has_tool_capable = ordered.iter().any(|e| e.effective_supports_tools());
-        if requires_tools && has_tool_capable {
+        // CORE-498: on tool-dependent turns the fallback chain must never
+        // contain a model without effective tool-use support.
+        if requires_tools {
+            let before = ordered.len();
             ordered.retain(|e| e.effective_supports_tools());
+            if ordered.len() != before {
+                info!(
+                    primary_provider = %primary_provider,
+                    skipped = before - ordered.len(),
+                    "CORE-498: skipped tool-incapable fallback candidates"
+                );
+            }
         }
         ordered.sort_by_key(|e| e.provider == primary_provider);
 

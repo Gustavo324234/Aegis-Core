@@ -58,6 +58,7 @@ impl CognitiveHAL {
         is_video_req: bool,
         local_messages: &[super::ChatMessage],
         extra_tools: &[crate::pcb::ToolDefinition],
+        requires_tools: bool,
         text_tx: &tokio::sync::mpsc::UnboundedSender<Result<String, ExecutionError>>,
         make_rate_limited_cb: &F,
         build_tools_for: &B,
@@ -66,7 +67,7 @@ impl CognitiveHAL {
     where
         S: Stream<Item = Result<String, ExecutionError>>,
         F: Fn(Option<String>) -> Option<Arc<dyn Fn(chrono::DateTime<chrono::Utc>) + Send + Sync>>,
-        B: Fn(&str, &[crate::pcb::ToolDefinition]) -> Option<Vec<serde_json::Value>>,
+        B: Fn(&str, &[crate::pcb::ToolDefinition], bool) -> Option<Vec<serde_json::Value>>,
     {
         let StreamAttemptState {
             active_model_id,
@@ -366,6 +367,15 @@ impl CognitiveHAL {
                     if !tried_models.insert(fb.model_id.clone()) {
                         continue;
                     }
+                    if requires_tools && !fb.supports_tools {
+                        warn!(
+                            pid = %pid,
+                            fallback = %fb.model_id,
+                            provider = %fb.provider,
+                            "CORE-498: skipping empty-reply fallback without tool-use capability for tool-dependent turn"
+                        );
+                        continue;
+                    }
                     let fb_driver = CloudProxyDriver::new_with_callback(
                         Arc::clone(&self.http_client),
                         fb.api_url.clone(),
@@ -374,7 +384,7 @@ impl CognitiveHAL {
                         fb.key_id.clone(),
                         make_rate_limited_cb(fb.key_id.clone()),
                     );
-                    let fb_tools = build_tools_for(&fb.provider, extra_tools);
+                    let fb_tools = build_tools_for(&fb.provider, extra_tools, fb.supports_tools);
                     // CORE-422: QA-2 observability for the empty-reply hop.
                     self.note_fallback_selected(
                         pid,
@@ -460,6 +470,15 @@ impl CognitiveHAL {
                         if !tried_models.insert(dyn_dec.model_id.clone()) {
                             break;
                         }
+                        if requires_tools && !dyn_dec.supports_tools {
+                            warn!(
+                                pid = %pid,
+                                fallback = %dyn_dec.model_id,
+                                provider = %dyn_dec.provider,
+                                "CORE-498: skipping dynamic empty-reply fallback without tool-use capability for tool-dependent turn"
+                            );
+                            continue;
+                        }
                         let dyn_driver = CloudProxyDriver::new_with_callback(
                             Arc::clone(&self.http_client),
                             dyn_dec.api_url.clone(),
@@ -468,7 +487,15 @@ impl CognitiveHAL {
                             dyn_dec.key_id.clone(),
                             make_rate_limited_cb(dyn_dec.key_id.clone()),
                         );
-                        let dyn_tools = build_tools_for(&dyn_dec.provider, extra_tools);
+                        let dyn_tools =
+                            build_tools_for(&dyn_dec.provider, extra_tools, dyn_dec.supports_tools);
+                        self.note_fallback_selected(
+                            pid,
+                            &dyn_dec.model_id,
+                            &dyn_dec.provider,
+                            dyn_dec.supports_tools,
+                            dyn_tools.is_some(),
+                        );
                         match dyn_driver
                             .generate_stream(local_messages.to_vec(), None, dyn_tools.clone())
                             .await

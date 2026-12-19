@@ -1,6 +1,9 @@
 use crate::agents::node::AgentRole;
 use serde_json::{json, Value};
 
+// CORE-498: tool serialization is gated by the model capability contract
+// (`ToolRegistry::serialize_tools_for_model` / `agent_tools_for_model`).
+
 /// Proveedor de inferencia — determina el formato de serialización de tool definitions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderKind {
@@ -105,6 +108,45 @@ impl ToolRegistry {
             .filter(|def| allowed_names.contains(&def.name))
             .map(|def| Self::serialize(&def, provider))
             .collect()
+    }
+
+    /// CORE-498: serializa las tools de chat solo si el modelo declara capacidad
+    /// efectiva de tool-use. Un modelo sin tools nunca recibe esquemas.
+    pub fn serialize_tools_for_model(
+        allowed_names: &[&str],
+        provider: &ProviderKind,
+        supports_tools: bool,
+        dynamic_tools: &[crate::pcb::ToolDefinition],
+    ) -> Option<Vec<Value>> {
+        if !supports_tools {
+            return None;
+        }
+        let mut list = Self::chat_tools_filtered(allowed_names, provider);
+        for dyn_tool in dynamic_tools {
+            list.push(Self::serialize_canonical(dyn_tool, provider));
+        }
+        if list.is_empty() {
+            None
+        } else {
+            Some(list)
+        }
+    }
+
+    /// CORE-498: variante para agentes del árbol (turnos tool-dependent).
+    pub fn agent_tools_for_model(
+        role: &AgentRole,
+        provider: &ProviderKind,
+        supports_tools: bool,
+    ) -> Option<Vec<Value>> {
+        if !supports_tools {
+            return None;
+        }
+        let defs = Self::tools_for(role, provider);
+        if defs.is_empty() {
+            None
+        } else {
+            Some(defs)
+        }
     }
 
     pub fn definitions_for(role: &AgentRole) -> Vec<ToolDefinition> {
@@ -620,5 +662,45 @@ mod tests {
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].name, "ask_user");
         assert_eq!(calls[0].arguments["question"], "Are you sure?");
+    }
+
+    #[test]
+    fn test_core_498_serialization_respects_tool_capability() {
+        let dynamic = crate::pcb::ToolDefinition::new(
+            "dynamic_tool",
+            "Dynamic tool",
+            json!({"type": "object", "properties": {}}),
+        );
+        let provider = ProviderKind::from_string("openai");
+
+        assert!(
+            ToolRegistry::serialize_tools_for_model(
+                &["manage_whatsapp"],
+                &provider,
+                false,
+                &[dynamic.clone()],
+            )
+            .is_none(),
+            "a non tool-capable model must not receive serialized tools"
+        );
+        let sent = ToolRegistry::serialize_tools_for_model(
+            &["manage_whatsapp"],
+            &provider,
+            true,
+            &[dynamic],
+        )
+        .expect("capable model must receive tools");
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0]["type"], "function");
+        assert_eq!(sent[0]["function"]["name"], "manage_whatsapp");
+        assert_eq!(sent[1]["function"]["name"], "dynamic_tool");
+
+        let role = AgentRole::Supervisor {
+            name: "Agent".to_string(),
+            scope: "generic".to_string(),
+        };
+        assert!(ToolRegistry::agent_tools_for_model(&role, &provider, false).is_none());
+        assert!(ToolRegistry::agent_tools_for_model(&role, &provider, true)
+            .is_some_and(|tools| !tools.is_empty()));
     }
 }

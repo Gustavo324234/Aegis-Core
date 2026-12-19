@@ -101,17 +101,19 @@ impl CognitiveHAL {
                 ),
             }
         };
-        let mut tools = tools;
+        // CORE-498: agent turns are tool-dependent; never send tool schemas to
+        // a model without effective tool-use capability.
+        let mut tools = if decision.supports_tools { tools } else { None };
         let mut tried_models: std::collections::HashSet<String> = std::collections::HashSet::new();
         tried_models.insert(decision.model_id.clone());
-        let build_agent_tools = |prov: &str| -> Option<Vec<serde_json::Value>> {
-            let defs = ToolRegistry::tools_for(&agent_role_meta, &ProviderKind::from_string(prov));
-            if defs.is_empty() {
-                None
-            } else {
-                Some(defs)
-            }
-        };
+        let build_agent_tools =
+            |prov: &str, supports_tools: bool| -> Option<Vec<serde_json::Value>> {
+                ToolRegistry::agent_tools_for_model(
+                    &agent_role_meta,
+                    &ProviderKind::from_string(prov),
+                    supports_tools,
+                )
+            };
 
         for iteration in 0..MAX_ITERATIONS {
             if iteration >= 2 {
@@ -142,6 +144,15 @@ impl CognitiveHAL {
                             if !tried_models.insert(fb.model_id.clone()) {
                                 continue;
                             }
+                            if !fb.supports_tools {
+                                warn!(
+                                    agent_id = %agent_id,
+                                    fallback = %fb.model_id,
+                                    provider = %fb.provider,
+                                    "CORE-498: skipping agent fallback without tool-use capability"
+                                );
+                                continue;
+                            }
                             let fb_driver = CloudProxyDriver::new_with_callback(
                                 Arc::clone(&self.http_client),
                                 fb.api_url.clone(),
@@ -150,7 +161,7 @@ impl CognitiveHAL {
                                 fb.key_id.clone(),
                                 make_rate_limited_cb(fb.key_id.clone()),
                             );
-                            let fb_tools = build_agent_tools(&fb.provider);
+                            let fb_tools = build_agent_tools(&fb.provider, fb.supports_tools);
                             // CORE-422: agent fallbacks are tool-only too — keep
                             // the same capability/definition observability.
                             self.note_fallback_selected(
@@ -207,6 +218,15 @@ impl CognitiveHAL {
                                     if !tried_models.insert(dyn_dec.model_id.clone()) {
                                         break;
                                     }
+                                    if !dyn_dec.supports_tools {
+                                        warn!(
+                                            agent_id = %agent_id,
+                                            fallback = %dyn_dec.model_id,
+                                            provider = %dyn_dec.provider,
+                                            "CORE-498: skipping dynamic agent fallback without tool-use capability"
+                                        );
+                                        continue;
+                                    }
                                     let dyn_driver = CloudProxyDriver::new_with_callback(
                                         Arc::clone(&self.http_client),
                                         dyn_dec.api_url.clone(),
@@ -215,7 +235,17 @@ impl CognitiveHAL {
                                         dyn_dec.key_id.clone(),
                                         make_rate_limited_cb(dyn_dec.key_id.clone()),
                                     );
-                                    let dyn_tools = build_agent_tools(&dyn_dec.provider);
+                                    let dyn_tools = build_agent_tools(
+                                        &dyn_dec.provider,
+                                        dyn_dec.supports_tools,
+                                    );
+                                    self.note_fallback_selected(
+                                        &agent_id.to_string(),
+                                        &dyn_dec.model_id,
+                                        &dyn_dec.provider,
+                                        dyn_dec.supports_tools,
+                                        dyn_tools.is_some(),
+                                    );
                                     match dyn_driver
                                         .generate_stream(
                                             local_messages.clone(),

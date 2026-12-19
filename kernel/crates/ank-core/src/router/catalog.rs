@@ -18,6 +18,18 @@ pub enum ToolUseSupport {
     Degraded,
 }
 
+/// CORE-498: contrato first-class de capacidades de un modelo. El router lo
+/// consume para selección/fallback y la capa CHAL lo usa para decidir si
+/// serializa y envía tool definitions al proveedor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelCapabilities {
+    /// Capacidad efectiva de tool-use (catálogo + probe runtime).
+    pub supports_tools: bool,
+    pub supports_json_mode: bool,
+    pub supports_reasoning: bool,
+    pub supports_vision: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TaskScores {
     #[serde(default)]
@@ -92,6 +104,16 @@ impl ModelEntry {
     /// fallback de un turno con herramientas activas.
     pub fn effective_supports_tools(&self) -> bool {
         self.supports_tools && self.tool_use_support != ToolUseSupport::Degraded
+    }
+
+    /// CORE-498: contrato único de capacidades para router y serialización de tools.
+    pub fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities {
+            supports_tools: self.effective_supports_tools(),
+            supports_json_mode: self.supports_json_mode,
+            supports_reasoning: self.supports_reasoning,
+            supports_vision: self.supports_vision,
+        }
     }
 
     pub fn score_for(&self, task: TaskType) -> u8 {
@@ -426,6 +448,24 @@ mod tests {
             !entry.effective_supports_tools(),
             "a runtime-degraded model must not be treated as tool-capable"
         );
+        assert!(
+            !entry.capabilities().supports_tools,
+            "the capability contract must expose the effective tool flag"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_capabilities_contract_exposes_effective_tool_support() -> anyhow::Result<()> {
+        let catalog = ModelCatalog::load_bundled_with_profile(ModelProfile::Hybrid)?;
+        let capable = catalog.find("openai/gpt-oss-120b").await.unwrap();
+        assert!(capable.capabilities().supports_tools);
+
+        let text_only = catalog
+            .find("meta-llama/llama-3.1-8b-instruct")
+            .await
+            .unwrap();
+        assert!(!text_only.capabilities().supports_tools);
         Ok(())
     }
 

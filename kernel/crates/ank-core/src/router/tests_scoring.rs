@@ -558,10 +558,9 @@ mod tests {
         Ok(())
     }
 
-    /// CORE-422: a tool-enabled 429 fallback chain must never contain a model
-    /// whose effective tool support was degraded, as long as a capable one is
-    /// available. With no capable candidate we degrade gracefully instead of
-    /// failing the turn.
+    /// CORE-422/498: a tool-enabled 429 fallback chain must never contain a
+    /// model whose effective tool support is missing or degraded. With no
+    /// capable candidate the chain is empty and routing fails explicitly.
     #[tokio::test]
     async fn test_fallback_chain_filters_tool_incapable_models() -> anyhow::Result<()> {
         let catalog = Arc::new(ModelCatalog::load_bundled_with_profile(
@@ -604,12 +603,129 @@ mod tests {
         let degraded_chain = router
             .build_fallback_chain("openai", &only_incapable, "default", true)
             .await;
-        assert_eq!(
-            degraded_chain.len(),
-            1,
-            "no tool-capable candidate must degrade gracefully, not drop the fallback"
+        assert!(
+            degraded_chain.is_empty(),
+            "CORE-498: a tool-dependent turn must never get a text-only fallback"
         );
-        assert!(!degraded_chain[0].supports_tools);
+        Ok(())
+    }
+
+    /// CORE-498: when every available candidate lacks effective tool-use
+    /// support, a tool-dependent turn fails with an explicit, actionable
+    /// error instead of answering with a false capability denial.
+    #[tokio::test]
+    async fn test_tool_dependent_turn_rejects_only_incapable_candidates() -> anyhow::Result<()> {
+        let catalog = Arc::new(ModelCatalog::load_bundled_with_profile(
+            ModelProfile::Hybrid,
+        )?);
+        let text_only = catalog
+            .find("meta-llama/llama-3.1-8b-instruct")
+            .await
+            .unwrap();
+        assert!(!text_only.effective_supports_tools());
+        let mistral = catalog.find("ollama/mistral-7b").await.unwrap();
+        assert!(!mistral.effective_supports_tools());
+        catalog.replace_all(vec![text_only, mistral]).await;
+
+        let router = CognitiveRouter::new(catalog, Arc::new(KeyPool::new(Arc::new(NoopPersistor))));
+        let mut pcb = PCB::new(
+            "tool-cap-test".to_string(),
+            5,
+            "Mandale un mensaje por WhatsApp a Ana diciéndole que llegué.".to_string(),
+        );
+        pcb.task_type = TaskType::Chat;
+        pcb.model_pref = ModelPreference::LocalOnly;
+
+        let err = router
+            .decide(&pcb)
+            .await
+            .expect_err("tool-dependent turn must not route to text-only models");
+        let msg = format!("{}", err).to_lowercase();
+        assert!(
+            msg.contains("herramientas") || msg.contains("tool-use"),
+            "error must be explicit about missing tool-use capability, got: {msg}"
+        );
+
+        // CORE-498: subagent turns are tool-dependent too, even for TaskType::Code.
+        let mut agent_pcb = pcb.clone();
+        agent_pcb.task_type = TaskType::Code;
+        agent_pcb.agent_id = Some(uuid::Uuid::new_v4());
+        let agent_err = router
+            .decide(&agent_pcb)
+            .await
+            .expect_err("agent turn must not route to text-only models");
+        let agent_msg = format!("{}", agent_err).to_lowercase();
+        assert!(
+            agent_msg.contains("herramientas") || agent_msg.contains("tool-use"),
+            "agent error must be explicit about missing tool-use capability, got: {agent_msg}"
+        );
+        Ok(())
+    }
+
+    /// CORE-498: after a 429 excludes the tool-capable primary, the router
+    /// must pick a capable fallback or fail explicitly — never a text-only
+    /// model. The static fallback chain keeps only capable models.
+    #[tokio::test]
+    async fn test_429_tool_dependent_fallback_only_capable() -> anyhow::Result<()> {
+        let catalog = Arc::new(ModelCatalog::load_bundled_with_profile(
+            ModelProfile::Hybrid,
+        )?);
+        let capable = catalog.find("openai/gpt-oss-120b").await.unwrap();
+        assert!(capable.effective_supports_tools());
+        let mut text_only = capable.clone();
+        text_only.model_id = "fake/text-only".to_string();
+        text_only.supports_tools = false;
+        text_only.tool_use_support = ToolUseSupport::Degraded;
+        let provider = capable.provider.clone();
+        catalog
+            .replace_all(vec![text_only.clone(), capable.clone()])
+            .await;
+
+        let key_pool = Arc::new(KeyPool::new(Arc::new(NoopPersistor)));
+        key_pool
+            .add_global_key(ApiKeyEntry {
+                key_id: "core498-key".to_string(),
+                provider: provider.clone(),
+                api_key: "test-key".to_string(),
+                api_url: None,
+                label: None,
+                is_active: true,
+                rate_limited_until: None,
+                active_models: None,
+                is_free_tier: false,
+            })
+            .await?;
+        let router = CognitiveRouter::new(catalog, key_pool);
+
+        let mut pcb = PCB::new(
+            "tool-fallback-test".to_string(),
+            5,
+            "Mandale un mensaje por WhatsApp a Ana.".to_string(),
+        );
+        pcb.task_type = TaskType::Chat;
+        pcb.model_pref = ModelPreference::CloudOnly;
+        assert!(crate::chal::chat_turn_requires_tools(&pcb));
+
+        let decision = router.decide(&pcb).await?;
+        assert_eq!(decision.model_id, capable.model_id);
+        assert!(decision.supports_tools);
+        assert!(
+            decision.fallback_chain.iter().all(|f| f.supports_tools),
+            "fallback chain must not contain text-only models"
+        );
+
+        // Simulate the 429 failure that excludes the only capable model.
+        let mut excluded = std::collections::HashSet::new();
+        excluded.insert(capable.model_id.clone());
+        let err = router
+            .decide_excluding(&pcb, &excluded)
+            .await
+            .expect_err("429 with no capable fallback must fail explicitly");
+        let msg = format!("{}", err).to_lowercase();
+        assert!(
+            msg.contains("herramientas") || msg.contains("tool-use"),
+            "expected explicit tool-capability error after 429 exclusion, got: {msg}"
+        );
         Ok(())
     }
 
