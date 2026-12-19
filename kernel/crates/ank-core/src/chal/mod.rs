@@ -13,7 +13,7 @@ use tracing::{info, warn};
 
 mod agent_loop;
 pub mod autocorrect;
-mod context_builder;
+pub mod context_builder;
 pub mod drivers;
 mod execution;
 mod failover;
@@ -27,6 +27,10 @@ mod tools;
 mod types;
 
 use context_builder::select_chat_tool_names;
+pub use context_builder::{
+    compact_chat_context, compact_context, compact_context_deterministically,
+    deterministic_compact, estimate_context_tokens, ContextCompactionReport,
+};
 pub(crate) use failover::summarize_configured_providers;
 use failover::{is_casual_chat_turn, is_model_scoped_failure, is_permanent_model_failure};
 pub use types::*;

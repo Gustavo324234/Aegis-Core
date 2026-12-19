@@ -34,7 +34,7 @@
 | EPIC 68 | Modularización Quirúrgica y Salud del Código | ✅ Completa | 100% (7/7 Done) |
 | EPIC 69 | Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First) | 🚧 En Curso | 89% (8/9) |
 | EPIC 70 | Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad | ✅ Completa | 100% (5/5 Done — PR #410) |
-| EPIC 71 | Inferencia Local/Híbrida y Modo Gratuito sin Publicidad | 🚧 En Curso | 50% (6/12 Done — CORE-490, CORE-491, CORE-493, CORE-495, CORE-496, CORE-498) |
+| EPIC 71 | Inferencia Local/Híbrida y Modo Gratuito sin Publicidad | 🚧 En Curso | 58% (7/12 Done — CORE-490, CORE-491, CORE-493, CORE-494, CORE-495, CORE-496, CORE-498) |
 
 ## EPIC 49 — Cognitive Loop
 
@@ -464,7 +464,7 @@
 | CORE-491 | feat | Catálogo y sync de modelos locales/Ollama con metadata operativa | ✅ Done | Media | Kernel Engineer |
 | CORE-492 | feat | BYOK de proveedores gratuitos por tenant (sin pool global) | 📥 Todo | Media | Kernel Engineer + Shell Engineer |
 | CORE-493 | feat | UX de modos de inferencia y degradación transparente | ✅ Done | Media | Shell Engineer |
-| CORE-494 | feat | Compactación determinista de contexto y presupuesto real de tokens | 📥 Todo | Alta | Kernel Engineer |
+| CORE-494 | feat | Compactación determinista de contexto y presupuesto real de tokens | ✅ Done | Alta | Kernel Engineer |
 | CORE-495 | fix | Guardas anti-bucle y límites de ejecución del agent loop | ✅ Done | Alta | Kernel Engineer |
 | CORE-496 | fix | Ejecutor de comandos unificado y seguro (sin shell interpolation) | ✅ Done | Crítica | Kernel Engineer |
 | CORE-497 | test | Suite de evaluación de agentes para CI (calidad de coding) | 📥 Todo | Alta | QA Engineer + Kernel Engineer |

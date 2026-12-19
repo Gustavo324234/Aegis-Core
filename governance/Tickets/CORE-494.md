@@ -1,7 +1,7 @@
 # CORE-494: Compactación determinista de contexto y presupuesto real de tokens
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad
 - **Asignado a:** Kernel Engineer
@@ -14,8 +14,8 @@ Reemplazar estimaciones heurísticas de tokens por contabilidad de presupuesto m
 
 ## Acceptance Criteria
 
-- [ ] VCM/chat context usan un presupuesto de tokens consistente (tokenizer o estimador calibrado con margen seguro).
-- [ ] Existe compactación mecánica determinista con reglas de preservación y descarte.
-- [ ] La compactación no se ejecuta si no reduce tamaño efectivo.
-- [ ] Se registran métricas de compaction (antes/después, motivo, bloques descartados/preservados).
-- [ ] Tests cubren conversaciones largas, tool outputs grandes y preservación de evidencia clave.
+- [x] VCM/chat context usan un presupuesto de tokens consistente (tokenizer o estimador calibrado con margen seguro).
+- [x] Existe compactación mecánica determinista con reglas de preservación y descarte.
+- [x] La compactación no se ejecuta si no reduce tamaño efectivo.
+- [x] Se registran métricas de compaction (antes/después, motivo, bloques descartados/preservados).
+- [x] Tests cubren conversaciones largas, tool outputs grandes y preservación de evidencia clave.
