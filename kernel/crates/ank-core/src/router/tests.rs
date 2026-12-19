@@ -666,4 +666,98 @@ pub(super) mod tests {
         );
         Ok(())
     }
+
+    #[tokio::test]
+    async fn test_core490_hybrid_prefers_local_for_simple_turn() -> anyhow::Result<()> {
+        let catalog = Arc::new(ModelCatalog::load_bundled_with_profile(
+            ModelProfile::Hybrid,
+        )?);
+        let key_pool = Arc::new(KeyPool::new(Arc::new(NoopPersistor)));
+        key_pool
+            .add_global_key(ApiKeyEntry {
+                key_id: "test-cloud".to_string(),
+                provider: "anthropic".to_string(),
+                api_key: "sk-ant-test".to_string(),
+                api_url: None,
+                label: None,
+                is_active: true,
+                rate_limited_until: None,
+                active_models: None,
+                is_free_tier: false,
+            })
+            .await?;
+        let router = CognitiveRouter::new(catalog, key_pool);
+
+        let mut pcb = PCB::new("test".to_string(), 5, "hola".to_string());
+        pcb.task_type = TaskType::Chat;
+        pcb.model_pref = ModelPreference::HybridSmart;
+        pcb.chat_complexity = ChatComplexity::Quick;
+
+        let decision = router.decide(&pcb).await?;
+        assert_eq!(decision.provider, "ollama");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_core490_hybrid_uses_cloud_for_tool_turn() -> anyhow::Result<()> {
+        let catalog = Arc::new(ModelCatalog::load_bundled_with_profile(
+            ModelProfile::Hybrid,
+        )?);
+        let key_pool = Arc::new(KeyPool::new(Arc::new(NoopPersistor)));
+        key_pool
+            .add_global_key(ApiKeyEntry {
+                key_id: "test-cloud".to_string(),
+                provider: "anthropic".to_string(),
+                api_key: "sk-ant-test".to_string(),
+                api_url: None,
+                label: None,
+                is_active: true,
+                rate_limited_until: None,
+                active_models: None,
+                is_free_tier: false,
+            })
+            .await?;
+        let router = CognitiveRouter::new(catalog, key_pool);
+
+        let mut pcb = PCB::new("test".to_string(), 5, "use tools".to_string());
+        pcb.task_type = TaskType::Chat;
+        pcb.model_pref = ModelPreference::HybridSmart;
+        pcb.agent_id = Some(uuid::Uuid::new_v4());
+        pcb.chat_complexity = ChatComplexity::Standard;
+
+        let decision = router.decide(&pcb).await?;
+        assert_ne!(decision.provider, "ollama");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_core490_hybrid_uses_cloud_for_deep_reasoning() -> anyhow::Result<()> {
+        let catalog = Arc::new(ModelCatalog::load_bundled_with_profile(
+            ModelProfile::Hybrid,
+        )?);
+        let key_pool = Arc::new(KeyPool::new(Arc::new(NoopPersistor)));
+        key_pool
+            .add_global_key(ApiKeyEntry {
+                key_id: "test-cloud".to_string(),
+                provider: "anthropic".to_string(),
+                api_key: "sk-ant-test".to_string(),
+                api_url: None,
+                label: None,
+                is_active: true,
+                rate_limited_until: None,
+                active_models: None,
+                is_free_tier: false,
+            })
+            .await?;
+        let router = CognitiveRouter::new(catalog, key_pool);
+
+        let mut pcb = PCB::new("test".to_string(), 5, "complex".to_string());
+        pcb.task_type = TaskType::Chat;
+        pcb.model_pref = ModelPreference::HybridSmart;
+        pcb.chat_complexity = ChatComplexity::DeepReasoning;
+
+        let decision = router.decide(&pcb).await?;
+        assert_ne!(decision.provider, "ollama");
+        Ok(())
+    }
 }

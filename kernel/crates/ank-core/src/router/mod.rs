@@ -647,6 +647,54 @@ impl CognitiveRouter {
             return Err(SystemError::HardwareFailure(msg));
         }
 
+        // CORE-490: explicit hybrid local/cloud policy. Keep all candidates so
+        // fallbacks remain available, but bias scoring toward the chosen class.
+        let local_candidates: Vec<&ModelEntry> = available.iter().filter(|e| e.is_local).collect();
+        let cloud_candidates: Vec<&ModelEntry> = available.iter().filter(|e| !e.is_local).collect();
+        let mut has_healthy_local = false;
+        for e in &local_candidates {
+            if (!needs_tools || e.effective_supports_tools())
+                && !self.tracker.is_provider_circuit_open(&e.provider).await
+                && !self.model_circuit_open_merged(e).await
+            {
+                has_healthy_local = true;
+                break;
+            }
+        }
+        let tools_ok_local = !needs_tools
+            || local_candidates
+                .iter()
+                .any(|e| e.effective_supports_tools());
+        let complex = matches!(pcb.chat_complexity, ChatComplexity::DeepReasoning);
+        let prefer_local = effective_pref == ModelPreference::HybridSmart
+            && !needs_tools
+            && !local_candidates.is_empty()
+            && (cloud_candidates.is_empty() || (!complex && has_healthy_local && tools_ok_local));
+        let hybrid_reason = if effective_pref != ModelPreference::HybridSmart {
+            "not_hybrid"
+        } else if prefer_local {
+            "local_healthy"
+        } else if local_candidates.is_empty() {
+            "no_local_candidates"
+        } else if needs_tools {
+            "local_no_tools"
+        } else if !has_healthy_local {
+            "local_unhealthy"
+        } else if complex {
+            "complexity_cloud"
+        } else {
+            "cloud_preferred"
+        };
+        if effective_pref == ModelPreference::HybridSmart {
+            info!(
+                prefer_local = %prefer_local,
+                reason = %hybrid_reason,
+                local_candidates = %local_candidates.len(),
+                cloud_candidates = %cloud_candidates.len(),
+                "CMR: hybrid policy decision"
+            );
+        }
+
         // Step 4: Compute global max cost and latency for fair normalization,
         // then compute per-candidate rate-limit capacity factors for free-tier models.
         // Two passes to avoid the order-dependent bias of incremental normalization.
@@ -740,6 +788,12 @@ impl CognitiveRouter {
             if !has_paid && matches!(task_type, TaskType::Planning | TaskType::Code) {
                 adjusted *= 0.6;
             }
+            // CORE-490: hybrid policy bias.
+            if effective_pref == ModelPreference::HybridSmart
+                && ((prefer_local && entry.is_local) || (!prefer_local && !entry.is_local))
+            {
+                adjusted *= 10.0;
+            }
             scored.push((adjusted, entry));
         }
 
@@ -829,6 +883,7 @@ impl CognitiveRouter {
             top3 = ?top_breakdown,
             fallback_chain = ?fallback_ids,
             fallback_supports_tools = ?fallback_tools,
+            selection_reason = %hybrid_reason,
             "CognitiveRouter: routing decision"
         );
 
