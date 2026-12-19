@@ -1,7 +1,7 @@
 # CORE-493: UX de modos de inferencia y degradación transparente
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Media
 - **Épica:** EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad
 - **Asignado a:** Shell Engineer
@@ -14,8 +14,8 @@ Exponer modos de inferencia `LocalOnly`, `Hybrid` y `CloudOnly` en la configurac
 
 ## Acceptance Criteria
 
-- [ ] El usuario puede elegir modo de inferencia por configuración.
-- [ ] La UI muestra estado local (saludable/no disponible/capacidad insuficiente) y proveedor/modelo efectivo.
-- [ ] Los errores de capacidad local se presentan con acción sugerida (instalar runtime, bajar modelo, usar híbrido/BYOK).
-- [ ] No se muestra publicidad ni se agregan flujos de tracking publicitario.
-- [ ] Tests de UI cubren los tres modos y el estado de degradación.
+- [x] El usuario puede elegir modo de inferencia por configuración.
+- [x] La UI muestra estado local (saludable/no disponible/capacidad insuficiente) y proveedor/modelo efectivo.
+- [x] Los errores de capacidad local se presentan con acción sugerida (instalar runtime, bajar modelo, usar híbrido/BYOK).
+- [x] No se muestra publicidad ni se agregan flujos de tracking publicitario.
+- [x] Tests de UI cubren los tres modos y el estado de degradación.
