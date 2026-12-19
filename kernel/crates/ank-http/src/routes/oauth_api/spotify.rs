@@ -271,7 +271,10 @@ pub async fn spotify_oauth_callback(
                     "spotify",
                     false,
                     "Respuesta inválida de Spotify",
-                    &format!("No se pudo leer el JSON del token: {}", e),
+                    &ank_core::chal::autocorrect::redact_secrets(&format!(
+                        "No se pudo leer el JSON del token: {}",
+                        e
+                    )),
                     None,
                 ),
             );
@@ -283,13 +286,14 @@ pub async fn spotify_oauth_callback(
             .as_str()
             .or_else(|| token_json["error"].as_str())
             .unwrap_or("Spotify no devolvió access_token (revisá Client ID y Redirect URI).");
+        let safe_err = ank_core::chal::autocorrect::redact_secrets(err);
         return (
             StatusCode::BAD_REQUEST,
             render_callback_html_for(
                 "spotify",
                 false,
                 &format!("Error OAuth ({})", status_code),
-                err,
+                &safe_err,
                 None,
             ),
         );
