@@ -38,6 +38,13 @@
 
 
 
+## [0.1.106](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.105...ank-http-v0.1.106) (2026-12-19)
+
+
+### Bug Fixes
+
+* **CORE-499:** centralized secret redaction and remove hardcoded swap master key ([#442](https://github.com/Gustavo324234/Aegis-Core/issues/442)) ([e0c37b5](https://github.com/Gustavo324234/Aegis-Core/commit/e0c37b57817b2ffb294b922849ade27b90bb9f06))
+
 ## [0.1.105](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.104...ank-http-v0.1.105) (2026-12-18)
 
 
