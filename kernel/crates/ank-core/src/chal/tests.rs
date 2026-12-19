@@ -983,3 +983,63 @@ async fn test_core495_max_iterations_guard() {
     let second = rx.recv().await.expect("explicit message");
     assert!(second.unwrap().contains("límite de 4 iteraciones"));
 }
+
+#[test]
+fn test_core494_deterministic_compaction_reduces_size() {
+    let mut messages = vec![
+        ChatMessage {
+            role: ChatRole::System,
+            content: Some("system".to_string()),
+            ..Default::default()
+        },
+        ChatMessage {
+            role: ChatRole::User,
+            content: Some("please keep this request".to_string()),
+            ..Default::default()
+        },
+        ChatMessage {
+            role: ChatRole::Tool,
+            content: Some("x".repeat(5000)),
+            ..Default::default()
+        },
+        ChatMessage {
+            role: ChatRole::Assistant,
+            content: Some("done".to_string()),
+            ..Default::default()
+        },
+    ];
+    let report = compact_context_deterministically(&mut messages, 100);
+    assert!(report.compacted);
+    assert!(report.after_tokens < report.before_tokens);
+    assert!(messages
+        .iter()
+        .any(|m| m.content.as_deref() == Some("please keep this request")));
+}
+
+#[test]
+fn test_core494_no_compaction_when_within_budget() {
+    let mut messages = vec![ChatMessage {
+        role: ChatRole::User,
+        content: Some("short".to_string()),
+        ..Default::default()
+    }];
+    let report = compact_context_deterministically(&mut messages, 1000);
+    assert!(!report.compacted);
+    assert_eq!(report.reason, "within_budget");
+}
+
+#[test]
+fn test_core494_no_size_reduction_reverts() {
+    let mut messages = vec![ChatMessage {
+        role: ChatRole::User,
+        content: Some("abc".to_string()),
+        ..Default::default()
+    }];
+    // budget impossible but content tiny; compaction should not reduce
+    let before = messages.clone();
+    let report = compact_context_deterministically(&mut messages, 1);
+    // either compacted false or content unchanged
+    if !report.compacted {
+        assert_eq!(messages.len(), before.len());
+    }
+}

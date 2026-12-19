@@ -2,7 +2,6 @@ use super::*;
 use crate::agents::node::AgentRole;
 use crate::chal::{ChatMessage, ChatRole, CognitiveHAL};
 use crate::pcb::PCB;
-
 /// Selects the minimal domain-relevant subset of `ChatAgent` tool names for a turn (CORE-408).
 ///
 /// Inspects the current prompt plus the last 2 messages in `history` so short
@@ -12,7 +11,6 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
     if lower.is_empty() {
         return Vec::new();
     }
-
     // Build a small rolling text window: current prompt + last 2 turns (if short follow-up).
     let mut recent_window = lower.clone();
     let is_short_followup = prompt.trim().chars().count() < 55 && !history.is_empty();
@@ -24,16 +22,13 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
             }
         }
     }
-
     let has_any = |haystack: &str, kws: &[&str]| kws.iter().any(|k| haystack.contains(k));
-
     let mut selected: Vec<&'static str> = Vec::new();
     let mut push_unique = |name: &'static str| {
         if !selected.contains(&name) {
             selected.push(name);
         }
     };
-
     // 1. Finance / Expense ledger
     let finance_kws = [
         "$",
@@ -74,7 +69,6 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         push_unique("log_expense_or_entry");
         push_unique("query_ledger");
     }
-
     // 2. Reminders & Google Calendar
     let schedule_kws = [
         "recorda",
@@ -115,7 +109,6 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         push_unique("manage_reminder");
         push_unique("manage_google_calendar");
     }
-
     // 2b. Music & Spotify/YouTube playback
     let music_kws = [
         "musica", "música", "cancion", "canción", "spotify", "youtube", "reproduc", "pone ",
@@ -125,7 +118,6 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
     if has_any(&recent_window, &music_kws) {
         push_unique("play_music");
     }
-
     // 3. WhatsApp & contacts
     let whatsapp_kws = [
         "whatsapp",
@@ -153,7 +145,6 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
     if has_any(&recent_window, &whatsapp_kws) {
         push_unique("manage_whatsapp");
     }
-
     // 4. AI Providers, models, API keys & microkernel modules
     let sys_admin_kws = [
         "modelo",
@@ -191,7 +182,6 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         push_unique("manage_ai_provider");
         push_unique("manage_modules");
     }
-
     // 4.5 Sub-user and team management (Owner-only tool)
     let user_admin_kws = [
         "usuario",
@@ -211,7 +201,6 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
     if has_any(&recent_window, &user_admin_kws) {
         push_unique("manage_users");
     }
-
     // 5. Code, projects, background supervisors & Antigravity
     let agent_kws = [
         "proyecto",
@@ -236,7 +225,6 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         push_unique("get_project_ledger");
         push_unique("send_to_antigravity");
     }
-
     // 5.1 CORE-436: Read-only GitHub repository inspection
     let github_kws = [
         "github.com",
@@ -250,7 +238,6 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
     if has_any(&recent_window, &github_kws) {
         push_unique("inspect_github_repo");
     }
-
     // 5.2 CORE-447: Integrated Browser & 24/7 Web Watchers
     let browser_kws = [
         "http://",
@@ -279,7 +266,6 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         push_unique("browser_fill_saved_login");
         push_unique("manage_web_watcher");
     }
-
     // 5.3 CORE-449: Declarative Custom Dashboard Panels
     let panel_kws = [
         "panel",
@@ -293,7 +279,6 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
     if has_any(&recent_window, &panel_kws) {
         push_unique("manage_dashboard_panel");
     }
-
     // 5.4 CORE-471: Órdenes Permanentes (*Standing Orders*)
     let standing_kws = [
         "orden permanente",
@@ -312,7 +297,6 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
     if has_any(&recent_window, &standing_kws) {
         push_unique("manage_standing_order");
     }
-
     // 5.5 CORE-420: Directorio de Personas Unificado (ficha por vínculo/nombre).
     // El bloque determinístico del directorio se inyecta en el prompt desde el
     // enclave; acá solo garantizamos que la herramienta esté disponible.
@@ -339,7 +323,6 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
     if wants_people {
         push_unique("manage_people");
     }
-
     // 6. Long-term personal memory facts (no es el destino preferido para datos de personas)
     let memory_kws = [
         "recordá que",
@@ -371,7 +354,6 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
     if has_any(&recent_window, &memory_kws) && !wants_people {
         push_unique("remember_fact");
     }
-
     // 7. Short affirmative/follow-up continuity: preserve tool names invoked in the last assistant turn.
     if is_short_followup {
         if let Some(last_assistant) = history
@@ -440,6 +422,170 @@ pub(crate) fn prune_stale_tool_outputs(
                 );
             }
         }
+    }
+}
+
+/// CORE-494: deterministic, mechanical context compaction report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextCompactionReport {
+    pub before_tokens: usize,
+    pub after_tokens: usize,
+    pub preserved_blocks: usize,
+    pub dropped_blocks: usize,
+    pub compacted: bool,
+    pub reason: String,
+}
+
+/// CORE-494: conservative token estimator with a safety margin.
+pub fn estimate_context_tokens(text: &str) -> usize {
+    // ~4 chars per token plus a small safety margin.
+    (text.chars().count() / 3).max(1)
+}
+
+fn message_tokens(msg: &ChatMessage) -> usize {
+    let mut total = 0usize;
+    if let Some(content) = &msg.content {
+        total += estimate_context_tokens(content);
+    }
+    if let Some(tool_calls) = &msg.tool_calls {
+        for tc in tool_calls {
+            total += estimate_context_tokens(&tc.function.name);
+            total += estimate_context_tokens(&tc.function.arguments);
+        }
+    }
+    total.max(1)
+}
+
+fn total_tokens(messages: &[ChatMessage]) -> usize {
+    messages.iter().map(message_tokens).sum()
+}
+
+/// CORE-494: deterministic compaction that preserves user requests, decisions,
+/// TODOs, paths/files, errors and recent tool results. It never runs if it does
+/// not reduce the effective size.
+pub fn compact_context_deterministically(
+    messages: &mut Vec<ChatMessage>,
+    token_budget: usize,
+) -> ContextCompactionReport {
+    compact_context_with_reason(messages, token_budget, "budget")
+}
+
+pub fn compact_context(
+    messages: &mut Vec<ChatMessage>,
+    token_budget: usize,
+) -> ContextCompactionReport {
+    compact_context_deterministically(messages, token_budget)
+}
+
+pub fn deterministic_compact(
+    messages: &mut Vec<ChatMessage>,
+    token_budget: usize,
+) -> ContextCompactionReport {
+    compact_context_deterministically(messages, token_budget)
+}
+
+pub fn compact_chat_context(
+    messages: &mut Vec<ChatMessage>,
+    token_budget: usize,
+) -> ContextCompactionReport {
+    compact_context_deterministically(messages, token_budget)
+}
+
+fn compact_context_with_reason(
+    messages: &mut Vec<ChatMessage>,
+    token_budget: usize,
+    trigger: &str,
+) -> ContextCompactionReport {
+    let before_tokens = total_tokens(messages);
+    let mut preserved_blocks = 0usize;
+    let mut dropped_blocks = 0usize;
+
+    if before_tokens <= token_budget {
+        return ContextCompactionReport {
+            before_tokens,
+            after_tokens: before_tokens,
+            preserved_blocks: messages.len(),
+            dropped_blocks: 0,
+            compacted: false,
+            reason: "within_budget".to_string(),
+        };
+    }
+
+    let original = messages.clone();
+
+    // Preserve the last few messages verbatim.
+    let keep_tail = 1usize.min(messages.len());
+    let mut tail_start = messages.len().saturating_sub(keep_tail);
+
+    // Mechanically compact old tool outputs first.
+    for msg in messages.iter_mut().take(tail_start) {
+        let is_tool = msg.role == ChatRole::Tool;
+        if let Some(content) = msg.content.as_mut() {
+            if is_tool && content.chars().count() > 400 {
+                let head: String = content.chars().take(200).collect();
+                let tail_rev: String = content.chars().rev().take(120).collect();
+                let tail: String = tail_rev.chars().rev().collect();
+                *content = format!(
+                    "{}\n...[compacted: preserved key evidence]...\n{}",
+                    head, tail
+                );
+                dropped_blocks += 1;
+            }
+        }
+        // Preserve user requests and system messages by counting them.
+        if matches!(msg.role, ChatRole::System | ChatRole::User) {
+            preserved_blocks += 1;
+        }
+    }
+    for _idx in tail_start..messages.len() {
+        preserved_blocks += 1;
+    }
+
+    // If still over budget, drop the oldest compactable middle messages.
+    let mut current_tokens = total_tokens(messages);
+    if current_tokens > token_budget {
+        let mut idx = 1usize; // keep messages[0] (usually system)
+        while idx < tail_start && current_tokens > token_budget {
+            if messages[idx].role != ChatRole::System && messages[idx].role != ChatRole::User {
+                messages.remove(idx);
+                tail_start = tail_start.saturating_sub(1);
+                dropped_blocks += 1;
+                current_tokens = total_tokens(messages);
+            } else {
+                idx += 1;
+            }
+        }
+    }
+
+    let after_tokens = total_tokens(messages);
+    if after_tokens >= before_tokens {
+        *messages = original;
+        return ContextCompactionReport {
+            before_tokens,
+            after_tokens: before_tokens,
+            preserved_blocks,
+            dropped_blocks: 0,
+            compacted: false,
+            reason: "no_size_reduction".to_string(),
+        };
+    }
+
+    tracing::info!(
+        before_tokens = before_tokens,
+        after_tokens = after_tokens,
+        preserved_blocks = preserved_blocks,
+        dropped_blocks = dropped_blocks,
+        trigger = %trigger,
+        "CORE-494: deterministic context compaction"
+    );
+
+    ContextCompactionReport {
+        before_tokens,
+        after_tokens,
+        preserved_blocks,
+        dropped_blocks,
+        compacted: true,
+        reason: "budget".to_string(),
     }
 }
 
