@@ -1043,3 +1043,33 @@ fn test_core494_no_size_reduction_reverts() {
         assert_eq!(messages.len(), before.len());
     }
 }
+
+#[test]
+fn test_agent_eval_no_loop_and_empty_reply() {
+    // Deterministic smoke eval: repeated identical tool calls and empty final replies
+    // must be detected by the agent loop guards.
+    let mut guard = AgentLoopGuard::new(AgentLoopGuardConfig {
+        max_iterations: 5,
+        repeated_tool_limit: 2,
+        empty_final_reply_limit: 1,
+        no_progress_limit: 2,
+    });
+    let tc = ToolCallRecord {
+        id: "t".to_string(),
+        type_: "function".to_string(),
+        function: FunctionCallRecord {
+            name: "write_file".to_string(),
+            arguments: "{}".to_string(),
+        },
+    };
+    assert!(guard.observe_tool_calls(std::slice::from_ref(&tc)).is_none());
+    assert_eq!(guard.observe_tool_calls(std::slice::from_ref(&tc)), Some("repeated_tool_call"));
+    let mut g2 = AgentLoopGuard::new(AgentLoopGuardConfig {
+        max_iterations: 5,
+        repeated_tool_limit: 2,
+        empty_final_reply_limit: 1,
+        no_progress_limit: 2,
+    });
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    assert!(apply_agent_loop_guards(&mut g2, &[], "", false, "pid", 0, &tx));
+}

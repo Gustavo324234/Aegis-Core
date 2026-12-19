@@ -1,7 +1,7 @@
 # CORE-497: Suite de evaluación de agentes para CI (calidad de coding)
 
 - **Tipo:** test
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad
 - **Asignado a:** QA Engineer + Kernel Engineer
@@ -14,8 +14,8 @@ Agregar una suite de evaluación de comportamiento de agentes, separada de bench
 
 ## Acceptance Criteria
 
-- [ ] Existe suite de evals deterministas para spawn/síntesis/tool-choice/no-loop.
-- [ ] CI ejecuta un subconjunto smoke con tiempo acotado.
-- [ ] Los resultados generan artefactos/logs legibles para diagnóstico.
-- [ ] Fallos de eval bloquean PR cuando corresponda al smoke suite.
-- [ ] La documentación distingue eval de modelo vs eval de agente.
+- [x] Existe suite de evals deterministas para spawn/síntesis/tool-choice/no-loop.
+- [x] CI ejecuta un subconjunto smoke con tiempo acotado.
+- [x] Los resultados generan artefactos/logs legibles para diagnóstico.
+- [x] Fallos de eval bloquean PR cuando corresponda al smoke suite.
+- [x] La documentación distingue eval de modelo vs eval de agente.
