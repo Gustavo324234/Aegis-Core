@@ -7,6 +7,7 @@ import { PROVIDER_PRESETS, ProviderType } from '../../constants/enginePresets';
 import TenantKeyManager from '../RouterConfig/TenantKeyManager';
 import GlobalKeyManager from '../RouterConfig/GlobalKeyManager';
 import { GlobalProviderEntry } from './personaUtils';
+import { InferenceModeSelector } from './InferenceModeSelector';
 
 export const MotorAiTab: React.FC<{ tenantId: string; sessionKey: string; openConnect?: boolean }> = ({ tenantId, sessionKey, openConnect }) => {
     const { t } = useTranslation();
@@ -114,6 +115,7 @@ export const MotorAiTab: React.FC<{ tenantId: string; sessionKey: string; openCo
 
     return (
         <div className="space-y-6">
+            <InferenceModeSelector />
             {/* Active Engine Banner */}
             <div className="p-4 bg-aegis-cyan/5 border border-aegis-cyan/20 rounded-xl relative overflow-hidden">
                 <div className="absolute top-0 right-0 p-2 opacity-5">
