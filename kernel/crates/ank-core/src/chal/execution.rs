@@ -15,7 +15,6 @@ use crate::pcb::PCB;
 use crate::router::RoutingDecision;
 use std::sync::Arc;
 use tracing::{info, warn};
-
 impl CognitiveHAL {
     /// CORE-261: Bucle ReAct — tool call → resultado → LLM, hasta MAX_ITERATIONS.
     /// Envía tokens de texto al caller via `text_tx`; nunca reenvía `__TOOL_CALL__` tokens.
@@ -28,14 +27,12 @@ impl CognitiveHAL {
         text_tx: tokio::sync::mpsc::UnboundedSender<Result<String, ExecutionError>>,
     ) -> Result<(), SystemError> {
         use crate::chal::drivers::CloudProxyDriver;
-
         tracing::info!(
             pid = %pid,
             model = %decision.model_id,
             provider = %decision.provider,
             "CognitiveRouter: routing to model (ReAct loop)"
         );
-
         let router_opt = self.router_ref.read().await.clone();
         let make_rate_limited_cb = |key_id: Option<String>| match (router_opt.clone(), key_id) {
             (Some(router), Some(kid)) => {
@@ -50,7 +47,6 @@ impl CognitiveHAL {
             }
             _ => None,
         };
-
         // Mutable so that B1 (fallback chain) can swap to a backup model on
         // first-call failure without rebuilding the whole closure.
         let mut active_model_id = decision.model_id.clone();
@@ -63,14 +59,12 @@ impl CognitiveHAL {
             decision.key_id.clone(),
             make_rate_limited_cb(decision.key_id.clone()),
         );
-
         let casual_turn = is_casual_chat_turn(pcb);
         // CORE-377: Cachear herramientas dinámicas descubiertas vía MCP para poder reconstruir
         // el esquema si el router hace failover hacia otro proveedor en medio del turno.
         let cached_mcp_tools = self.mcp_registry.list_tools().await;
         let module_tenant = pcb.tenant_id.as_deref().unwrap_or("default").to_string();
         let module_skey_opt = Self::valid_pcb_session_key(pcb).map(ToString::to_string);
-
         let is_video_req =
             Self::has_video_context(&pcb.memory_pointers.l1_instruction, &pcb.message_history);
         let prompt_lc = pcb.memory_pointers.l1_instruction.to_lowercase();
@@ -97,7 +91,6 @@ impl CognitiveHAL {
         } else {
             select_chat_tool_names(&pcb.memory_pointers.l1_instruction, &pcb.message_history)
         };
-
         let load_extra_tools = || async {
             let mut list: Vec<crate::pcb::ToolDefinition> = cached_mcp_tools
                 .iter()
@@ -138,7 +131,6 @@ impl CognitiveHAL {
             }
             list
         };
-
         let mut extra_tools = if casual_turn {
             Vec::new()
         } else {
@@ -164,11 +156,9 @@ impl CognitiveHAL {
         let mut active_key_id = decision.key_id.clone();
         let mut active_supports_tools = decision.supports_tools;
         let mut tools = build_tools_for(&decision.provider, &extra_tools, decision.supports_tools);
-
         let (mut messages, build_warnings) = self
             .build_messages_for_chat_with_warnings(pcb, persona)
             .await;
-
         // CORE-FIX (A2): tell the client which model is about to answer so
         // the UI can render a "Claude Sonnet 4.6" / "GPT-4o" badge. The token
         // uses the same `__PREFIX__` convention as `__TOOL_CALL__` and is

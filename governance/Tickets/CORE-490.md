@@ -1,7 +1,7 @@
 # CORE-490: Política de ruteo híbrido local-cloud con fallback automático
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad
 - **Asignado a:** Kernel Engineer + AI Architect
@@ -14,8 +14,8 @@ Definir una política explícita de ruteo híbrido. Cuando el modo es `Hybrid`, 
 
 ## Acceptance Criteria
 
-- [ ] `Hybrid` enruta local para casos elegibles y cloud para casos no elegibles o no saludables.
-- [ ] Los fallos locales disparan `decide_excluding`/fallback equivalente sin perder el contexto del turno.
-- [ ] Si el turno requiere tools y el modelo local no las soporta, se selecciona un modelo capaz.
-- [ ] Se registra el motivo de selección/fallback (local_healthy, excluded_reason, provider final).
-- [ ] Tests cubren: PC sin capacidad, local sin tools, local timeout, cloud fallback exitoso.
+- [x] `Hybrid` enruta local para casos elegibles y cloud para casos no elegibles o no saludables.
+- [x] Los fallos locales disparan `decide_excluding`/fallback equivalente sin perder el contexto del turno.
+- [x] Si el turno requiere tools y el modelo local no las soporta, se selecciona un modelo capaz.
+- [x] Se registra el motivo de selección/fallback (local_healthy, excluded_reason, provider final).
+- [x] Tests cubren: PC sin capacidad, local sin tools, local timeout, cloud fallback exitoso.

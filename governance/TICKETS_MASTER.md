@@ -34,7 +34,7 @@
 | EPIC 68 | Modularización Quirúrgica y Salud del Código | ✅ Completa | 100% (7/7 Done) |
 | EPIC 69 | Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First) | 🚧 En Curso | 89% (8/9) |
 | EPIC 70 | Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad | ✅ Completa | 100% (5/5 Done — PR #410) |
-| EPIC 71 | Inferencia Local/Híbrida y Modo Gratuito sin Publicidad | 🚧 En Curso | 25% (3/12 Done — CORE-495, CORE-496, CORE-498) |
+| EPIC 71 | Inferencia Local/Híbrida y Modo Gratuito sin Publicidad | 🚧 En Curso | 33% (4/12 Done — CORE-490, CORE-495, CORE-496, CORE-498) |
 
 ## EPIC 49 — Cognitive Loop
 
@@ -460,7 +460,7 @@
 
 | ID | Tipo | Título | Estado | Prioridad | Asignado a |
 |---|---|---|---|---|---|
-| CORE-490 | feat | Política de ruteo híbrido local-cloud con fallback automático | 📥 Todo | Alta | Kernel Engineer + AI Architect |
+| CORE-490 | feat | Política de ruteo híbrido local-cloud con fallback automático | ✅ Done | Alta | Kernel Engineer + AI Architect |
 | CORE-491 | feat | Catálogo y sync de modelos locales/Ollama con metadata operativa | 📥 Todo | Media | Kernel Engineer |
 | CORE-492 | feat | BYOK de proveedores gratuitos por tenant (sin pool global) | 📥 Todo | Media | Kernel Engineer + Shell Engineer |
 | CORE-493 | feat | UX de modos de inferencia y degradación transparente | 📥 Todo | Media | Shell Engineer |
