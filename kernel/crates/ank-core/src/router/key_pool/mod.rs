@@ -477,4 +477,38 @@ mod tests {
         assert_eq!(pool.list_global_keys().await.len(), 1);
         Ok(())
     }
+
+    #[tokio::test]
+    async fn test_byok_tenant_isolation() {
+        let pool = KeyPool::new(Arc::new(NoopPersistor));
+
+        pool.add_tenant_key(
+            "alice",
+            ApiKeyEntry {
+                key_id: "alice-key".to_string(),
+                provider: "openai".to_string(),
+                api_key: "sk-alice-secret".to_string(),
+                api_url: None,
+                label: Some("alice".to_string()),
+                is_active: true,
+                rate_limited_until: None,
+                active_models: None,
+                is_free_tier: true,
+            },
+        )
+        .await
+        .unwrap();
+
+        assert!(pool.list_tenant_keys("bob").await.is_empty());
+        assert!(pool
+            .get_available_key("openai", "gpt-4o", "bob")
+            .await
+            .is_none());
+        let key = pool
+            .get_available_key("openai", "gpt-4o", "alice")
+            .await
+            .unwrap();
+        assert_eq!(key.key_id, "alice-key");
+        assert!(pool.list_global_keys().await.is_empty());
+    }
 }
