@@ -1,7 +1,7 @@
 # CORE-491: Catálogo y sync de modelos locales/Ollama con metadata operativa
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Media
 - **Épica:** EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad
 - **Asignado a:** Kernel Engineer
@@ -14,8 +14,8 @@ Completar la integración de modelos locales en catálogo/sync. Los modelos desc
 
 ## Acceptance Criteria
 
-- [ ] El sync registra modelos locales con metadata completa y sin marcar campos desconocidos como válidos por defecto.
-- [ ] `models.yaml`/catálogo soporta entradas locales o plantillas locales documentadas.
-- [ ] El router puede preferir local cuando es saludable y apto para el turno.
-- [ ] La UI/API de modelos expone claramente qué modelos son locales y su estado.
-- [ ] Tests cubren sync Ollama, modelo local con/sin tools y selección por scoring.
+- [x] El sync registra modelos locales con metadata completa y sin marcar campos desconocidos como válidos por defecto.
+- [x] `models.yaml`/catálogo soporta entradas locales o plantillas locales documentadas.
+- [x] El router puede preferir local cuando es saludable y apto para el turno.
+- [x] La UI/API de modelos expone claramente qué modelos son locales y su estado.
+- [x] Tests cubren sync Ollama, modelo local con/sin tools y selección por scoring.

@@ -374,11 +374,13 @@ pub async fn register_provider_models(
                 model_id: model_id.to_string(),
                 provider: provider.to_string(),
                 display_name: format!("{} ({})", model_id, provider),
-                context_window: 32_768,
+                context_window: 8192,
                 cost_input_per_mtok: cost_in,
                 cost_output_per_mtok: cost_out,
-                supports_tools: true,
-                supports_json_mode: true,
+                // CORE-491: discovered local/custom models must not be assumed
+                // tool-capable until metadata or a runtime probe confirms it.
+                supports_tools: false,
+                supports_json_mode: false,
                 tool_use_support: ToolUseSupport::Unknown,
                 is_local: provider == "ollama",
                 avg_latency_ms: avg_lat,
@@ -938,5 +940,21 @@ mod tests {
             }
         });
         assert!(parse_openrouter_free_model(&model_negative_completion).is_none());
+    }
+
+    #[tokio::test]
+    async fn test_core491_ollama_discovered_model_metadata() -> anyhow::Result<()> {
+        let catalog = Arc::new(ModelCatalog::load_bundled_with_profile(
+            ModelProfile::Hybrid,
+        )?);
+        let added =
+            register_provider_models("ollama", &["llama3.2:3b".to_string()], &catalog).await;
+        assert_eq!(added, 1);
+        let entry = catalog.find("llama3.2:3b").await.unwrap();
+        assert!(entry.is_local);
+        assert_eq!(entry.cost_input_per_mtok, 0.0);
+        assert!(!entry.supports_tools);
+        assert!(!entry.supports_json_mode);
+        Ok(())
     }
 }
