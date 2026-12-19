@@ -72,7 +72,9 @@ impl CognitiveHAL {
         };
 
         let mut messages = messages;
-        const MAX_ITERATIONS: usize = 10;
+        let mut loop_guard = super::AgentLoopGuard::with_defaults();
+        let mut finished = false;
+        let mut guard_triggered = false;
 
         let (agent_task_type, agent_role_meta, agent_model_pref) = {
             let orch = self.agent_orchestrator.read().await.clone();
@@ -115,7 +117,7 @@ impl CognitiveHAL {
                 )
             };
 
-        for iteration in 0..MAX_ITERATIONS {
+        for iteration in 0..loop_guard.config.max_iterations {
             if iteration >= 2 {
                 prune_stale_tool_outputs(&mut messages, 2, 1_200);
             }
@@ -349,6 +351,19 @@ impl CognitiveHAL {
                     }
                 }
 
+                if super::apply_agent_loop_guards(
+                    &mut loop_guard,
+                    &tool_calls,
+                    &assistant_text,
+                    false,
+                    &agent_id.to_string(),
+                    iteration,
+                    &text_tx,
+                ) {
+                    guard_triggered = true;
+                    break;
+                }
+
                 if tool_calls.is_empty() {
                     break;
                 }
@@ -450,6 +465,7 @@ impl CognitiveHAL {
             }
 
             if tool_calls.is_empty() {
+                finished = true;
                 break;
             }
 
@@ -483,6 +499,14 @@ impl CognitiveHAL {
                     ..Default::default()
                 });
             }
+        }
+
+        if !finished && !guard_triggered {
+            super::send_max_iterations_guard(
+                loop_guard.config.max_iterations,
+                &agent_id.to_string(),
+                &text_tx,
+            );
         }
 
         if let Some(r) = self.router_ref.read().await.clone() {

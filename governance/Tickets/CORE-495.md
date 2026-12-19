@@ -1,7 +1,7 @@
 # CORE-495: Guardas anti-bucle y límites de ejecución del agent loop
 
 - **Tipo:** fix
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad
 - **Asignado a:** Kernel Engineer
@@ -14,8 +14,8 @@ Endurecer el bucle ReAct/agent loop con guardas explícitas: sin progreso (N pas
 
 ## Acceptance Criteria
 
-- [ ] Se detecta condición de no-progreso y se detiene con motivo estructurado.
-- [ ] Se detectan bucles de edición/tool-call repetidos con umbral configurable.
-- [ ] Las respuestas vacías o inválidas disparan recuperación controlada o fallo explícito.
-- [ ] Los eventos de guarda quedan visibles en logs/telemetría local.
-- [ ] Tests cubren no-progress, repeated edit loop, empty final reply y max-iterations.
+- [x] Se detecta condición de no-progreso y se detiene con motivo estructurado.
+- [x] Se detectan bucles de edición/tool-call repetidos con umbral configurable.
+- [x] Las respuestas vacías o inválidas disparan recuperación controlada o fallo explícito.
+- [x] Los eventos de guarda quedan visibles en logs/telemetría local.
+- [x] Tests cubren no-progress, repeated edit loop, empty final reply y max-iterations.

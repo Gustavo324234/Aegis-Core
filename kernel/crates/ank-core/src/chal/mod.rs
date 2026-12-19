@@ -53,6 +53,178 @@ pub(crate) fn chat_turn_requires_tools(pcb: &PCB) -> bool {
     !select_chat_tool_names(prompt, &[]).is_empty()
 }
 
+/// CORE-495: configuración de guardas del agent loop. Los umbrales son
+/// configurables por entorno para pruebas y operación.
+#[derive(Debug, Clone, Copy)]
+pub struct AgentLoopGuardConfig {
+    pub max_iterations: usize,
+    pub repeated_tool_limit: usize,
+    pub empty_final_reply_limit: usize,
+    pub no_progress_limit: usize,
+}
+
+impl AgentLoopGuardConfig {
+    pub fn from_env() -> Self {
+        let parse = |name: &str, default: usize| -> usize {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .filter(|v| *v > 0)
+                .unwrap_or(default)
+        };
+        Self {
+            max_iterations: parse("AEGIS_AGENT_LOOP_MAX_ITERATIONS", 10),
+            repeated_tool_limit: parse("AEGIS_AGENT_REPEATED_TOOL_LIMIT", 3),
+            empty_final_reply_limit: parse("AEGIS_AGENT_EMPTY_FINAL_REPLY_LIMIT", 1),
+            no_progress_limit: parse("AEGIS_AGENT_NO_PROGRESS_LIMIT", 3),
+        }
+    }
+}
+
+/// CORE-495: estado de guardas anti-bucle para un turno del agent loop.
+#[derive(Debug, Clone)]
+pub struct AgentLoopGuard {
+    pub config: AgentLoopGuardConfig,
+    previous_tool_signature: Option<String>,
+    repeated_tool_count: usize,
+    empty_final_reply_count: usize,
+    no_progress_count: usize,
+}
+
+impl AgentLoopGuard {
+    pub fn new(config: AgentLoopGuardConfig) -> Self {
+        Self {
+            config,
+            previous_tool_signature: None,
+            repeated_tool_count: 0,
+            empty_final_reply_count: 0,
+            no_progress_count: 0,
+        }
+    }
+
+    pub fn with_defaults() -> Self {
+        Self::new(AgentLoopGuardConfig::from_env())
+    }
+
+    pub fn tool_calls_signature(tool_calls: &[ToolCallRecord]) -> String {
+        tool_calls
+            .iter()
+            .map(|tc| format!("{}:{}", tc.function.name, tc.function.arguments))
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+
+    /// Detecta bucles de tool-call repetidos. Devuelve `Some(reason)` al
+    /// superar el umbral configurado.
+    pub fn observe_tool_calls(&mut self, tool_calls: &[ToolCallRecord]) -> Option<&'static str> {
+        if tool_calls.is_empty() {
+            return None;
+        }
+        let signature = Self::tool_calls_signature(tool_calls);
+        if self.previous_tool_signature.as_deref() == Some(signature.as_str()) {
+            self.repeated_tool_count += 1;
+            if self.repeated_tool_count + 1 >= self.config.repeated_tool_limit {
+                return Some("repeated_tool_call");
+            }
+        } else {
+            self.previous_tool_signature = Some(signature);
+            self.repeated_tool_count = 0;
+        }
+        None
+    }
+
+    /// Registra una respuesta final vacía. Devuelve `Some(reason)` al
+    /// superar el umbral configurado.
+    pub fn observe_empty_final_reply(&mut self) -> Option<&'static str> {
+        self.empty_final_reply_count += 1;
+        if self.empty_final_reply_count >= self.config.empty_final_reply_limit {
+            Some("empty_final_reply")
+        } else {
+            None
+        }
+    }
+
+    pub fn no_progress_reason() -> &'static str {
+        "no_progress"
+    }
+
+    /// Detecta no-progreso observable. Devuelve `Some(reason)` al superar el
+    /// umbral configurado.
+    pub fn observe_no_progress(&mut self, changed: bool) -> Option<&'static str> {
+        if changed {
+            self.no_progress_count = 0;
+            None
+        } else {
+            self.no_progress_count += 1;
+            if self.no_progress_count >= self.config.no_progress_limit {
+                Some("no_progress")
+            } else {
+                None
+            }
+        }
+    }
+
+    pub fn max_iterations_reason() -> &'static str {
+        "max_iterations"
+    }
+}
+
+pub fn apply_agent_loop_guards(
+    guard: &mut AgentLoopGuard,
+    tool_calls: &[ToolCallRecord],
+    assistant_text: &str,
+    has_streamed_text: bool,
+    pid: &str,
+    iteration: usize,
+    text_tx: &tokio::sync::mpsc::UnboundedSender<Result<String, ExecutionError>>,
+) -> bool {
+    if let Some(reason) = guard.observe_tool_calls(tool_calls) {
+        tracing::warn!(pid = %pid, iteration = iteration, guard = %reason, "CORE-495: agent loop guard triggered");
+        let _ = text_tx.send(Ok(format!(
+            "__WARNING__{}",
+            serde_json::json!({ "category": "agent_loop_guard", "reason": reason })
+        )));
+        let _ = text_tx.send(Ok(
+            "Se detectó un bucle repetido de herramientas; se detuvo la tarea para evitar un loop silencioso. Revisá la instrucción o ajustá AEGIS_AGENT_REPEATED_TOOL_LIMIT."
+                .to_string(),
+        ));
+        return true;
+    }
+    if tool_calls.is_empty()
+        && assistant_text.trim().is_empty()
+        && !has_streamed_text
+        && guard.observe_empty_final_reply().is_some()
+    {
+        tracing::warn!(pid = %pid, iteration = iteration, guard = "empty_final_reply", "CORE-495: agent loop guard triggered");
+        let _ = text_tx.send(Ok(format!(
+            "__WARNING__{}",
+            serde_json::json!({ "category": "agent_loop_guard", "reason": "empty_final_reply" })
+        )));
+        let _ = text_tx.send(Ok(
+                "No pude generar una respuesta final válida; se detuvo el bucle para evitar un loop silencioso."
+                    .to_string(),
+            ));
+        return true;
+    }
+    false
+}
+
+pub fn send_max_iterations_guard(
+    max_iterations: usize,
+    pid: &str,
+    text_tx: &tokio::sync::mpsc::UnboundedSender<Result<String, ExecutionError>>,
+) {
+    tracing::warn!(pid = %pid, max_iterations = max_iterations, guard = "max_iterations", "CORE-495: agent loop guard triggered");
+    let _ = text_tx.send(Ok(format!(
+        "__WARNING__{}",
+        serde_json::json!({ "category": "agent_loop_guard", "reason": "max_iterations", "max_iterations": max_iterations })
+    )));
+    let _ = text_tx.send(Ok(format!(
+        "Se alcanzó el límite de {} iteraciones del agente sin completar la tarea. Reintentá con una instrucción más específica o ajustá AEGIS_AGENT_LOOP_MAX_ITERATIONS.",
+        max_iterations
+    )));
+}
+
 pub struct CognitiveHAL {
     pub drivers: RwLock<HashMap<String, Box<dyn InferenceDriver + Send + Sync>>>,
     pub plugin_manager: Arc<RwLock<PluginManager>>,
