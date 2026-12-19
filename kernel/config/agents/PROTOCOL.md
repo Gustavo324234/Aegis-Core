@@ -1,7 +1,9 @@
 # Agent Protocol — SYS_AGENT_SPAWN & SYS_AGENT_QUERY
 
 This document defines the inter-agent communication protocol used by all agents
-in the Aegis OS cognitive hierarchy. It is the authoritative reference for both
+in the Aegis OS cognitive hierarchy. Native function/tool calling is the primary
+mechanism for model interaction; the protocol tokens below are the hierarchical
+spawn/query fallback used by the orchestrator. It is the authoritative reference for both
 agent prompt authors and kernel implementors.
 
 ---
