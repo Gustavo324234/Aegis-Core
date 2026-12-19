@@ -1,7 +1,7 @@
 # CORE-492: BYOK de proveedores gratuitos por tenant (sin pool global)
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Media
 - **Épica:** EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad
 - **Asignado a:** Kernel Engineer + Shell Engineer
@@ -14,8 +14,8 @@ Permitir que cada tenant configure su propia API key (BYOK) para proveedores con
 
 ## Acceptance Criteria
 
-- [ ] Keys BYOK se guardan cifradas por tenant y no se exponen en logs ni respuestas HTTP.
-- [ ] Existe estado de cuota/cooldown por tenant+proveedor+modelo.
-- [ ] El router selecciona candidatos BYOK elegibles y aplica fallback en 429/5xx.
-- [ ] La UI permite alta/prueba/revocación de key por tenant.
-- [ ] No existe pool global de credenciales de usuarios; no se comparten keys entre tenants.
+- [x] Keys BYOK se guardan cifradas por tenant y no se exponen en logs ni respuestas HTTP.
+- [x] Existe estado de cuota/cooldown por tenant+proveedor+modelo.
+- [x] El router selecciona candidatos BYOK elegibles y aplica fallback en 429/5xx.
+- [x] La UI permite alta/prueba/revocación de key por tenant.
+- [x] No existe pool global de credenciales de usuarios; no se comparten keys entre tenants.
