@@ -6,6 +6,7 @@ pub mod instructions;
 pub mod message;
 pub mod node;
 pub mod orchestrator;
+pub mod ownership;
 pub mod persistence;
 pub mod project;
 pub mod project_ledger;
