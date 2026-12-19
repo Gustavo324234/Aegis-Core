@@ -12,6 +12,8 @@
 
 
 
+
+
 ## [0.1.112](https://github.com/Gustavo324234/Aegis-Core/compare/ank-server-v0.1.111...ank-server-v0.1.112) (2026-12-18)
 
 

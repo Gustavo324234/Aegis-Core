@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.1.96](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.95...ank-core-v0.1.96) (2026-12-19)
+
+
+### Features
+
+* **CORE-490:** explicit hybrid local-cloud routing policy ([#437](https://github.com/Gustavo324234/Aegis-Core/issues/437)) ([16bb36a](https://github.com/Gustavo324234/Aegis-Core/commit/16bb36a56abd10258174e14c88a10e282c3cd7b5))
+* **CORE-491:** conservative metadata for discovered local models ([#438](https://github.com/Gustavo324234/Aegis-Core/issues/438)) ([2259d8f](https://github.com/Gustavo324234/Aegis-Core/commit/2259d8f886aed07a4b586a11fa40b00860a0293f))
+* **CORE-494:** deterministic context compaction and token budget ([#440](https://github.com/Gustavo324234/Aegis-Core/issues/440)) ([ba419d6](https://github.com/Gustavo324234/Aegis-Core/commit/ba419d6ece6631314ddf338e8b7467ff9ef0fbc6))
+* **CORE-500:** file ownership registry and isolated worktree paths ([#443](https://github.com/Gustavo324234/Aegis-Core/issues/443)) ([ecdc806](https://github.com/Gustavo324234/Aegis-Core/commit/ecdc806982b458ff0a8c7ed41db0037ef658b02f))
+
+
+### Bug Fixes
+
+* **CORE-495:** add agent loop anti-loop guards and tests ([#436](https://github.com/Gustavo324234/Aegis-Core/issues/436)) ([04ff7e3](https://github.com/Gustavo324234/Aegis-Core/commit/04ff7e353eddf0ed7597d4c0d35be523f598fce4))
+* **CORE-499:** centralized secret redaction and remove hardcoded swap master key ([#442](https://github.com/Gustavo324234/Aegis-Core/issues/442)) ([e0c37b5](https://github.com/Gustavo324234/Aegis-Core/commit/e0c37b57817b2ffb294b922849ade27b90bb9f06))
+* **core:** enforce model tool capabilities in router and tool serialization (CORE-498) ([#435](https://github.com/Gustavo324234/Aegis-Core/issues/435)) ([9cf6595](https://github.com/Gustavo324234/Aegis-Core/commit/9cf65953a6efbdfd8c5c4dd1e8e93f84fe12a2de))
+* **core:** unify agent command execution on safe argv executor (CORE-496) ([#434](https://github.com/Gustavo324234/Aegis-Core/issues/434)) ([3a71ace](https://github.com/Gustavo324234/Aegis-Core/commit/3a71aced3aefd75db3748370c7cc851dc7cc85a8))
+
 ## [0.1.95](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.94...ank-core-v0.1.95) (2026-12-18)
 
 
