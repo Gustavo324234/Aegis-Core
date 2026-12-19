@@ -141,7 +141,11 @@ impl CognitiveHAL {
                                     "cost_input_per_mtok": m.cost_input_per_mtok,
                                     "cost_output_per_mtok": m.cost_output_per_mtok,
                                     "context_window": m.context_window,
-                                    "supports_tools": m.supports_tools,
+                                    "supports_tools": m.effective_supports_tools(),
+                                    "supports_json_mode": m.capabilities().supports_json_mode,
+                                    "supports_reasoning": m.capabilities().supports_reasoning,
+                                    "supports_vision": m.capabilities().supports_vision,
+                                    "tool_use_support": m.tool_use_support,
                                 })
                             })
                             .collect();

@@ -38,7 +38,12 @@ use types::{DriverToolCallPayload, LEGACY_SPAWN_RE};
 /// Router only sees the PCB, so history-based continuity is intentionally not
 /// considered here; explicit prompt keywords are enough for QA-2.
 pub(crate) fn chat_turn_requires_tools(pcb: &PCB) -> bool {
-    if pcb.task_type != crate::pcb::TaskType::Chat || pcb.agent_id.is_some() {
+    // CORE-498: subagents always run with ToolRegistry tools, so their turns
+    // are tool-dependent regardless of task type.
+    if pcb.agent_id.is_some() {
+        return true;
+    }
+    if pcb.task_type != crate::pcb::TaskType::Chat {
         return false;
     }
     if is_casual_chat_turn(pcb) {
