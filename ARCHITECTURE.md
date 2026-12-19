@@ -169,6 +169,13 @@ aegis-core/
 
 ---
 
+## 4.1 Inferencia híbrida y tool-calling nativo (EPIC 71)
+
+- El router soporta modos `LocalOnly`, `Hybrid` y `CloudOnly` con degradación transparente.
+- El catálogo expone `supports_tools` y `supports_json_mode`; el sync local (Ollama) usa defaults conservadores.
+- El tool-calling nativo es el mecanismo primario; los tokens de protocolo son fallback jerárquico.
+- El binario principal `ank-server` ejecuta los sidecars opcionales (WhatsApp, sandbox) como procesos separados.
+
 ## 5. Epics completados
 
 | Epic | Título | Estado |

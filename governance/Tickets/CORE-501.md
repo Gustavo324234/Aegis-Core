@@ -1,7 +1,7 @@
 # CORE-501: Reconciliación de docs/prompts/tickets de orquestación y runtime
 
 - **Tipo:** chore
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Media
 - **Épica:** EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad
 - **Asignado a:** AI Architect + Governance
@@ -14,8 +14,8 @@ Cerrar drift entre documentación, prompts y tickets. Alinear `PROTOCOL.md`, pro
 
 ## Acceptance Criteria
 
-- [ ] `PROTOCOL.md` no instruye sintaxis legacy deshabilitada por prompts actuales.
-- [ ] `ARCHITECTURE.md` describe con precisión binario principal y sidecars/launchers.
-- [ ] CORE-422 y tickets relacionados reflejan estado real y criterios verificables.
-- [ ] `python tools/sync_tickets_master.py --report` queda en verde.
-- [ ] No se agregan referencias a proyectos externos.
+- [x] `PROTOCOL.md` no instruye sintaxis legacy deshabilitada por prompts actuales.
+- [x] `ARCHITECTURE.md` describe con precisión binario principal y sidecars/launchers.
+- [x] CORE-422 y tickets relacionados reflejan estado real y criterios verificables.
+- [x] `python tools/sync_tickets_master.py --report` queda en verde.
+- [x] No se agregan referencias a proyectos externos.
