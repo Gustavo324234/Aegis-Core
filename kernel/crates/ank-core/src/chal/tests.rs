@@ -918,3 +918,68 @@ async fn test_system_prompt_prefix_cache_invariance() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn test_core495_no_progress_guard() {
+    let mut guard = AgentLoopGuard::new(AgentLoopGuardConfig {
+        max_iterations: 10,
+        repeated_tool_limit: 3,
+        empty_final_reply_limit: 1,
+        no_progress_limit: 2,
+    });
+    assert!(guard.observe_no_progress(false).is_none());
+    assert_eq!(guard.observe_no_progress(false), Some("no_progress"));
+    assert!(guard.observe_no_progress(true).is_none());
+}
+
+#[test]
+fn test_core495_repeated_edit_loop_guard() {
+    let mut guard = AgentLoopGuard::new(AgentLoopGuardConfig {
+        max_iterations: 10,
+        repeated_tool_limit: 2,
+        empty_final_reply_limit: 1,
+        no_progress_limit: 3,
+    });
+    let tc = ToolCallRecord {
+        id: "edit-1".to_string(),
+        type_: "function".to_string(),
+        function: FunctionCallRecord {
+            name: "write_file".to_string(),
+            arguments: "{\"path\":\"src/main.rs\",\"content\":\"same\"}".to_string(),
+        },
+    };
+    assert!(guard
+        .observe_tool_calls(std::slice::from_ref(&tc))
+        .is_none());
+    assert_eq!(
+        guard.observe_tool_calls(std::slice::from_ref(&tc)),
+        Some("repeated_tool_call")
+    );
+}
+
+#[test]
+fn test_core495_empty_final_reply_guard() {
+    let mut guard = AgentLoopGuard::new(AgentLoopGuardConfig {
+        max_iterations: 10,
+        repeated_tool_limit: 3,
+        empty_final_reply_limit: 1,
+        no_progress_limit: 3,
+    });
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let triggered = apply_agent_loop_guards(&mut guard, &[], "", false, "pid", 0, &tx);
+    assert!(triggered);
+    let first = rx.try_recv().expect("warning event");
+    assert!(first.unwrap().contains("__WARNING__"));
+    let second = rx.try_recv().expect("explicit message");
+    assert!(second.unwrap().contains("No pude generar"));
+}
+
+#[tokio::test]
+async fn test_core495_max_iterations_guard() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    send_max_iterations_guard(4, "pid", &tx);
+    let first = rx.recv().await.expect("warning event");
+    assert!(first.unwrap().contains("max_iterations"));
+    let second = rx.recv().await.expect("explicit message");
+    assert!(second.unwrap().contains("límite de 4 iteraciones"));
+}

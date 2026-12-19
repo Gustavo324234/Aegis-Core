@@ -184,7 +184,7 @@ impl CognitiveHAL {
             let _ = text_tx.send(Ok(format!("__WARNING__{}", payload)));
         }
 
-        const MAX_ITERATIONS: usize = 10;
+        let mut loop_guard = super::AgentLoopGuard::with_defaults();
         let mut finished = false;
         let mut last_assistant_text = String::new();
         let primary_model_id = decision.model_id.clone();
@@ -195,7 +195,7 @@ impl CognitiveHAL {
         let mut last_streamed_ends_newline = false;
         let mut rendered_video_ids: Vec<String> = Vec::new();
 
-        for iteration in 0..MAX_ITERATIONS {
+        for iteration in 0..loop_guard.config.max_iterations {
             if iteration >= 2 {
                 prune_stale_tool_outputs(&mut messages, 2, 1_200);
             }
@@ -1083,6 +1083,19 @@ impl CognitiveHAL {
                 break;
             }
 
+            if super::apply_agent_loop_guards(
+                &mut loop_guard,
+                &tool_calls,
+                &assistant_text,
+                has_streamed_text,
+                pid,
+                iteration,
+                &text_tx,
+            ) {
+                finished = true;
+                break;
+            }
+
             if tool_calls.is_empty() {
                 last_assistant_text = assistant_text.clone();
                 if !rendered_video_ids.is_empty() {
@@ -1166,10 +1179,7 @@ impl CognitiveHAL {
         }
 
         if !finished {
-            let _ = text_tx.send(Ok(
-                "Lo siento, alcancé el límite máximo de pasos internos al procesar tu solicitud. Por favor, reformulá tu pedido."
-                    .to_string(),
-            ));
+            super::send_max_iterations_guard(loop_guard.config.max_iterations, pid, &text_tx);
         }
 
         // CORE-FIX (D2): mark this model as successful so future routing
