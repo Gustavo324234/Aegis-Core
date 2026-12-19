@@ -71,15 +71,18 @@ fn _assert_swap_is_sync() {
     assert_sync::<LanceSwapManager>();
 }
 
-fn derive_swap_key(tenant_id: &str) -> String {
-    let master_secret = std::env::var("AEGIS_MASTER_KEY")
-        .unwrap_or_else(|_| "aegis_citadel_swap_default_master_key_v1".to_string());
+fn derive_swap_key(tenant_id: &str) -> Result<String, SwapError> {
+    let master_secret = std::env::var("AEGIS_MASTER_KEY").map_err(|_| {
+        SwapError::StorageError(
+            "AEGIS_MASTER_KEY is not set; refusing to use a hardcoded master secret".to_string(),
+        )
+    })?;
     let mut hasher = Sha256::new();
     hasher.update(b"aegis-l3-swap:");
     hasher.update(master_secret.as_bytes());
     hasher.update(b":");
     hasher.update(tenant_id.as_bytes());
-    format!("{:x}", hasher.finalize())
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 fn open_encrypted_swap_db(db_path: &str, tenant_id: &str) -> Result<Connection, SwapError> {
@@ -87,7 +90,7 @@ fn open_encrypted_swap_db(db_path: &str, tenant_id: &str) -> Result<Connection, 
         .map_err(|e| SwapError::StorageError(format!("Failed to open swap DB: {}", e)))?;
     conn.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|e| SwapError::StorageError(format!("Failed to set busy_timeout: {}", e)))?;
-    let key = derive_swap_key(tenant_id);
+    let key = derive_swap_key(tenant_id)?;
     conn.pragma_update(None, "key", &key)
         .map_err(|e| SwapError::StorageError(format!("Failed to set SQLCipher key: {}", e)))?;
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
@@ -503,6 +506,7 @@ mod tests {
     #[tokio::test]
     async fn test_store_and_search_dynamic_dimension_and_sqlcipher_persistence(
     ) -> anyhow::Result<()> {
+        std::env::set_var("AEGIS_MASTER_KEY", "test-master-key-not-hardcoded");
         let temp_dir = tempfile::tempdir()?;
         let base_path = temp_dir.path().to_str().unwrap_or(".");
         let swap = LanceSwapManager::new(base_path);

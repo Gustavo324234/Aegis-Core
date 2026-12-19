@@ -1,7 +1,7 @@
 # CORE-499: Redacción centralizada de secretos y hardening de configuración sensible
 
 - **Tipo:** fix
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad
 - **Asignado a:** Kernel Engineer
@@ -14,8 +14,8 @@ Centralizar redacción de secretos para logs/traces/eventos y endurecer defaults
 
 ## Acceptance Criteria
 
-- [ ] Existe helper único de redacción usado por chat traces y agent traces.
-- [ ] No se escriben API keys/tokens conocidos en logs de agente.
-- [ ] El sistema no usa secretos maestros hardcoded en runtime productivo.
-- [ ] Errores OAuth devueltos a UI son sanitizados y no filtran payloads sensibles.
-- [ ] Tests cubren redacción de prefixes conocidos y rutas de error OAuth.
+- [x] Existe helper único de redacción usado por chat traces y agent traces.
+- [x] No se escriben API keys/tokens conocidos en logs de agente.
+- [x] El sistema no usa secretos maestros hardcoded en runtime productivo.
+- [x] Errores OAuth devueltos a UI son sanitizados y no filtran payloads sensibles.
+- [x] Tests cubren redacción de prefixes conocidos y rutas de error OAuth.

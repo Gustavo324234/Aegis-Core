@@ -302,6 +302,16 @@ pub fn validate_and_sanitize_tool_call_with_extra(
 }
 
 /// Sanitiza el contenido de un prompt/mensaje para evitar la fuga de credenciales sensibles.
+/// CORE-499: canonical secret redaction helper for logs, traces and events.
+pub fn redact_secrets(content: &str) -> String {
+    sanitize_prompt_content(content)
+}
+
+/// Alias kept for call sites that log arbitrary text.
+pub fn redact_for_log(content: &str) -> String {
+    redact_secrets(content)
+}
+
 pub fn sanitize_prompt_content(content: &str) -> String {
     static OPENAI_REGEX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static OPENROUTER_REGEX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();

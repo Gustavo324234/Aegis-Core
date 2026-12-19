@@ -340,6 +340,15 @@ fn test_validate_and_sanitize_tool_call() {
 }
 
 #[test]
+fn test_redact_secrets_helper() {
+    use super::autocorrect::redact_secrets;
+    assert_eq!(
+        redact_secrets("sk-123456789012345678901234567890123456789012345678"),
+        "[REDACTED_OPENAI_KEY]"
+    );
+}
+
+#[test]
 fn test_sanitize_prompt_content() {
     use super::autocorrect::sanitize_prompt_content;
 

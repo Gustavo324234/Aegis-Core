@@ -357,7 +357,10 @@ pub async fn google_oauth_callback(
                 render_callback_html(
                     false,
                     "Respuesta inválida de Google",
-                    &format!("No se pudo leer el JSON del token: {}", e),
+                    &ank_core::chal::autocorrect::redact_secrets(&format!(
+                        "No se pudo leer el JSON del token: {}",
+                        e
+                    )),
                     None,
                 ),
             );
@@ -369,9 +372,15 @@ pub async fn google_oauth_callback(
             .as_str()
             .or_else(|| token_json["error"].as_str())
             .unwrap_or("Google no devolvió access_token (revisá Client Secret y Redirect URI).");
+        let safe_err = ank_core::chal::autocorrect::redact_secrets(err);
         return (
             StatusCode::BAD_REQUEST,
-            render_callback_html(false, &format!("Error OAuth ({})", status_code), err, None),
+            render_callback_html(
+                false,
+                &format!("Error OAuth ({})", status_code),
+                &safe_err,
+                None,
+            ),
         );
     };
 
