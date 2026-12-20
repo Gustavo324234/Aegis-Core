@@ -254,6 +254,7 @@
 | CORE-377-p5 | feat | Integración del Protocolo MCP (Model Context Protocol) (Fase 5) | ✅ Done | Alta | Kernel Engineer |
 | CORE-378-p5 | feat | Motor de Memoria Semántica y RAG Local Embebido (Fase 5) | ✅ Done | Media | Kernel Engineer |
 | CORE-379-p5 | feat | Modernización de Interfaz Web (UI/UX) y Generative Artifacts (Fase 5) | ✅ Done | Media | Shell Engineer |
+| CORE-505 | test | Login E2E real contra el relay usando node_id | 🚧 In Progress | Alta | QA / DevOps |
 
 ## EPIC 55 — Mobile App (Orion ID & Web Redirection)
 
@@ -430,6 +431,7 @@
 | CORE-487 | refactor | Dividir kernel/crates/ank-core/src/video_studio/store.rs en submódulos cohesivos | ✅ Done | Media | Backend Engineer |
 | CORE-488 | refactor | Dividir kernel/crates/ank-cli/src/main.rs en módulos cohesivos | ✅ Done | Media | Backend Engineer |
 | CORE-502 | fix | Pulido de UX y accesibilidad del Radar en shell/ui | ✅ Done | Media | Frontend Engineer |
+| CORE-504 | fix | Pulido visual y de accesibilidad general de la UI de Aegis en shell/ui | ✅ Done | Media | Frontend Engineer |
 
 ## EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)
 
@@ -484,7 +486,6 @@
 | CORE-458 | fix | Actualizar wasmtime 36.0.23 → 36.0.24 (RUSTSEC-2026-06xx) | ✅ Done | Crítica | Kernel Engineer |
 | CORE-459 | fix | Linux x86_64 compilado contra un baseline de glibc compatible | ✅ Done | Crítica | DevOps Engineer |
 | CORE-503 | docs | Sincronizar CHANGELOG y documentación de la tanda PRs #410–#431 | ✅ Done | Media | Docs Engineer |
-| CORE-504 | fix | Pulido visual y de accesibilidad general de la UI de Aegis en shell/ui | ✅ Done | Media | Frontend Engineer |
 
 ---
 
