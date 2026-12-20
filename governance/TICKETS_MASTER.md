@@ -258,7 +258,8 @@
 | CORE-506 | test | Persistencia real en SQLite de offlineDb.ts en la app mobile | ✅ Done | Alta | App Developer |
 | CORE-507 | test | Restore de memoria en app mobile desde backup legacy | ✅ Done | Alta | App Developer |
 | CORE-508 | test | E2E de chat validando contenido de respuesta | ✅ Done | Alta | QA / DevOps |
-| CORE-509 | chore | Medición de tiempos de compilación y ajuste de split-debuginfo | 🚧 In Progress | Media | Kernel Engineer |
+| CORE-509 | chore | Medición de tiempos de compilación y ajuste de split-debuginfo | ✅ Done | Media | Kernel Engineer |
+| CORE-510 | feat | Manejo de HTTPS fuera de loopback | 🚧 In Progress | Media | Kernel Engineer |
 
 ## EPIC 55 — Mobile App (Orion ID & Web Redirection)
 

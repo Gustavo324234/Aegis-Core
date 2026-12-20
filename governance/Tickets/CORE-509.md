@@ -1,7 +1,7 @@
 # CORE-509: Medición de tiempos de compilación y ajuste de split-debuginfo
 
 - **Tipo:** chore
-- **Estado:** 🚧 In Progress
+- **Estado:** ✅ Done
 - **Prioridad:** Media
 - **Épica:** Otras Características Consolidadas
 - **Asignado a:** Kernel Engineer
@@ -14,6 +14,6 @@ Medir tiempos de compilación y ajustar `split-debuginfo` en el perfil de desarr
 
 ## Acceptance Criteria
 
-- [ ] `Cargo.toml` configura `split-debuginfo` en `[profile.dev]`.
-- [ ] El cambio no rompe `cargo build`.
-- [ ] Gobernanza sincronizada.
+- [x] `Cargo.toml` configura `split-debuginfo` en `[profile.dev]`.
+- [x] El cambio no rompe `cargo build`.
+- [x] Gobernanza sincronizada.
