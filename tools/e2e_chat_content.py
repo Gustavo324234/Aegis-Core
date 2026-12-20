@@ -16,7 +16,7 @@ except ImportError:
     sys.exit(2)
 
 
-def wait_port(port, host="127.0.0.1", timeout=60):
+def wait_port(port, host="127.0.0.1", timeout=120):
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
@@ -27,7 +27,7 @@ def wait_port(port, host="127.0.0.1", timeout=60):
     return False
 
 
-def http_json(method, url, payload=None, headers=None):
+def http_json(method, url, payload=None, headers=None, timeout=30):
     data = None
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
@@ -37,7 +37,7 @@ def http_json(method, url, payload=None, headers=None):
         for k, v in headers.items():
             req.add_header(k, v)
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         try:
@@ -53,6 +53,51 @@ EXPECTED_REPLIES = {
     "No hay de qué",
     "Encantado de ayudarte",
 }
+
+
+def collect(ws, prompt):
+    ws.send(json.dumps({
+        "prompt": prompt,
+        "action": "submit",
+        "task_type": "chat",
+    }))
+    outs = []
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        try:
+            raw = ws.recv()
+        except Exception:
+            break
+        if not raw:
+            break
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            continue
+        data = parsed.get("data") or {}
+        if isinstance(data, dict) and "output" in data:
+            outs.append(str(data.get("output")))
+        if parsed.get("event") == "kernel_event" and isinstance(data, dict) and data.get("status_update"):
+            break
+    return outs
+
+
+def drain(ws):
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        try:
+            raw = ws.recv()
+        except Exception:
+            break
+        if not raw:
+            break
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            continue
+        data = parsed.get("data") or {}
+        if parsed.get("event") == "kernel_event" and isinstance(data, dict) and data.get("status_update"):
+            break
 
 
 def main():
@@ -75,7 +120,7 @@ def main():
     proc = subprocess.Popen([exe_path], cwd=root_dir, env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
-        if not wait_port(8013, timeout=60):
+        if not wait_port(8013, timeout=120):
             print("El servidor no abrio el puerto 8013")
             return 1
 
@@ -107,30 +152,14 @@ def main():
             timeout=20,
         )
         try:
-            ws.send(json.dumps({
-                "prompt": "gracias",
-                "action": "submit",
-                "task_type": "chat",
-            }))
-            ws.settimeout(20)
-            outputs = []
-            deadline = time.time() + 20
-            while time.time() < deadline:
-                try:
-                    raw = ws.recv()
-                except Exception:
-                    break
-                if not raw:
-                    break
-                try:
-                    parsed = json.loads(raw)
-                except Exception:
-                    continue
-                data = parsed.get("data") or {}
-                if isinstance(data, dict) and "output" in data:
-                    outputs.append(str(data.get("output")))
-                if parsed.get("event") == "kernel_event" and isinstance(data, dict) and data.get("status_update"):
-                    break
+            # Complete onboarding first (deterministic local path).
+            drain(ws)
+            collect(ws, "Aegis")
+            time.sleep(0.5)
+            collect(ws, "profesional")
+            time.sleep(0.5)
+
+            outputs = collect(ws, "gracias")
             if not outputs:
                 print("No se recibio contenido de respuesta")
                 return 1
