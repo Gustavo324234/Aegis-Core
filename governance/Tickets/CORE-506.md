@@ -1,7 +1,7 @@
 # CORE-506: Persistencia real en SQLite de offlineDb.ts en la app mobile
 
 - **Tipo:** test
-- **Estado:** 🚧 In Progress
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** Otras Características Consolidadas
 - **Asignado a:** App Developer
@@ -14,7 +14,7 @@ Agregar una prueba que verifique la persistencia real en SQLite de `offlineDb.ts
 
 ## Acceptance Criteria
 
-- [ ] Existe un test E2E de persistencia SQLite en `app/tests/`.
-- [ ] El test usa SQLite real (no mocks) para guardar y recuperar datos.
-- [ ] `npm test` en `app/` queda verde.
-- [ ] Gobernanza sincronizada.
+- [x] Existe un test E2E de persistencia SQLite en `app/tests/`.
+- [x] El test usa SQLite real (no mocks) para guardar y recuperar datos.
+- [x] `npm test` en `app/` queda verde.
+- [x] Gobernanza sincronizada.
