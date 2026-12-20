@@ -256,7 +256,8 @@
 | CORE-379-p5 | feat | Modernización de Interfaz Web (UI/UX) y Generative Artifacts (Fase 5) | ✅ Done | Media | Shell Engineer |
 | CORE-505 | test | Login E2E real contra el relay usando node_id | ✅ Done | Alta | QA / DevOps |
 | CORE-506 | test | Persistencia real en SQLite de offlineDb.ts en la app mobile | ✅ Done | Alta | App Developer |
-| CORE-507 | test | Restore de memoria en app mobile desde backup legacy | 🚧 In Progress | Alta | App Developer |
+| CORE-507 | test | Restore de memoria en app mobile desde backup legacy | ✅ Done | Alta | App Developer |
+| CORE-508 | test | E2E de chat validando contenido de respuesta | 🚧 In Progress | Alta | QA / DevOps |
 
 ## EPIC 55 — Mobile App (Orion ID & Web Redirection)
 
