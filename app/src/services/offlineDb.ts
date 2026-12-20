@@ -1,13 +1,12 @@
-import * as SQLite from 'expo-sqlite';
-import type { ChatMessage, SyncDeliveryStatus } from '@/types/chat';
-import type { ProactiveCard } from '@/services/proactiveService';
-import * as secureStorage from '@/services/secureStorage';
-import {
-  normalizeResolvedByAegis,
-  type RadarOpportunity,
-  type RadarResolvedItem,
-  type RadarUndoEntry,
-} from '@/services/radarOffline';
+import type * as SQLite from 'expo-sqlite';
+import type { ChatMessage, SyncDeliveryStatus } from '../types/chat';
+import type { ProactiveCard } from './proactiveService';
+
+import type {
+  RadarOpportunity,
+  RadarResolvedItem,
+  RadarUndoEntry,
+} from './radarOffline';
 
 export type OutboxKind = 'chat_message' | 'card_action' | 'undo_action' | 'mobile_notification';
 export type OutboxStatus = 'pending' | 'syncing' | 'failed';
@@ -25,10 +24,27 @@ export interface OutboxMutation {
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 let migratedLegacy = false;
 
+// Test hook: allow injecting a real SQLite implementation (e.g. node:sqlite in tests).
+let dbOpener: (name: string) => Promise<SQLite.SQLiteDatabase> = async (name) => {
+  const mod = await import('expo-sqlite');
+  return mod.openDatabaseAsync(name);
+};
+
+export function setOfflineDbOpenerForTests(
+  opener: (name: string) => Promise<SQLite.SQLiteDatabase>,
+): void {
+  dbOpener = opener;
+}
+
+export function resetOfflineDbForTests(): void {
+  dbPromise = null;
+  migratedLegacy = false;
+}
+
 async function getDb(): Promise<SQLite.SQLiteDatabase> {
   if (!dbPromise) {
     dbPromise = (async () => {
-      const db = await SQLite.openDatabaseAsync('aegis_offline.db');
+      const db = await dbOpener('aegis_offline.db');
       await db.execAsync(`
         PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS chat_messages (
@@ -108,6 +124,7 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
 
 async function migrateLegacyChatFromSecureStore(db: SQLite.SQLiteDatabase): Promise<void> {
   try {
+    const secureStorage = await import('./secureStorage');
     const raw = await secureStorage.getLegacyChatMemory();
     if (!raw) return;
     const parsed = JSON.parse(raw);
@@ -470,6 +487,7 @@ export async function loadCachedResolvedByAegis(): Promise<RadarResolvedItem[]> 
     loadCachedRadarOpportunities(),
     loadCachedUndoLog(),
   ]);
+  const { normalizeResolvedByAegis } = await import('./radarOffline');
   return normalizeResolvedByAegis(opportunities, undoLog);
 }
 

@@ -254,7 +254,8 @@
 | CORE-377-p5 | feat | Integración del Protocolo MCP (Model Context Protocol) (Fase 5) | ✅ Done | Alta | Kernel Engineer |
 | CORE-378-p5 | feat | Motor de Memoria Semántica y RAG Local Embebido (Fase 5) | ✅ Done | Media | Kernel Engineer |
 | CORE-379-p5 | feat | Modernización de Interfaz Web (UI/UX) y Generative Artifacts (Fase 5) | ✅ Done | Media | Shell Engineer |
-| CORE-505 | test | Login E2E real contra el relay usando node_id | 🚧 In Progress | Alta | QA / DevOps |
+| CORE-505 | test | Login E2E real contra el relay usando node_id | ✅ Done | Alta | QA / DevOps |
+| CORE-506 | test | Persistencia real en SQLite de offlineDb.ts en la app mobile | 🚧 In Progress | Alta | App Developer |
 
 ## EPIC 55 — Mobile App (Orion ID & Web Redirection)
 
