@@ -36,9 +36,23 @@ export function setOfflineDbOpenerForTests(
   dbOpener = opener;
 }
 
+// Test hook: allow injecting the legacy secure storage provider.
+let secureStorageProvider: {
+  getLegacyChatMemory: () => Promise<string | null>;
+  clearLegacyChatMemory: () => Promise<void>;
+} | null = null;
+
+export function setOfflineSecureStorageForTests(provider: {
+  getLegacyChatMemory: () => Promise<string | null>;
+  clearLegacyChatMemory: () => Promise<void>;
+} | null): void {
+  secureStorageProvider = provider;
+}
+
 export function resetOfflineDbForTests(): void {
   dbPromise = null;
   migratedLegacy = false;
+  secureStorageProvider = null;
 }
 
 async function getDb(): Promise<SQLite.SQLiteDatabase> {
@@ -124,7 +138,9 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
 
 async function migrateLegacyChatFromSecureStore(db: SQLite.SQLiteDatabase): Promise<void> {
   try {
-    const secureStorage = await import('./secureStorage');
+    const secureStorage =
+      secureStorageProvider ??
+      (await import('./secureStorage'));
     const raw = await secureStorage.getLegacyChatMemory();
     if (!raw) return;
     const parsed = JSON.parse(raw);
