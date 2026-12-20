@@ -13,6 +13,7 @@
     "skipLibCheck": true,
     "target": "ESNext",
     "lib": ["DOM", "DOM.Iterable", "ESNext", "ES2023"],
+    "module": "esnext",
     "moduleResolution": "node"
   },
   "include": [

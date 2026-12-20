@@ -8,7 +8,7 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "lint": "expo lint",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --experimental-sqlite --test tests/*.test.mjs"
   },
   "dependencies": {
     "@react-native-community/netinfo": "11.4.1",
