@@ -97,8 +97,9 @@ fn is_disallowed_ip(ip: IpAddr, allow_local_admin: bool) -> bool {
 }
 
 /// CORE-371: Validate `api_url` for Cognitive Engine configuration.
-/// - Master Admin (`allow_local_admin = true`): allows `http://` or `https://`
-///   including loopback/LAN Ollama/vLLM, while blocking cloud metadata IPs and URL credentials.
+/// - Master Admin (`allow_local_admin = true`): allows `http://` only for
+///   loopback/LAN Ollama/vLLM; public hosts require `https://`, while blocking
+///   cloud metadata IPs and URL credentials.
 /// - Regular Tenant (`allow_local_admin = false`): strictly requires `https://`
 ///   and rejects loopback, RFC1918 private LAN, `.local`/`.internal`, and metadata targets.
 fn resolve_host_ips_std(host: &str, port: u16) -> Option<Vec<IpAddr>> {
@@ -180,6 +181,24 @@ where
         return Err(AegisHttpError::Forbidden(
             "Local or internal hosts are forbidden for tenant endpoints".to_string(),
         ));
+    }
+
+    // HTTPS outside loopback: master admin may use plain HTTP only for
+    // loopback/private-LAN targets (local Ollama/vLLM). Public hosts require HTTPS.
+    if allow_local_admin && scheme == "http" {
+        let is_local_target = if let Ok(ip) = lower_host.parse::<IpAddr>() {
+            !is_disallowed_ip(ip, true)
+        } else {
+            lower_host == "localhost"
+                || lower_host.ends_with(".localhost")
+                || lower_host.ends_with(".local")
+                || lower_host.ends_with(".internal")
+        };
+        if !is_local_target {
+            return Err(AegisHttpError::BadRequest(
+                "Plain HTTP is only allowed for loopback or LAN targets; use HTTPS outside loopback".to_string(),
+            ));
+        }
     }
 
     if let Ok(ip) = lower_host.parse::<IpAddr>() {
@@ -523,6 +542,7 @@ mod tests {
 
         // Plain HTTP rejected for tenants, allowed on loopback/LAN for master admin (local Ollama)
         assert!(validate_engine_api_url("http://openrouter.ai/api/v1", false).is_err());
+        assert!(validate_engine_api_url("http://openrouter.ai/api/v1", true).is_err());
         assert!(validate_engine_api_url("http://127.0.0.1:11434/v1", true).is_ok());
         assert!(validate_engine_api_url("https://127.0.0.1:11434/v1", false).is_err());
         assert!(validate_engine_api_url("https://192.168.1.20:11434/v1", false).is_err());
