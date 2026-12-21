@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.40.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.39.0...shell-ui-v1.40.0) (2026-12-21)
+
+
+### Features
+
+* **CORE-493:** inference mode selector in Motor AI settings ([#439](https://github.com/Gustavo324234/Aegis-Core/issues/439)) ([cb6a9ce](https://github.com/Gustavo324234/Aegis-Core/commit/cb6a9cefd1d2bdfd228632b8412e065e1a6c020b))
+
+
+### Bug Fixes
+
+* **core,http,ui:** wire and harden EPIC 71 components for production ([#454](https://github.com/Gustavo324234/Aegis-Core/issues/454)) ([4a4ff93](https://github.com/Gustavo324234/Aegis-Core/commit/4a4ff93471e3fa3abc2b1c68fc01994d5ea77034))
+* **ui:** improve Radar accessibility and UX states (CORE-502) ([#431](https://github.com/Gustavo324234/Aegis-Core/issues/431)) ([06dc56a](https://github.com/Gustavo324234/Aegis-Core/commit/06dc56aa07bab4cad7a15409bf61225d0f55efce))
+* **ui:** polish accessibility and visual consistency in shell/ui (CORE-504) ([#446](https://github.com/Gustavo324234/Aegis-Core/issues/446)) ([6353a50](https://github.com/Gustavo324234/Aegis-Core/commit/6353a50ed1e93a7e8bbf32e95e29f7c9d6589731))
+
 ## [1.39.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.38.0...shell-ui-v1.39.0) (2026-12-18)
 
 
