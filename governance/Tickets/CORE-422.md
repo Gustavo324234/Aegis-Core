@@ -27,3 +27,5 @@ Tras un 429 del proveedor principal, el router elige `openai/gpt-oss-120b` como 
 - [ ] El modelo elegido en el fallback queda registrado en logs con `supports_tools=true`.
 - [ ] `cargo check --workspace` y `cargo test --workspace` en verde.
 - [ ] Verificado en vivo en el sandbox con el caso de QA-2.
+
+> Nota (EPIC 71): la cobertura automatizada del contrato `supports_tools` y fallback 429 está verificada por `CORE-498` y `kernel/crates/ank-core/tests/agent_eval_smoke.rs`. Se mantiene `🚧 In Progress` únicamente hasta completar la verificación en vivo QA-2 en sandbox.

@@ -159,6 +159,18 @@ impl CognitiveHAL {
         let (mut messages, build_warnings) = self
             .build_messages_for_chat_with_warnings(pcb, persona)
             .await;
+        // CORE-494: derive a conservative token compaction budget from the active model context window.
+        let compaction_budget: usize = match router_opt.as_ref() {
+            Some(r) => {
+                let catalog_entry = r.read().await.catalog_find(&active_model_id).await;
+                catalog_entry
+                    .map(|e| (e.context_window as usize * 3) / 4)
+                    .filter(|&b| b > 0)
+                    .unwrap_or(24_000)
+            }
+            None => 24_000,
+        };
+        let _ = super::compact_context_deterministically(&mut messages, compaction_budget);
         // CORE-FIX (A2): tell the client which model is about to answer so
         // the UI can render a "Claude Sonnet 4.6" / "GPT-4o" badge. The token
         // uses the same `__PREFIX__` convention as `__TOOL_CALL__` and is
@@ -188,6 +200,9 @@ impl CognitiveHAL {
         for iteration in 0..loop_guard.config.max_iterations {
             if iteration >= 2 {
                 prune_stale_tool_outputs(&mut messages, 2, 1_200);
+            }
+            if iteration >= 1 {
+                let _ = super::compact_context_deterministically(&mut messages, compaction_budget);
             }
             let mut autocorrect_retries = 0;
             let mut local_messages = messages.clone();

@@ -430,6 +430,12 @@ impl AgentOrchestrator {
             }
         }
 
+        // CORE-500: liberar locks de archivos de todos los agentes terminados.
+        self.hal.file_ownership.release_all(&agent_id.to_string());
+        for d in &descendants {
+            self.hal.file_ownership.release_all(&d.to_string());
+        }
+
         {
             let mut tree = self.tree.write().await;
             tree.prune(agent_id)?;

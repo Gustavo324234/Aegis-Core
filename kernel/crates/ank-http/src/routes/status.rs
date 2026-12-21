@@ -627,71 +627,8 @@ pub struct ClientLogPayload {
     pub meta: Option<String>,
 }
 
-/// Longitud en bytes de una secuencia de caracteres válidos para token
-/// (`[A-Za-z0-9_-]`), empezando por el inicio de `input`.
-fn secret_token_len(input: &str) -> usize {
-    input
-        .chars()
-        .take_while(|&c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
-        .map(char::len_utf8)
-        .sum()
-}
-
-/// Redacta los tres formatos de secreto que pueden llegar en logs del frontend.
-/// Se escanea directamente en vez de compilar regex en caliente, para que la
-/// sanitización no tenga ningún punto de panic.
-fn redact_secrets(input: &str) -> String {
-    const SETUP_PREFIX: &str = "setup_token=";
-    const CITADEL_PREFIX: &str = "cst_";
-    const API_PREFIX: &str = "sk-";
-
-    let mut out = String::with_capacity(input.len());
-    let mut index = 0usize;
-
-    while index < input.len() {
-        let tail = &input[index..];
-
-        if let Some(after) = tail.strip_prefix(SETUP_PREFIX) {
-            let value_len: usize = after
-                .chars()
-                .take_while(|&c| !matches!(c, '&' | '"' | '\'') && !c.is_whitespace())
-                .map(char::len_utf8)
-                .sum();
-            if value_len > 0 {
-                out.push_str("setup_token=[REDACTED]");
-                index += SETUP_PREFIX.len() + value_len;
-                continue;
-            }
-        }
-
-        if let Some(after) = tail.strip_prefix(CITADEL_PREFIX) {
-            let token_len = secret_token_len(after);
-            if token_len > 0 {
-                out.push_str("cst_[REDACTED]");
-                index += CITADEL_PREFIX.len() + token_len;
-                continue;
-            }
-        }
-
-        if let Some(after) = tail.strip_prefix(API_PREFIX) {
-            let token_len = secret_token_len(after);
-            if token_len >= 8 {
-                out.push_str("sk-[REDACTED]");
-                index += API_PREFIX.len() + token_len;
-                continue;
-            }
-        }
-
-        let Some(ch) = tail.chars().next() else {
-            break;
-        };
-        out.push(ch);
-        index += ch.len_utf8();
-    }
-
-    out
-}
-
+/// Redacta secretos conocidos en campos enviados por el frontend delegando en
+/// el helper centralizado de `ank_core` (CORE-499).
 pub(crate) fn sanitize_client_field(raw: &str, max_chars: usize) -> String {
     let truncated: String = raw
         .chars()
@@ -699,7 +636,7 @@ pub(crate) fn sanitize_client_field(raw: &str, max_chars: usize) -> String {
         .filter(|&c| c != '\r' && c != '\0')
         .collect();
 
-    redact_secrets(&truncated)
+    ank_core::chal::autocorrect::redact_secrets(&truncated)
 }
 
 pub(crate) fn is_loopback_non_proxied(peer_addr: Option<SocketAddr>, headers: &HeaderMap) -> bool {
