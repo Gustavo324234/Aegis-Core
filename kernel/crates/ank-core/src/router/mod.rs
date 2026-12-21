@@ -667,16 +667,16 @@ impl CognitiveRouter {
                 .any(|e| e.effective_supports_tools());
         let complex = matches!(pcb.chat_complexity, ChatComplexity::DeepReasoning);
         let prefer_local = effective_pref == ModelPreference::HybridSmart
-            && !needs_tools
             && !local_candidates.is_empty()
-            && (cloud_candidates.is_empty() || (!complex && has_healthy_local && tools_ok_local));
+            && tools_ok_local
+            && (cloud_candidates.is_empty() || (!complex && has_healthy_local));
         let hybrid_reason = if effective_pref != ModelPreference::HybridSmart {
             "not_hybrid"
         } else if prefer_local {
             "local_healthy"
         } else if local_candidates.is_empty() {
             "no_local_candidates"
-        } else if needs_tools {
+        } else if needs_tools && !tools_ok_local {
             "local_no_tools"
         } else if !has_healthy_local {
             "local_unhealthy"

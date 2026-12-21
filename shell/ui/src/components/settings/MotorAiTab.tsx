@@ -115,7 +115,7 @@ export const MotorAiTab: React.FC<{ tenantId: string; sessionKey: string; openCo
 
     return (
         <div className="space-y-6">
-            <InferenceModeSelector />
+            <InferenceModeSelector tenantId={tenantId} sessionKey={sessionKey} />
             {/* Active Engine Banner */}
             <div className="p-4 bg-aegis-cyan/5 border border-aegis-cyan/20 rounded-xl relative overflow-hidden">
                 <div className="absolute top-0 right-0 p-2 opacity-5">

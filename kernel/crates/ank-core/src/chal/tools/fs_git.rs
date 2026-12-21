@@ -347,6 +347,22 @@ impl CognitiveHAL {
                     }
                 };
 
+                // CORE-500: enforce explicit per-agent file ownership before mutating disk.
+                let owner_id = pcb.agent_id.map(|id| id.to_string()).unwrap_or_else(|| {
+                    format!("tenant:{}", pcb.tenant_id.as_deref().unwrap_or("default"))
+                });
+                let normalized_target = resolved.to_string_lossy().to_string();
+                if let Err(conflict) = self.file_ownership.claim(&owner_id, &normalized_target) {
+                    return serde_json::json!({
+                        "error": "file_ownership_conflict",
+                        "path": conflict.path,
+                        "owner": conflict.owner,
+                        "requester": conflict.requester,
+                        "suggested_action": "Esperá a que el agente propietario termine o coordiná mediante el supervisor antes de sobrescribir este archivo."
+                    })
+                    .to_string();
+                }
+
                 // Crear directorios intermedios si es necesario
                 if let Some(parent) = resolved.parent() {
                     if let Err(e) = tokio::fs::create_dir_all(parent).await {

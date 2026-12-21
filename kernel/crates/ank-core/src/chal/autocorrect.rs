@@ -313,38 +313,71 @@ pub fn redact_for_log(content: &str) -> String {
 }
 
 pub fn sanitize_prompt_content(content: &str) -> String {
-    static OPENAI_REGEX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    static OPENROUTER_REGEX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    static GEMINI_REGEX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    static ANTHROPIC_REGEX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    static PRIVATE_KEY_REGEX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    static DB_PASSWORD_REGEX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static OPENAI_REGEX: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    static OPENROUTER_REGEX: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    static GEMINI_REGEX: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    static ANTHROPIC_REGEX: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    static GROQ_REGEX: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    static GITHUB_REGEX: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    static XAI_REGEX: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    static BEARER_REGEX: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    static SETUP_TOKEN_REGEX: std::sync::OnceLock<Option<regex::Regex>> =
+        std::sync::OnceLock::new();
+    static CITADEL_TOKEN_REGEX: std::sync::OnceLock<Option<regex::Regex>> =
+        std::sync::OnceLock::new();
+    static GENERIC_SK_REGEX: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    static PRIVATE_KEY_REGEX: std::sync::OnceLock<Option<regex::Regex>> =
+        std::sync::OnceLock::new();
+    static DB_PASSWORD_REGEX: std::sync::OnceLock<Option<regex::Regex>> =
+        std::sync::OnceLock::new();
 
-    let openai = OPENAI_REGEX.get_or_init(|| regex::Regex::new(r"sk-[a-zA-Z0-9]{48}").unwrap());
+    let openai = OPENAI_REGEX.get_or_init(|| regex::Regex::new(r"sk-[a-zA-Z0-9]{48}").ok());
     let openrouter =
-        OPENROUTER_REGEX.get_or_init(|| regex::Regex::new(r"sk-or-v1-[a-f0-9]{64}").unwrap());
-    let gemini =
-        GEMINI_REGEX.get_or_init(|| regex::Regex::new(r"AIzaSy[a-zA-Z0-9_-]{33}").unwrap());
-    let anthropic = ANTHROPIC_REGEX
-        .get_or_init(|| regex::Regex::new(r"sk-ant-sid01-[a-zA-Z0-9_-]{93}").unwrap());
+        OPENROUTER_REGEX.get_or_init(|| regex::Regex::new(r"sk-or-v1-[a-f0-9]{64}").ok());
+    let gemini = GEMINI_REGEX.get_or_init(|| regex::Regex::new(r"AIzaSy[a-zA-Z0-9_-]{33}").ok());
+    let anthropic =
+        ANTHROPIC_REGEX.get_or_init(|| regex::Regex::new(r"sk-ant-sid01-[a-zA-Z0-9_-]{93}").ok());
+    let groq = GROQ_REGEX.get_or_init(|| regex::Regex::new(r"gsk_[a-zA-Z0-9_-]{16,}").ok());
+    let github = GITHUB_REGEX.get_or_init(|| regex::Regex::new(r"gh[po]_[a-zA-Z0-9]{20,}").ok());
+    let xai = XAI_REGEX.get_or_init(|| regex::Regex::new(r"xai-[a-zA-Z0-9_-]{16,}").ok());
+    let bearer =
+        BEARER_REGEX.get_or_init(|| regex::Regex::new(r"Bearer\s+[a-zA-Z0-9._~+/=-]{20,}").ok());
+    let setup_token =
+        SETUP_TOKEN_REGEX.get_or_init(|| regex::Regex::new(r#"setup_token=[^\s&"']+"#).ok());
+    let citadel_token =
+        CITADEL_TOKEN_REGEX.get_or_init(|| regex::Regex::new(r"cst_[a-zA-Z0-9_-]+").ok());
+    let generic_sk =
+        GENERIC_SK_REGEX.get_or_init(|| regex::Regex::new(r"sk-[a-zA-Z0-9_-]{8,}").ok());
     let private_key = PRIVATE_KEY_REGEX.get_or_init(|| {
         regex::Regex::new(
             r"(?s)-----BEGIN [A-Z\s]+ PRIVATE KEY-----.+?-----END [A-Z\s]+ PRIVATE KEY-----",
         )
-        .unwrap()
+        .ok()
     });
-    let db_password = DB_PASSWORD_REGEX.get_or_init(|| {
-        regex::Regex::new(r"([a-zA-Z0-9+.-]+://[^:\s]+):([^@\s]+)(@[^:\s]+)").unwrap()
-    });
+    let db_password = DB_PASSWORD_REGEX
+        .get_or_init(|| regex::Regex::new(r"([a-zA-Z0-9+.-]+://[^:\s]+):([^@\s]+)(@[^:\s]+)").ok());
 
-    let s = openai.replace_all(content, "[REDACTED_OPENAI_KEY]");
-    let s = openrouter.replace_all(&s, "[REDACTED_OPENROUTER_KEY]");
-    let s = gemini.replace_all(&s, "[REDACTED_GEMINI_KEY]");
-    let s = anthropic.replace_all(&s, "[REDACTED_ANTHROPIC_KEY]");
-    let s = private_key.replace_all(&s, "[REDACTED_PRIVATE_KEY]");
-    let s = db_password.replace_all(&s, "$1:[REDACTED_PASSWORD]$3");
+    let apply = |text: String, re: &Option<regex::Regex>, rep: &str| -> String {
+        match re {
+            Some(r) => r.replace_all(&text, rep).into_owned(),
+            None => text,
+        }
+    };
 
-    s.into_owned()
+    let s = content.to_string();
+    let s = apply(s, openrouter, "[REDACTED_OPENROUTER_KEY]");
+    let s = apply(s, anthropic, "[REDACTED_ANTHROPIC_KEY]");
+    let s = apply(s, openai, "[REDACTED_OPENAI_KEY]");
+    let s = apply(s, gemini, "[REDACTED_GEMINI_KEY]");
+    let s = apply(s, groq, "[REDACTED_GROQ_KEY]");
+    let s = apply(s, github, "[REDACTED_GITHUB_TOKEN]");
+    let s = apply(s, xai, "[REDACTED_XAI_KEY]");
+    let s = apply(s, bearer, "Bearer [REDACTED]");
+    let s = apply(s, setup_token, "setup_token=[REDACTED]");
+    let s = apply(s, citadel_token, "cst_[REDACTED]");
+    let s = apply(s, generic_sk, "sk-[REDACTED]");
+    let s = apply(s, private_key, "[REDACTED_PRIVATE_KEY]");
+    apply(s, db_password, "$1:[REDACTED_PASSWORD]$3")
 }
 
 /// Detecta si un prompt corresponde a una tarea trivial/rápida (greetings, simple queries).

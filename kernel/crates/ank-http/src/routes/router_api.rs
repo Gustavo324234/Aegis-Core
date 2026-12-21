@@ -61,6 +61,10 @@ pub fn router() -> Router<AppState> {
         // latency and sticky decisions, so the UI can answer "why did the
         // router pick X?" instead of digging through server logs.
         .route("/stats", get(router_stats))
+        .route(
+            "/inference-mode",
+            get(get_inference_mode).put(set_inference_mode),
+        )
         .route("/modules", get(list_modules))
         .route("/modules/:module_id/enable", post(enable_module))
         .route("/modules/:module_id/execute", post(execute_module_tool))
@@ -705,6 +709,138 @@ async fn router_stats(
 ) -> Result<Json<ank_core::router::RouterStats>, AegisHttpError> {
     let router = state.router.read().await;
     Ok(Json(router.stats().await))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct InferenceModeStatusResponse {
+    pub mode: String,
+    pub model_pref: String,
+    pub local_runtime_healthy: bool,
+    pub local_models_count: usize,
+    pub local_tool_capable_count: usize,
+    pub cloud_models_count: usize,
+    pub suggested_action: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SetInferenceModeRequest {
+    pub mode: String,
+}
+
+fn normalize_inference_mode_input(raw: &str) -> Option<(&'static str, &'static str)> {
+    match raw.trim() {
+        "LocalOnly" => Some(("LocalOnly", "LocalOnly")),
+        "Hybrid" | "HybridSmart" => Some(("Hybrid", "HybridSmart")),
+        "CloudOnly" => Some(("CloudOnly", "CloudOnly")),
+        _ => None,
+    }
+}
+
+async fn build_inference_mode_status(
+    state: &AppState,
+    model_pref: &str,
+) -> InferenceModeStatusResponse {
+    let mode = match model_pref {
+        "LocalOnly" => "LocalOnly",
+        "CloudOnly" => "CloudOnly",
+        _ => "Hybrid",
+    };
+
+    let router = state.router.read().await;
+    let models = router.list_models_for_catalog().await;
+    let stats = router.stats().await;
+    let open_providers = &stats.open_provider_circuits;
+
+    let local_models: Vec<_> = models.iter().filter(|m| m.is_local).collect();
+    let local_models_count = local_models.len();
+    let local_tool_capable_count = local_models
+        .iter()
+        .filter(|m| m.effective_supports_tools())
+        .count();
+    let cloud_models_count = models.iter().filter(|m| !m.is_local).count();
+    let local_runtime_healthy = local_models
+        .iter()
+        .any(|m| !open_providers.contains_key(m.provider.as_str()));
+
+    let suggested_action = if mode == "LocalOnly" && !local_runtime_healthy {
+        Some(
+            "Iniciá Ollama o descargá un modelo local, o cambiá a modo Hybrid/CloudOnly."
+                .to_string(),
+        )
+    } else if mode == "Hybrid" && !local_runtime_healthy {
+        Some(
+            "Runtime local no disponible; el sistema usará fallback automático a Cloud/BYOK."
+                .to_string(),
+        )
+    } else if local_runtime_healthy && local_tool_capable_count == 0 {
+        Some("Los modelos locales detectados no confirman soporte de herramientas; los turnos con tools usarán Cloud/BYOK.".to_string())
+    } else {
+        None
+    };
+
+    InferenceModeStatusResponse {
+        mode: mode.to_string(),
+        model_pref: model_pref.to_string(),
+        local_runtime_healthy,
+        local_models_count,
+        local_tool_capable_count,
+        cloud_models_count,
+        suggested_action,
+    }
+}
+
+/// CORE-493: returns the tenant's active inference mode plus live local runtime health.
+async fn get_inference_mode(
+    State(state): State<AppState>,
+    auth: CitadelAuthenticated,
+) -> Result<Json<InferenceModeStatusResponse>, AegisHttpError> {
+    let model_pref = match state.persistence.get_voice_profile(&auth.tenant_id).await {
+        Ok(Some(profile)) => profile.model_pref,
+        _ => std::env::var("DEFAULT_MODEL_PREF").unwrap_or_else(|_| "HybridSmart".to_string()),
+    };
+    Ok(Json(build_inference_mode_status(&state, &model_pref).await))
+}
+
+/// CORE-493: persists the tenant's inference mode in VoiceProfile so WS/Router apply it immediately.
+async fn set_inference_mode(
+    State(state): State<AppState>,
+    auth: CitadelAuthenticated,
+    Json(req): Json<SetInferenceModeRequest>,
+) -> Result<Json<InferenceModeStatusResponse>, AegisHttpError> {
+    let Some((_ui_mode, model_pref)) = normalize_inference_mode_input(&req.mode) else {
+        return Err(AegisHttpError::BadRequest(format!(
+            "Invalid inference mode '{}'. Expected LocalOnly, Hybrid, HybridSmart, or CloudOnly.",
+            req.mode
+        )));
+    };
+
+    let existing = state
+        .persistence
+        .get_voice_profile(&auth.tenant_id)
+        .await
+        .unwrap_or(None);
+
+    let profile = match existing {
+        Some(mut p) => {
+            p.model_pref = model_pref.to_string();
+            p
+        }
+        None => ank_core::scheduler::persistence::VoiceProfile {
+            tenant_id: auth.tenant_id.clone(),
+            engine_id: "browser".to_string(),
+            voice_id: "default".to_string(),
+            model_pref: model_pref.to_string(),
+            settings_json: "{}".to_string(),
+        },
+    };
+
+    state
+        .persistence
+        .update_voice_profile(profile)
+        .await
+        .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!(e)))?;
+
+    Ok(Json(build_inference_mode_status(&state, model_pref).await))
 }
 
 #[derive(Deserialize, ToSchema)]

@@ -251,6 +251,8 @@ pub struct CognitiveHAL {
     pub browser: RwLock<Option<Arc<crate::browser::BrowserManager>>>,
     /// Reference to MasterEnclave for owner-gated sub-user management tool calls.
     pub master_enclave: RwLock<Option<crate::enclave::MasterEnclave>>,
+    /// CORE-500: File ownership registry preventing parallel agent write conflicts.
+    pub file_ownership: Arc<crate::agents::ownership::FileOwnershipRegistry>,
 }
 
 #[cfg(test)]
@@ -321,6 +323,7 @@ impl CognitiveHAL {
             whatsapp: RwLock::new(None),
             browser: RwLock::new(None),
             master_enclave: RwLock::new(None),
+            file_ownership: Arc::new(crate::agents::ownership::FileOwnershipRegistry::new()),
         })
     }
 

@@ -44,6 +44,11 @@ impl FileOwnershipRegistry {
         }
     }
 
+    pub fn release_all(&self, agent: &str) {
+        let mut guard = self.lock();
+        guard.retain(|_, owner| owner != agent);
+    }
+
     pub fn owner(&self, path: &str) -> Option<String> {
         self.lock().get(&normalize_path(path)).cloned()
     }
@@ -68,9 +73,8 @@ impl FileOwnershipRegistry {
         base.join("worktrees").join(sanitize_agent(agent))
     }
 
-    #[allow(clippy::expect_used)]
     fn lock(&self) -> MutexGuard<'_, HashMap<String, String>> {
-        self.owners.lock().expect("ownership lock poisoned")
+        self.owners.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -110,6 +114,19 @@ mod tests {
         reg.claim("a1", "src/lib.rs").unwrap();
         reg.release("a1", "src/lib.rs");
         assert!(reg.claim("a2", "src/lib.rs").is_ok());
+    }
+
+    #[test]
+    fn release_all_clears_only_target_agent() {
+        let reg = FileOwnershipRegistry::new();
+        reg.claim("a1", "src/a.rs").unwrap();
+        reg.claim("a1", "src/b.rs").unwrap();
+        reg.claim("a2", "src/c.rs").unwrap();
+        reg.release_all("a1");
+        assert!(reg.owner("src/a.rs").is_none());
+        assert!(reg.owner("src/b.rs").is_none());
+        assert_eq!(reg.owner("src/c.rs").as_deref(), Some("a2"));
+        assert!(reg.claim("a2", "src/a.rs").is_ok());
     }
 
     #[test]

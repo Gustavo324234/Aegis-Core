@@ -121,6 +121,9 @@ impl CognitiveHAL {
             if iteration >= 2 {
                 prune_stale_tool_outputs(&mut messages, 2, 1_200);
             }
+            if iteration >= 1 {
+                let _ = super::compact_context_deterministically(&mut messages, 24_000);
+            }
             let mut autocorrect_retries = 0;
             let mut local_messages = messages.clone();
 
@@ -516,6 +519,9 @@ impl CognitiveHAL {
                 .record_success_for_task(&active_model_id, agent_task_type)
                 .await;
         }
+
+        // CORE-500: liberar los locks de archivos que tomó este agente al terminar.
+        self.file_ownership.release_all(&agent_id.to_string());
 
         Ok(())
     }

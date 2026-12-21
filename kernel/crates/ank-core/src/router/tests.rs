@@ -703,6 +703,14 @@ pub(super) mod tests {
         let catalog = Arc::new(ModelCatalog::load_bundled_with_profile(
             ModelProfile::Hybrid,
         )?);
+        // Disable tool support on bundled local models so HybridSmart must fall back to cloud.
+        let mut entries = catalog.all_entries().await;
+        for entry in &mut entries {
+            if entry.is_local {
+                entry.supports_tools = false;
+            }
+        }
+        catalog.replace_all(entries).await;
         let key_pool = Arc::new(KeyPool::new(Arc::new(NoopPersistor)));
         key_pool
             .add_global_key(ApiKeyEntry {
@@ -758,6 +766,69 @@ pub(super) mod tests {
 
         let decision = router.decide(&pcb).await?;
         assert_ne!(decision.provider, "ollama");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_core490_hybrid_uses_local_when_tool_capable_and_healthy() -> anyhow::Result<()> {
+        let catalog = Arc::new(ModelCatalog::load_bundled_with_profile(
+            ModelProfile::Hybrid,
+        )?);
+        // Mark an isolated local model as tool-capable and healthy.
+        catalog
+            .add_entry(crate::router::catalog::ModelEntry {
+                model_id: "qwen2.5-coder:7b-tools".to_string(),
+                provider: "ollama".to_string(),
+                display_name: "Qwen 2.5 Coder 7B Tools".to_string(),
+                context_window: 32_768,
+                cost_input_per_mtok: 0.0,
+                cost_output_per_mtok: 0.0,
+                supports_tools: true,
+                supports_json_mode: true,
+                tool_use_support: crate::router::catalog::ToolUseSupport::Supported,
+                task_scores: crate::router::catalog::TaskScores {
+                    chat: 4,
+                    coding: 4,
+                    planning: 3,
+                    analysis: 3,
+                    summarization: 4,
+                    extraction: 4,
+                },
+                is_local: true,
+                avg_latency_ms: Some(80),
+                free_tier_rpm: None,
+                free_tier_rpd: None,
+                benchmark_pct: None,
+                supports_reasoning: false,
+                supports_vision: false,
+                free_tier_eligible: true,
+            })
+            .await;
+        let key_pool = Arc::new(KeyPool::new(Arc::new(NoopPersistor)));
+        key_pool
+            .add_global_key(ApiKeyEntry {
+                key_id: "test-cloud".to_string(),
+                provider: "anthropic".to_string(),
+                api_key: "sk-ant-test".to_string(),
+                api_url: None,
+                label: None,
+                is_active: true,
+                rate_limited_until: None,
+                active_models: None,
+                is_free_tier: false,
+            })
+            .await?;
+        let router = CognitiveRouter::new(catalog, key_pool);
+
+        let mut pcb = PCB::new("test".to_string(), 5, "use tools".to_string());
+        pcb.task_type = TaskType::Chat;
+        pcb.model_pref = ModelPreference::HybridSmart;
+        pcb.agent_id = Some(uuid::Uuid::new_v4());
+        pcb.chat_complexity = ChatComplexity::Standard;
+
+        let decision = router.decide(&pcb).await?;
+        assert_eq!(decision.provider, "ollama");
+        assert!(decision.supports_tools);
         Ok(())
     }
 }
