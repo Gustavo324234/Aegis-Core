@@ -155,10 +155,20 @@ impl CognitiveRouter {
     // both id spaces and merge.
 
     pub(super) async fn observed_latency_merged(&self, entry: &ModelEntry) -> Option<u32> {
+        let api_id = bare_model_id(&entry.model_id, &entry.provider);
+        // Router v3 Phase 2 (CORE-514): prefer real Time-to-First-Token EWMA
+        // over full-response duration when samples exist.
+        if let Some(ttft) = self.tracker.observed_ttft_ms(&entry.model_id).await {
+            return Some(ttft);
+        }
+        if api_id != entry.model_id {
+            if let Some(ttft) = self.tracker.observed_ttft_ms(&api_id).await {
+                return Some(ttft);
+            }
+        }
         match self.tracker.observed_latency_ms(&entry.model_id).await {
             Some(v) => Some(v),
             None => {
-                let api_id = bare_model_id(&entry.model_id, &entry.provider);
                 if api_id != entry.model_id {
                     self.tracker.observed_latency_ms(&api_id).await
                 } else {

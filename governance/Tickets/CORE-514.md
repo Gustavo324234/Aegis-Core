@@ -1,7 +1,7 @@
 # CORE-514: Split connect/TTFT/stream_idle Timeouts & Real ttft_ewma_ms Telemetry
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Crítica
 - **Épica:** EPIC 72 — Cognitive Router v3: Universal Multi-Account, Fast-TTFT & Live Quality Intelligence
 - **Asignado a:** Kernel Engineer
@@ -20,8 +20,8 @@ Reemplazar el timeout plano de 20–30s por timeouts separados (`connect = 5s`, 
 
 ## Acceptance Criteria
 
-- [ ] Timeout de primer token (TTFT) corta en ~8s en modelos `:free`/fallback y clasifica como `FailureClass::TtftTimeout`.
-- [ ] `stream_idle_timeout` corta streams colgados a mitad de respuesta sin esperar al infinito.
-- [ ] `ttft_ewma_ms` se registra únicamente al recibir el primer chunk de contenido válido (nunca en errores).
-- [ ] `scoring.rs` prioriza `ttft_ewma_ms` sobre `avg_latency_ms` estático cuando hay muestras suficientes.
-- [ ] Tests unitarios validando corte TTFT y exclusión de errores en EWMA.
+- [x] Timeout de primer token (TTFT) corta en ~8s en modelos `:free`/fallback y clasifica como `FailureClass::TtftTimeout`.
+- [x] `stream_idle_timeout` corta streams colgados a mitad de respuesta sin esperar al infinito.
+- [x] `ttft_ewma_ms` se registra únicamente al recibir el primer chunk de contenido válido (nunca en errores).
+- [x] `scoring.rs` prioriza `ttft_ewma_ms` sobre `avg_latency_ms` estático cuando hay muestras suficientes.
+- [x] Tests unitarios validando corte TTFT y exclusión de errores en EWMA.

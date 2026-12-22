@@ -831,4 +831,57 @@ pub(super) mod tests {
         assert!(decision.supports_tools);
         Ok(())
     }
+
+    #[tokio::test]
+    async fn decide_excluding_providers_skips_failing_infra_provider() -> anyhow::Result<()> {
+        let catalog = Arc::new(ModelCatalog::load_bundled_with_profile(
+            ModelProfile::Cloud,
+        )?);
+        let key_pool = Arc::new(KeyPool::new(Arc::new(NoopPersistor)));
+        key_pool
+            .add_global_key(ApiKeyEntry {
+                key_id: "g-1".to_string(),
+                provider: "gemini".to_string(),
+                api_key: "gem-test".to_string(),
+                api_url: None,
+                label: None,
+                is_active: true,
+                rate_limited_until: None,
+                active_models: None,
+                is_free_tier: true,
+            })
+            .await?;
+        key_pool
+            .add_global_key(ApiKeyEntry {
+                key_id: "gr-1".to_string(),
+                provider: "groq".to_string(),
+                api_key: "groq-test".to_string(),
+                api_url: None,
+                label: None,
+                is_active: true,
+                rate_limited_until: None,
+                active_models: None,
+                is_free_tier: true,
+            })
+            .await?;
+        let router = CognitiveRouter::new(catalog, key_pool);
+
+        let mut pcb = PCB::new("test".to_string(), 5, "hola".to_string());
+        pcb.task_type = TaskType::Chat;
+        pcb.model_pref = ModelPreference::CloudOnly;
+
+        let first = router.decide(&pcb).await?;
+        let mut excluded_providers = std::collections::HashSet::new();
+        excluded_providers.insert(first.provider.clone());
+        let excluded_models = std::collections::HashSet::new();
+
+        let second = router
+            .decide_excluding_providers(&pcb, &excluded_models, &excluded_providers)
+            .await?;
+        assert_ne!(
+            second.provider, first.provider,
+            "excluded provider must be skipped during infra failover"
+        );
+        Ok(())
+    }
 }

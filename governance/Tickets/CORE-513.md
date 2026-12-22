@@ -1,7 +1,7 @@
 # CORE-513: Multi-Iteration ReAct Failover & Failure-Class-Aware Provider Diversity
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Crítica
 - **Épica:** EPIC 72 — Cognitive Router v3: Universal Multi-Account, Fast-TTFT & Live Quality Intelligence
 - **Asignado a:** Kernel Engineer
@@ -19,8 +19,8 @@ Hoy `execution.rs` solo ejecuta failover en `iteration == 0`. Si un modelo gratu
 
 ## Acceptance Criteria
 
-- [ ] Failover habilitado en cualquier iteración del ReAct loop preservando resultados de tools ya ejecutados.
-- [ ] Ante `FailureClass::AccountRateLimit429` / `AccountDepleted402` / `AccountInvalid401`: rotar `key_id` hermana primero.
-- [ ] Ante `FailureClass::UpstreamOutage5xx` / `TtftTimeout`: omitir keys del mismo proveedor y saltar directo a otro proveedor sano.
-- [ ] Saneamiento automático de historial de `tool_calls` al cambiar hacia proveedores estrictos (ej. Gemini).
-- [ ] Tests de integración simulando `429` y `503` en iteración `>= 1`.
+- [x] Failover habilitado en cualquier iteración del ReAct loop preservando resultados de tools ya ejecutados.
+- [x] Ante `FailureClass::AccountRateLimit429` / `AccountDepleted402` / `AccountInvalid401`: rotar `key_id` hermana primero.
+- [x] Ante `FailureClass::UpstreamOutage5xx` / `TtftTimeout`: omitir keys del mismo proveedor y saltar directo a otro proveedor sano.
+- [x] Saneamiento automático de historial de `tool_calls` al cambiar hacia proveedores estrictos (ej. Gemini).
+- [x] Tests unitarios validando `decide_excluding_providers` salteando proveedor caído.

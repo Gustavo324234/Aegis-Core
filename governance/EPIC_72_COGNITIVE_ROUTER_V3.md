@@ -1,6 +1,6 @@
 # EPIC 72 — Cognitive Router v3: Universal Multi-Account, Fast-TTFT & Live Quality Intelligence
 
-- **Estado:** 🚧 En curso (Fase 1 completada)
+- **Estado:** 🚧 En curso (Fases 1 y 2 completadas)
 - **Prioridad:** Crítica
 - **Licencia del repositorio:** `AGPL-3.0-only` *(se mantiene sin cambios para proteger contra forks/SaaS cerrados sin publicar mejoras)*
 - **Especificación técnica:** [`docs/architecture/router_v3.md`](../docs/architecture/router_v3.md)
@@ -44,8 +44,8 @@ El router cognitivo es el corazón de Aegis: cuando un modelo gratuito se queda 
 |---|---|---|---|---|
 | **CORE-511** | Fase 1 | Per-Account `KeyHealthMatrix`, `FailureClass` & OpenRouter Tier Probing | Alta | ✅ Done |
 | **CORE-512** | Fase 1 | Proactive `x-ratelimit-*` Header Parsing & Sliding-Window TPM Pre-Consumption | Alta | ✅ Done |
-| **CORE-513** | Fase 2 | Multi-Iteration ReAct Failover & Failure-Class-Aware Provider Diversity | Crítica | 📥 Todo |
-| **CORE-514** | Fase 2 | Split `connect`/`TTFT`/`stream_idle` Timeouts & Real `ttft_ewma_ms` Telemetry | Crítica | 📥 Todo |
+| **CORE-513** | Fase 2 | Multi-Iteration ReAct Failover & Failure-Class-Aware Provider Diversity | Crítica | ✅ Done |
+| **CORE-514** | Fase 2 | Split `connect`/`TTFT`/`stream_idle` Timeouts & Real `ttft_ewma_ms` Telemetry | Crítica | ✅ Done |
 | **CORE-515** | Fase 3 | Universal Free/Low-Cost API Providers (Cerebras, SambaNova, GitHub Models, Mistral Free, DeepSeek Direct) | Alta | 📥 Todo |
 | **CORE-516** | Fase 3 | Free-First Intelligent Banding, Prompt-Cache Continuity Bonus & FrugalGPT Escalation | Alta | 📥 Todo |
 | **CORE-517** | Fase 4 | Versioned Live Benchmark Feed (`benchmarks_v3.json`), Weekly GitHub Action & Bayesian Calibration | Alta | 📥 Todo |

@@ -212,7 +212,7 @@ impl CognitiveRouter {
     }
 
     pub async fn decide(&self, pcb: &PCB) -> Result<RoutingDecision, SystemError> {
-        self.decide_inner(pcb, None).await
+        self.decide_inner(pcb, None, None).await
     }
 
     /// Selects the best available model while skipping any model IDs already tried
@@ -223,18 +223,33 @@ impl CognitiveRouter {
         pcb: &PCB,
         excluded_models: &std::collections::HashSet<String>,
     ) -> Result<RoutingDecision, SystemError> {
-        self.decide_inner(pcb, Some(excluded_models)).await
+        self.decide_inner(pcb, Some(excluded_models), None).await
+    }
+
+    /// Router v3 Phase 2 (CORE-513): selects the best available model while
+    /// excluding both failing models and providers experiencing infra outages
+    /// (`5xx` / `TTFT timeout`), so failover jumps directly to a healthy provider.
+    pub async fn decide_excluding_providers(
+        &self,
+        pcb: &PCB,
+        excluded_models: &std::collections::HashSet<String>,
+        excluded_providers: &std::collections::HashSet<String>,
+    ) -> Result<RoutingDecision, SystemError> {
+        self.decide_inner(pcb, Some(excluded_models), Some(excluded_providers))
+            .await
     }
 
     async fn decide_inner(
         &self,
         pcb: &PCB,
         excluded_models: Option<&std::collections::HashSet<String>>,
+        excluded_providers: Option<&std::collections::HashSet<String>>,
     ) -> Result<RoutingDecision, SystemError> {
         let task_type = pcb.task_type;
         let model_pref = pcb.model_pref;
         let tenant_id = pcb.tenant_id.as_deref().unwrap_or("default");
-        let has_exclusions = excluded_models.is_some_and(|s| !s.is_empty());
+        let has_exclusions = excluded_models.is_some_and(|s| !s.is_empty())
+            || excluded_providers.is_some_and(|s| !s.is_empty());
         // CORE-422: a tool-enabled Chat turn must not fall back to a model
         // that cannot emit tool_calls. Reuse the CHAL's tool selector so the
         // router and the ReAct loop agree on what "tools active" means.
@@ -526,6 +541,11 @@ impl CognitiveRouter {
             std::collections::HashSet::new();
         let mut models_in_cooldown: Vec<(String, String)> = Vec::new();
         for entry in filtered {
+            if let Some(ex_prov) = excluded_providers {
+                if ex_prov.contains(&entry.provider) {
+                    continue;
+                }
+            }
             if let Some(excluded) = excluded_models {
                 if excluded.contains(&entry.model_id)
                     || excluded.contains(&bare_model_id(&entry.model_id, &entry.provider))
@@ -788,6 +808,16 @@ impl CognitiveRouter {
             // Router v3 Phase 1: mild Peak EWMA penalty when a provider key already
             // has active in-flight requests so parallel subagents spread load.
             if let Some(ref kid_entry) = self.resolve_key(&entry, tenant_id).await {
+                if let Some(ex_prov) = excluded_providers {
+                    let effective_provider = if entry.is_local {
+                        entry.provider.as_str()
+                    } else {
+                        kid_entry.provider.as_str()
+                    };
+                    if ex_prov.contains(effective_provider) {
+                        continue;
+                    }
+                }
                 if !health_snap.is_key_model_healthy(&kid_entry.key_id, &entry.model_id) {
                     adjusted *= 0.25;
                 }

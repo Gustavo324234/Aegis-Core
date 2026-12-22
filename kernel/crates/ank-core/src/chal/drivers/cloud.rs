@@ -14,7 +14,20 @@ use std::time::Duration;
 const RETRYABLE_STATUS_CODES: &[u16] = &[429, 502, 503, 504];
 const MAX_RETRIES: u32 = 1;
 const BASE_DELAY_MS: u64 = 500;
-const REQUEST_TIMEOUT_SECS: u64 = 20;
+const STREAM_IDLE_TIMEOUT_SECS: u64 = 15;
+
+/// Router v3 Phase 2 (CORE-514): recommended Time-to-First-Token timeout (seconds)
+/// by model tier so stalled free/fallback endpoints fail fast (~8s) instead of
+/// holding the user for 20-30s.
+pub fn recommended_ttft_timeout_secs(model_id: &str, is_fallback: bool, is_reasoning: bool) -> u64 {
+    if is_fallback || model_id.ends_with(":free") {
+        8
+    } else if is_reasoning {
+        25
+    } else {
+        15
+    }
+}
 
 #[derive(Clone)]
 pub struct CloudProxyDriver {
@@ -28,6 +41,11 @@ pub struct CloudProxyDriver {
     /// Router v3 Phase 1: callback for proactive `x-ratelimit-*` headers on HTTP 200.
     on_ratelimit_headers:
         Option<Arc<dyn Fn(crate::router::health::RateLimitHeaders) + Send + Sync>>,
+    /// Router v3 Phase 2 (CORE-514): split TTFT request timeout (seconds).
+    ttft_timeout_secs: u64,
+    /// Router v3 Phase 2 (CORE-514): callback invoked ONCE on the first emitted
+    /// content/tool-call token of a successful stream (never on errors).
+    on_ttft_ms: Option<Arc<dyn Fn(u32) + Send + Sync>>,
 }
 
 impl std::fmt::Debug for CloudProxyDriver {
@@ -53,6 +71,8 @@ impl CloudProxyDriver {
         key_id: Option<String>,
         on_rate_limited: Option<Arc<dyn Fn(chrono::DateTime<chrono::Utc>) + Send + Sync>>,
     ) -> Self {
+        let ttft_timeout_secs =
+            recommended_ttft_timeout_secs(&model_id, false, is_reasoning_capable_model(&model_id));
         Self {
             client,
             api_url,
@@ -61,6 +81,8 @@ impl CloudProxyDriver {
             key_id,
             on_rate_limited,
             on_ratelimit_headers: None,
+            ttft_timeout_secs,
+            on_ttft_ms: None,
         }
     }
 
@@ -70,6 +92,19 @@ impl CloudProxyDriver {
         cb: Option<Arc<dyn Fn(crate::router::health::RateLimitHeaders) + Send + Sync>>,
     ) -> Self {
         self.on_ratelimit_headers = cb;
+        self
+    }
+
+    /// Overrides the Time-to-First-Token timeout in seconds (Router v3 Phase 2).
+    pub fn with_ttft_timeout_secs(mut self, secs: u64) -> Self {
+        self.ttft_timeout_secs = secs.max(1);
+        self
+    }
+
+    /// Attaches a callback receiving observed TTFT (ms) on the first emitted
+    /// token of a successful stream (Router v3 Phase 2).
+    pub fn with_ttft_cb(mut self, cb: Option<Arc<dyn Fn(u32) + Send + Sync>>) -> Self {
+        self.on_ttft_ms = cb;
         self
     }
 
@@ -355,7 +390,7 @@ impl CloudProxyDriver {
                 .client
                 .post(&self.api_url)
                 .header("Authorization", format!("Bearer {}", self.api_key))
-                .timeout(std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS))
+                .timeout(std::time::Duration::from_secs(self.ttft_timeout_secs))
                 .json(&request_body);
 
             match request.send().await {
@@ -810,6 +845,7 @@ impl InferenceDriver for CloudProxyDriver {
             );
         }
 
+        let started_at = std::time::Instant::now();
         let mut response = self.send_with_retry(body_json.clone()).await?;
 
         if response.status() == reqwest::StatusCode::PAYMENT_REQUIRED
@@ -856,15 +892,51 @@ impl InferenceDriver for CloudProxyDriver {
         let tool_calls_acc: std::collections::HashMap<u32, (String, String, String)> =
             std::collections::HashMap::new();
         let pending_tokens = std::collections::VecDeque::<String>::new();
-        let state = (stream, Vec::<u8>::new(), tool_calls_acc, pending_tokens);
+        let ttft_cb = self.on_ttft_ms.clone();
+        let state = (
+            stream,
+            Vec::<u8>::new(),
+            tool_calls_acc,
+            pending_tokens,
+            started_at,
+            false,
+            ttft_cb,
+        );
 
         let parsed_stream = futures_util::stream::unfold(
             state,
-            |(mut stream, mut buffer, mut tool_calls_acc, mut pending_tokens)| async move {
+            |(
+                mut stream,
+                mut buffer,
+                mut tool_calls_acc,
+                mut pending_tokens,
+                started_at,
+                mut ttft_recorded,
+                ttft_cb,
+            )| async move {
                 loop {
                     // 1. Prioritize any pending tokens in the queue
                     if let Some(token) = pending_tokens.pop_front() {
-                        return Some((Ok(token), (stream, buffer, tool_calls_acc, pending_tokens)));
+                        if !ttft_recorded {
+                            ttft_recorded = true;
+                            if let Some(ref cb) = ttft_cb {
+                                let ms =
+                                    started_at.elapsed().as_millis().min(u32::MAX as u128) as u32;
+                                cb(ms);
+                            }
+                        }
+                        return Some((
+                            Ok(token),
+                            (
+                                stream,
+                                buffer,
+                                tool_calls_acc,
+                                pending_tokens,
+                                started_at,
+                                ttft_recorded,
+                                ttft_cb,
+                            ),
+                        ));
                     }
 
                     // Yield any complete lines we already have in buffer
@@ -935,9 +1007,28 @@ impl InferenceDriver for CloudProxyDriver {
                                     // Emit regular content tokens
                                     if let Some(content) = &choice.delta.content {
                                         if !content.is_empty() {
+                                            if !ttft_recorded {
+                                                ttft_recorded = true;
+                                                if let Some(ref cb) = ttft_cb {
+                                                    let ms = started_at
+                                                        .elapsed()
+                                                        .as_millis()
+                                                        .min(u32::MAX as u128)
+                                                        as u32;
+                                                    cb(ms);
+                                                }
+                                            }
                                             return Some((
                                                 Ok(content.clone()),
-                                                (stream, buffer, tool_calls_acc, pending_tokens),
+                                                (
+                                                    stream,
+                                                    buffer,
+                                                    tool_calls_acc,
+                                                    pending_tokens,
+                                                    started_at,
+                                                    ttft_recorded,
+                                                    ttft_cb,
+                                                ),
                                             ));
                                         }
                                     }
@@ -952,25 +1043,63 @@ impl InferenceDriver for CloudProxyDriver {
                                             "Stream API Error: {}",
                                             msg
                                         ))),
-                                        (stream, buffer, tool_calls_acc, pending_tokens),
+                                        (
+                                            stream,
+                                            buffer,
+                                            tool_calls_acc,
+                                            pending_tokens,
+                                            started_at,
+                                            ttft_recorded,
+                                            ttft_cb,
+                                        ),
                                     ));
                                 }
                             }
                         }
                     }
 
-                    // Need more data from the network
-                    match stream.next().await {
-                        Some(Ok(chunk)) => {
-                            buffer.extend_from_slice(&chunk);
-                        }
-                        Some(Err(e)) => {
+                    // Need more data from the network (guarded by stream_idle_timeout)
+                    let next_chunk = tokio::time::timeout(
+                        Duration::from_secs(STREAM_IDLE_TIMEOUT_SECS),
+                        stream.next(),
+                    )
+                    .await;
+                    match next_chunk {
+                        Err(_) => {
                             return Some((
-                                Err(ExecutionError::Interrupted(e.to_string())),
-                                (stream, buffer, tool_calls_acc, pending_tokens),
+                                Err(ExecutionError::Interrupted(format!(
+                                    "Stream idle timeout after {}s",
+                                    STREAM_IDLE_TIMEOUT_SECS
+                                ))),
+                                (
+                                    stream,
+                                    buffer,
+                                    tool_calls_acc,
+                                    pending_tokens,
+                                    started_at,
+                                    ttft_recorded,
+                                    ttft_cb,
+                                ),
                             ));
                         }
-                        None => {
+                        Ok(Some(Ok(chunk))) => {
+                            buffer.extend_from_slice(&chunk);
+                        }
+                        Ok(Some(Err(e))) => {
+                            return Some((
+                                Err(ExecutionError::Interrupted(e.to_string())),
+                                (
+                                    stream,
+                                    buffer,
+                                    tool_calls_acc,
+                                    pending_tokens,
+                                    started_at,
+                                    ttft_recorded,
+                                    ttft_cb,
+                                ),
+                            ));
+                        }
+                        Ok(None) => {
                             // Stream ended — emit any remaining tool calls
                             if !tool_calls_acc.is_empty() {
                                 let mut calls: Vec<(u32, (String, String, String))> =
@@ -1383,5 +1512,25 @@ mod tests {
             .expect("should parse Groq headers");
         assert!(parsed.is_near_exhaustion());
         assert_eq!(parsed.reset_after_secs, Some(9));
+    }
+
+    #[test]
+    fn recommended_ttft_timeout_secs_tiers_models_correctly() {
+        assert_eq!(
+            recommended_ttft_timeout_secs("nvidia/nemotron:free", false, false),
+            8
+        );
+        assert_eq!(
+            recommended_ttft_timeout_secs("gemini-3.5-flash", true, false),
+            8
+        );
+        assert_eq!(
+            recommended_ttft_timeout_secs("deepseek-reasoner", false, true),
+            25
+        );
+        assert_eq!(
+            recommended_ttft_timeout_secs("gemini-3.5-flash", false, false),
+            15
+        );
     }
 }

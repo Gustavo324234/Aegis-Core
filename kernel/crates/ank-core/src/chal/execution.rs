@@ -63,6 +63,18 @@ impl CognitiveHAL {
                     as Arc<dyn Fn(crate::router::health::RateLimitHeaders) + Send + Sync>),
                 _ => None,
             };
+        let make_ttft_cb = |model_id: String| {
+            router_opt.clone().map(|router| {
+                Arc::new(move |ms: u32| {
+                    let router = Arc::clone(&router);
+                    let model_id = model_id.clone();
+                    tokio::spawn(async move {
+                        let tracker = router.read().await.tracker_ref().clone();
+                        tracker.record_ttft_ms(&model_id, ms).await;
+                    });
+                }) as Arc<dyn Fn(u32) + Send + Sync>
+            })
+        };
         // Mutable so that B1 (fallback chain) can swap to a backup model on
         // first-call failure without rebuilding the whole closure.
         let mut active_model_id = decision.model_id.clone();
@@ -78,7 +90,8 @@ impl CognitiveHAL {
         .with_ratelimit_headers_cb(make_ratelimit_headers_cb(
             decision.key_id.clone(),
             decision.model_id.clone(),
-        ));
+        ))
+        .with_ttft_cb(make_ttft_cb(decision.model_id.clone()));
         let casual_turn = is_casual_chat_turn(pcb);
         // CORE-377: Cachear herramientas dinámicas descubiertas vía MCP para poder reconstruir
         // el esquema si el router hace failover hacia otro proveedor en medio del turno.
@@ -274,8 +287,16 @@ impl CognitiveHAL {
                             // quota ran out, here's a response from your other
                             // Gemini key".
                             let err_lc = primary_err.to_string().to_lowercase();
-                            let skip_key_rotation = is_model_scoped_failure(&primary_err)
-                                || err_lc.contains("timed out")
+                            let fail_class = crate::router::health::FailureClass::classify(
+                                &primary_err.to_string(),
+                            );
+                            let mut excluded_providers: std::collections::HashSet<String> =
+                                std::collections::HashSet::new();
+                            if fail_class.trips_provider_circuit() {
+                                excluded_providers.insert(active_provider.clone());
+                            }
+                            let skip_key_rotation = fail_class.trips_provider_circuit()
+                                || is_model_scoped_failure(&primary_err)
                                 || err_lc.contains("error sending request");
                             if let (false, Some(r)) = (skip_key_rotation, &tracker) {
                                 let kp = r.read().await.key_pool_ref();
@@ -368,6 +389,9 @@ impl CognitiveHAL {
                                 if recovered.is_some() {
                                     break;
                                 }
+                                if excluded_providers.contains(&fb.provider) {
+                                    continue;
+                                }
                                 if !tried_models.insert(fb.model_id.clone()) {
                                     continue;
                                 }
@@ -391,7 +415,15 @@ impl CognitiveHAL {
                                 .with_ratelimit_headers_cb(make_ratelimit_headers_cb(
                                     fb.key_id.clone(),
                                     fb.model_id.clone(),
-                                ));
+                                ))
+                                .with_ttft_timeout_secs(
+                                    crate::chal::drivers::cloud::recommended_ttft_timeout_secs(
+                                        &fb.model_id,
+                                        true,
+                                        false,
+                                    ),
+                                )
+                                .with_ttft_cb(make_ttft_cb(fb.model_id.clone()));
                                 let fb_tools =
                                     build_tools_for(&fb.provider, &extra_tools, fb.supports_tools);
                                 self.note_fallback_selected(
@@ -449,7 +481,11 @@ impl CognitiveHAL {
                                         let dyn_dec = match r
                                             .read()
                                             .await
-                                            .decide_excluding(pcb, &tried_models)
+                                            .decide_excluding_providers(
+                                                pcb,
+                                                &tried_models,
+                                                &excluded_providers,
+                                            )
                                             .await
                                         {
                                             Ok(d) => d,
@@ -519,7 +555,8 @@ impl CognitiveHAL {
                                                 break;
                                             }
                                             Err(dyn_err) => {
-                                                self.note_model_failure(
+                                                self.note_model_failure_for_key(
+                                                    dyn_dec.key_id.as_deref(),
                                                     &dyn_dec.model_id,
                                                     &dyn_dec.provider,
                                                     pcb.task_type,
@@ -593,7 +630,8 @@ impl CognitiveHAL {
                     {
                         Ok(s) => s,
                         Err(e) => {
-                            self.note_model_failure(
+                            self.note_model_failure_for_key(
+                                active_key_id.as_deref(),
                                 &active_model_id,
                                 &active_provider,
                                 pcb.task_type,
@@ -602,8 +640,15 @@ impl CognitiveHAL {
                             .await;
 
                             let err_lc = e.to_string().to_lowercase();
-                            let skip_keys = is_model_scoped_failure(&e)
-                                || err_lc.contains("timed out")
+                            let fail_class =
+                                crate::router::health::FailureClass::classify(&e.to_string());
+                            let mut excluded_providers: std::collections::HashSet<String> =
+                                std::collections::HashSet::new();
+                            if fail_class.trips_provider_circuit() {
+                                excluded_providers.insert(active_provider.clone());
+                            }
+                            let skip_keys = fail_class.trips_provider_circuit()
+                                || is_model_scoped_failure(&e)
                                 || err_lc.contains("error sending request");
                             let mut recovered_stream = None;
 
@@ -655,7 +700,8 @@ impl CognitiveHAL {
                                                 break;
                                             }
                                             Err(alt_err) => {
-                                                self.note_model_failure(
+                                                self.note_model_failure_for_key(
+                                                    Some(alt.key_id.as_str()),
                                                     &active_model_id,
                                                     &active_provider,
                                                     pcb.task_type,
@@ -670,6 +716,9 @@ impl CognitiveHAL {
 
                             if recovered_stream.is_none() {
                                 for fb in &decision.fallback_chain {
+                                    if excluded_providers.contains(&fb.provider) {
+                                        continue;
+                                    }
                                     if !tried_models.insert(fb.model_id.clone()) {
                                         continue;
                                     }
@@ -733,7 +782,8 @@ impl CognitiveHAL {
                                             break;
                                         }
                                         Err(fb_err) => {
-                                            self.note_model_failure(
+                                            self.note_model_failure_for_key(
+                                                fb.key_id.as_deref(),
                                                 &fb.model_id,
                                                 &fb.provider,
                                                 pcb.task_type,
@@ -751,7 +801,11 @@ impl CognitiveHAL {
                                         let dyn_dec = match r
                                             .read()
                                             .await
-                                            .decide_excluding(pcb, &tried_models)
+                                            .decide_excluding_providers(
+                                                pcb,
+                                                &tried_models,
+                                                &excluded_providers,
+                                            )
                                             .await
                                         {
                                             Ok(d) => d,
@@ -823,7 +877,8 @@ impl CognitiveHAL {
                                                 break;
                                             }
                                             Err(dyn_err) => {
-                                                self.note_model_failure(
+                                                self.note_model_failure_for_key(
+                                                    dyn_dec.key_id.as_deref(),
                                                     &dyn_dec.model_id,
                                                     &dyn_dec.provider,
                                                     pcb.task_type,
