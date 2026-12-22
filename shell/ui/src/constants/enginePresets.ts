@@ -80,6 +80,34 @@ export const PROVIDER_PRESETS = {
     keyLink: "https://aistudio.google.com/app/apikey",
     provider: "gemini"
   },
+  cerebras: {
+    label: "Cerebras",
+    url: "https://api.cerebras.ai/v1/chat/completions",
+    model: "llama-3.3-70b",
+    keyLink: "https://cloud.cerebras.ai",
+    provider: "cerebras"
+  },
+  sambanova: {
+    label: "SambaNova",
+    url: "https://api.sambanova.ai/v1/chat/completions",
+    model: "Meta-Llama-3.3-70B-Instruct",
+    keyLink: "https://cloud.sambanova.ai/apis",
+    provider: "sambanova"
+  },
+  github_models: {
+    label: "GitHub Models",
+    url: "https://models.github.ai/inference/chat/completions",
+    model: "openai/gpt-4.1-mini",
+    keyLink: "https://github.com/settings/tokens",
+    provider: "github_models"
+  },
+  mistral: {
+    label: "Mistral",
+    url: "https://api.mistral.ai/v1/chat/completions",
+    model: "mistral-small-latest",
+    keyLink: "https://console.mistral.ai/api-keys",
+    provider: "mistral"
+  },
   custom: {
     label: "Custom",
     url: "",

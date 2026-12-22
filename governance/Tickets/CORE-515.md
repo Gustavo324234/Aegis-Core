@@ -1,7 +1,7 @@
 # CORE-515: Universal Free/Low-Cost API Providers (Cerebras, SambaNova, GitHub Models, Mistral Free, DeepSeek Direct)
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 72 — Cognitive Router v3: Universal Multi-Account, Fast-TTFT & Live Quality Intelligence
 - **Asignado a:** Kernel Engineer
@@ -21,6 +21,6 @@ Ampliar el ecosistema nativo de proveedores OpenAI-compatible para multiplicar l
 
 ## Acceptance Criteria
 
-- [ ] Soporte canónico (alias, URL default, `/models` discovery y catálogo) para **Cerebras**, **SambaNova**, **GitHub Models**, **Mistral Free** y **DeepSeek Direct**.
-- [ ] Presets listos en la UI de configuración de API keys.
-- [ ] Tests unitarios de normalización de proveedor y URLs en `router::tests`.
+- [x] Soporte canónico (alias, URL default, `/models` discovery y catálogo) para **Cerebras**, **SambaNova**, **GitHub Models**, **Mistral Free** y **DeepSeek Direct**.
+- [x] Presets listos en la UI de configuración de API keys.
+- [x] Tests unitarios de normalización de proveedor y URLs en `router::tests`.

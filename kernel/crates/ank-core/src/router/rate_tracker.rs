@@ -591,9 +591,12 @@ impl ModelUsageTracker {
         let now = Instant::now();
         let mut map = self.model_unavailable.write().await;
         let queue = map.entry(model_id.to_string()).or_default();
-        let cutoff = now.checked_sub(Duration::from_secs(3600)).unwrap_or(now);
-        while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
-            queue.pop_front();
+        // On freshly booted Windows machines (< 1h uptime), `checked_sub` returns None;
+        // no event can be older than the window in that case, so skip pruning.
+        if let Some(cutoff) = now.checked_sub(Duration::from_secs(3600)) {
+            while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
+                queue.pop_front();
+            }
         }
         queue.push_back(now);
     }
@@ -601,11 +604,12 @@ impl ModelUsageTracker {
     /// Whether this model had a hard-unavailable event in the last hour.
     pub async fn model_unavailable_recent(&self, model_id: &str) -> bool {
         let now = Instant::now();
-        let cutoff = now.checked_sub(Duration::from_secs(3600)).unwrap_or(now);
         let mut map = self.model_unavailable.write().await;
         let queue = map.entry(model_id.to_string()).or_default();
-        while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
-            queue.pop_front();
+        if let Some(cutoff) = now.checked_sub(Duration::from_secs(3600)) {
+            while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
+                queue.pop_front();
+            }
         }
         !queue.is_empty()
     }

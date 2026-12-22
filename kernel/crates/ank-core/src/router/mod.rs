@@ -35,11 +35,11 @@ pub(crate) use url_norm::normalize_chat_api_url;
 use url_norm::provider_default_chat_url;
 pub use url_norm::{bare_model_id, normalize_provider_id};
 
-/// CORE-FIX (B4): TTL of the sticky-routing cache. Within this window, the
-/// same (tenant, task_type, model_pref) triple reuses the previous decision
-/// to keep conversations on a consistent model. Long enough to span a typical
-/// reply turn-around, short enough that price/rate-limit changes catch up.
-const STICKY_DECISION_TTL: Duration = Duration::from_secs(30);
+/// Router v3 Phase 3 (CORE-516): 4-minute Prompt-Cache continuity window
+/// (inspired by NotDiamond). Healthy threads stay on the same `(key_id, model_id)`
+/// to keep hot KV/prompt caches; failures, rate-limits, open circuits, or tool
+/// capability mismatches still evict immediately.
+const STICKY_DECISION_TTL: Duration = Duration::from_secs(240);
 
 #[derive(Debug, Clone)]
 pub struct RoutingDecision {

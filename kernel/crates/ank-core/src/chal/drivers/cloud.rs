@@ -154,6 +154,16 @@ impl CloudProxyDriver {
             "OpenAI"
         } else if url_lc.contains("api.anthropic.com") {
             "Anthropic"
+        } else if url_lc.contains("api.cerebras.ai") {
+            "Cerebras"
+        } else if url_lc.contains("api.sambanova.ai") {
+            "SambaNova"
+        } else if url_lc.contains("models.github.ai") {
+            "GitHub Models"
+        } else if url_lc.contains("api.mistral.ai") {
+            "Mistral"
+        } else if url_lc.contains("api.deepseek.com") {
+            "DeepSeek"
         } else {
             "el proveedor cloud"
         }

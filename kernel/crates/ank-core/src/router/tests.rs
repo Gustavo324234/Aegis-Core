@@ -884,4 +884,30 @@ pub(super) mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn phase3_universal_providers_normalize_and_resolve_default_urls() {
+        assert_eq!(normalize_provider_id("CerebrasAI"), "cerebras");
+        assert_eq!(normalize_provider_id("SambaNova-Cloud"), "sambanova");
+        assert_eq!(normalize_provider_id("gh_models"), "github_models");
+        assert_eq!(
+            provider_default_chat_url("cerebras"),
+            "https://api.cerebras.ai/v1/chat/completions"
+        );
+        assert_eq!(
+            provider_default_chat_url("sambanova"),
+            "https://api.sambanova.ai/v1/chat/completions"
+        );
+        assert_eq!(
+            provider_default_chat_url("github_models"),
+            "https://models.github.ai/inference/chat/completions"
+        );
+        assert_eq!(
+            normalize_chat_api_url(
+                "github_models",
+                "https://models.github.ai/inference".to_string()
+            ),
+            "https://models.github.ai/inference/chat/completions"
+        );
+    }
 }
