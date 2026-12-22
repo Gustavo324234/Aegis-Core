@@ -14,6 +14,13 @@
 
 
 
+## [0.1.114](https://github.com/Gustavo324234/Aegis-Core/compare/ank-server-v0.1.113...ank-server-v0.1.114) (2026-12-22)
+
+
+### Bug Fixes
+
+* sandbox QA, MCP security hardening, and router/catalog stability ([#455](https://github.com/Gustavo324234/Aegis-Core/issues/455)) ([5d77447](https://github.com/Gustavo324234/Aegis-Core/commit/5d77447e5c43a415bd6c8b17abfc473e8b897b99))
+
 ## [0.1.112](https://github.com/Gustavo324234/Aegis-Core/compare/ank-server-v0.1.111...ank-server-v0.1.112) (2026-12-18)
 
 

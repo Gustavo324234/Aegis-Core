@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.40.1](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.40.0...shell-ui-v1.40.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* sandbox QA, MCP security hardening, and router/catalog stability ([#455](https://github.com/Gustavo324234/Aegis-Core/issues/455)) ([5d77447](https://github.com/Gustavo324234/Aegis-Core/commit/5d77447e5c43a415bd6c8b17abfc473e8b897b99))
+
 ## [1.40.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.39.0...shell-ui-v1.40.0) (2026-12-21)
 
 
