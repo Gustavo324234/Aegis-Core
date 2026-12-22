@@ -94,11 +94,35 @@ impl CloudProxyDriver {
     ///   }
     /// }
     /// ```
-    fn parse_gemini_quota_error(body: &str) -> Option<(String, u64)> {
+    fn provider_display_name(api_url: &str) -> &'static str {
+        let url_lc = api_url.to_ascii_lowercase();
+        if url_lc.contains("generativelanguage.googleapis.com") {
+            "Gemini"
+        } else if url_lc.contains("openrouter.ai") {
+            "OpenRouter"
+        } else if url_lc.contains("api.groq.com") {
+            "Groq"
+        } else if url_lc.contains("api.openai.com") {
+            "OpenAI"
+        } else if url_lc.contains("api.anthropic.com") {
+            "Anthropic"
+        } else {
+            "el proveedor cloud"
+        }
+    }
+
+    fn parse_gemini_quota_error(body: &str, api_url: &str) -> Option<(String, u64)> {
         let v: serde_json::Value = serde_json::from_str(body).ok()?;
         let err = v.get("error")?;
         let status = err.get("status").and_then(|s| s.as_str()).unwrap_or("");
         let code = err.get("code").and_then(|c| c.as_u64()).unwrap_or(0);
+        let is_gemini = status == "RESOURCE_EXHAUSTED"
+            || api_url
+                .to_ascii_lowercase()
+                .contains("generativelanguage.googleapis.com");
+        if !is_gemini && code != 429 {
+            return None;
+        }
         if status != "RESOURCE_EXHAUSTED" && code != 429 {
             return None;
         }
@@ -122,18 +146,37 @@ impl CloudProxyDriver {
         if retry_secs == 0 {
             retry_secs = 60;
         }
-        let msg = format!(
-            "Se alcanzó el límite de cuota (rate-limit) de Gemini. Reintentá en ~{}s. \
-             (Si utilizas una clave de nivel gratuito, considera habilitar la facturación para elevar tu límite).",
-            retry_secs
-        );
+        let provider_label = if is_gemini {
+            "Gemini"
+        } else {
+            Self::provider_display_name(api_url)
+        };
+        let msg = if is_gemini {
+            format!(
+                "Se alcanzó el límite de cuota (rate-limit) de {}. Reintentá en ~{}s. \
+                 (Si utilizas una clave de nivel gratuito, considera habilitar la facturación para elevar tu límite).",
+                provider_label, retry_secs
+            )
+        } else {
+            format!(
+                "Se alcanzó el límite de cuota (rate-limit) de {}. Reintentá en ~{}s.",
+                provider_label, retry_secs
+            )
+        };
         Some((msg, retry_secs))
     }
 
     /// Tries the known provider-specific 429 / quota error shapes. Returns
     /// `(friendly_message, retry_delay_secs)` when recognised, else `None`.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn parse_quota_error(body: &str) -> Option<(String, u64)> {
-        Self::parse_gemini_quota_error(body).or_else(|| Self::parse_groq_quota_error(body))
+        Self::parse_quota_error_for_url(body, "https://generativelanguage.googleapis.com")
+    }
+
+    /// Provider-aware 429 / quota error parser that attributes rate-limit errors
+    /// to the actual upstream host instead of always blaming Gemini.
+    fn parse_quota_error_for_url(body: &str, api_url: &str) -> Option<(String, u64)> {
+        Self::parse_gemini_quota_error(body, api_url).or_else(|| Self::parse_groq_quota_error(body))
     }
 
     /// CORE-FIX: parses a Groq (OpenAI-compatible) 429 rate-limit body. Groq
@@ -325,7 +368,9 @@ impl CloudProxyDriver {
                         // immediately with the friendly message instead of burning
                         // MAX_RETRIES * backoff first.
                         if status.as_u16() == 429 {
-                            if let Some((msg, secs)) = Self::parse_quota_error(&text) {
+                            if let Some((msg, secs)) =
+                                Self::parse_quota_error_for_url(&text, &self.api_url)
+                            {
                                 self.mark_rate_limited(secs);
                                 return Err(SystemError::HardwareFailure(msg));
                             }
@@ -344,10 +389,11 @@ impl CloudProxyDriver {
                         // non-retryable at this point (past MAX_RETRIES) so we
                         // surface the friendly message to the user.
                         let body = response.text().await.unwrap_or_default();
-                        let (delay_secs, user_msg) = match Self::parse_quota_error(&body) {
-                            Some((msg, secs)) => (secs, Some(msg)),
-                            None => (60u64, None),
-                        };
+                        let (delay_secs, user_msg) =
+                            match Self::parse_quota_error_for_url(&body, &self.api_url) {
+                                Some((msg, secs)) => (secs, Some(msg)),
+                                None => (60u64, None),
+                            };
                         self.mark_rate_limited(delay_secs);
                         return Err(SystemError::HardwareFailure(
                             user_msg.unwrap_or_else(|| format!("API Error {}: {}", status, body)),
@@ -542,6 +588,108 @@ struct FunctionCallDelta {
     arguments: Option<String>,
 }
 
+/// Sanitizes tool-call history for Gemini's OpenAI-compatible endpoint so
+/// cross-provider failovers never fail with HTTP 400 `missing thought_signature`.
+fn sanitize_gemini_tool_history(api_url: &str, messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
+    if !api_url
+        .to_lowercase()
+        .contains("generativelanguage.googleapis.com")
+    {
+        return messages;
+    }
+    messages
+        .into_iter()
+        .map(|mut m| {
+            if let Some(tcs) = m.tool_calls.take() {
+                let summary = tcs
+                    .iter()
+                    .map(|tc| format!("{}({})", tc.function.name, tc.function.arguments))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let mut text = m.content.take().unwrap_or_default();
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(&format!("[Tool call ejecutado: {}]", summary));
+                m.content = Some(text);
+            }
+            if matches!(m.role, crate::chal::ChatRole::Tool) {
+                let name = m.name.take().unwrap_or_else(|| "tool".to_string());
+                let body = m.content.take().unwrap_or_default();
+                m.role = crate::chal::ChatRole::User;
+                m.tool_call_id = None;
+                m.content = Some(format!("[Resultado de tool {}: {}]", name, body));
+            }
+            m
+        })
+        .collect()
+}
+
+/// Truncates oversized `Tool` / non-system `User` message contents on valid
+/// UTF-8 boundaries when deterministic compaction alone cannot bring a request
+/// below Groq's strict free-tier TPM/ITPM ceiling (e.g. a single huge tool result).
+fn enforce_groq_char_budget(messages: &mut [ChatMessage], max_chars: usize) {
+    const SUFFIX: &str = "\n...[truncado por límite TPM de Groq]...";
+    const MIN_KEEP_BYTES: usize = 256;
+
+    let total_chars = |msgs: &[ChatMessage]| -> usize {
+        msgs.iter()
+            .filter_map(|m| m.content.as_deref())
+            .map(str::len)
+            .sum()
+    };
+
+    while total_chars(messages) > max_chars {
+        let excess = total_chars(messages) - max_chars;
+        // Prefer trimming the largest Tool message first, then the largest User message.
+        let target_idx = messages
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                matches!(m.role, crate::chal::ChatRole::Tool)
+                    && m.content.as_deref().map(str::len).unwrap_or(0)
+                        > MIN_KEEP_BYTES + SUFFIX.len()
+            })
+            .max_by_key(|(_, m)| m.content.as_deref().map(str::len).unwrap_or(0))
+            .or_else(|| {
+                messages
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| {
+                        matches!(m.role, crate::chal::ChatRole::User)
+                            && m.content.as_deref().map(str::len).unwrap_or(0)
+                                > MIN_KEEP_BYTES + SUFFIX.len()
+                    })
+                    .max_by_key(|(_, m)| m.content.as_deref().map(str::len).unwrap_or(0))
+            })
+            .map(|(idx, _)| idx);
+
+        let Some(idx) = target_idx else {
+            break;
+        };
+
+        let Some(content) = messages[idx].content.as_ref() else {
+            break;
+        };
+        let target_len = content
+            .len()
+            .saturating_sub(excess + SUFFIX.len())
+            .max(MIN_KEEP_BYTES);
+        let cut = content
+            .char_indices()
+            .map(|(pos, _)| pos)
+            .take_while(|&pos| pos <= target_len)
+            .last()
+            .unwrap_or(0);
+        if cut >= content.len() {
+            break;
+        }
+        let mut truncated = content[..cut].to_string();
+        truncated.push_str(SUFFIX);
+        messages[idx].content = Some(truncated);
+    }
+}
+
 /// Extracts one complete `\n`-terminated SSE line from a raw byte buffer,
 /// keeping trailing incomplete multi-byte UTF-8 sequences intact until the
 /// next TCP chunk finishes them.
@@ -565,7 +713,7 @@ impl InferenceDriver for CloudProxyDriver {
             .unwrap_or(false);
         let should_sanitize = !is_local || sanitize_forced;
 
-        let processed_messages = if should_sanitize {
+        let mut processed_messages = if should_sanitize {
             messages
                 .into_iter()
                 .map(|mut m| {
@@ -579,6 +727,24 @@ impl InferenceDriver for CloudProxyDriver {
         } else {
             messages
         };
+
+        // QA-BATCH-09: Gemini 2.5/3.5 rejects unsigned functionCall parts during
+        // cross-provider failover with HTTP 400 `missing thought_signature`.
+        processed_messages = sanitize_gemini_tool_history(&self.api_url, processed_messages);
+
+        // QA-BATCH-02 / QA-BATCH-14: Groq free-tier enforces tight TPM/ITPM ceilings (7k-8k).
+        // Subtract tool-schema overhead and trim oversized trailing tool outputs so 413 does not fire.
+        if self.api_url.to_lowercase().contains("api.groq.com") {
+            let tools_tokens = tools
+                .as_ref()
+                .and_then(|t| serde_json::to_string(t).ok())
+                .map(|s| s.len() / 4)
+                .unwrap_or(0);
+            let msg_budget = 5_500usize.saturating_sub(tools_tokens).max(1_800);
+            let _ =
+                crate::chal::compact_context_deterministically(&mut processed_messages, msg_budget);
+            enforce_groq_char_budget(&mut processed_messages, msg_budget * 4);
+        }
 
         let max_tokens = recommended_max_tokens_for_model(
             &self.api_url,
@@ -906,8 +1072,11 @@ mod tests {
                 ]
             }
         }"#;
-        let (msg, secs) = CloudProxyDriver::parse_gemini_quota_error(body)
-            .expect("should recognise Gemini quota shape");
+        let (msg, secs) = CloudProxyDriver::parse_gemini_quota_error(
+            body,
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        )
+        .expect("should recognise Gemini quota shape");
         assert_eq!(secs, 23);
         assert!(msg.contains("Gemini"));
         assert!(msg.contains("23"));
@@ -919,16 +1088,24 @@ mod tests {
             "error": { "code": 429, "status": "RESOURCE_EXHAUSTED",
                        "message": "quota exhausted" }
         }"#;
-        let (_, secs) =
-            CloudProxyDriver::parse_gemini_quota_error(body).expect("recognised by status alone");
+        let (_, secs) = CloudProxyDriver::parse_gemini_quota_error(
+            body,
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        )
+        .expect("recognised by status alone");
         assert_eq!(secs, 60);
     }
 
     #[test]
     fn parse_gemini_quota_error_returns_none_for_unrelated_body() {
-        assert!(CloudProxyDriver::parse_gemini_quota_error("not json").is_none());
         assert!(CloudProxyDriver::parse_gemini_quota_error(
-            r#"{"error":{"code":401,"status":"UNAUTHENTICATED"}}"#
+            "not json",
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        )
+        .is_none());
+        assert!(CloudProxyDriver::parse_gemini_quota_error(
+            r#"{"error":{"code":401,"status":"UNAUTHENTICATED"}}"#,
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
         )
         .is_none());
     }
@@ -944,7 +1121,11 @@ mod tests {
                 ]
             }
         }"#;
-        let (_, secs) = CloudProxyDriver::parse_gemini_quota_error(body).unwrap();
+        let (_, secs) = CloudProxyDriver::parse_gemini_quota_error(
+            body,
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        )
+        .unwrap();
         assert_eq!(secs, 2); // ceil(1.7) = 2
     }
 
@@ -1070,5 +1251,95 @@ mod tests {
         let decoded = decode_next_sse_line_from_buf(&mut buf).expect("complete SSE line");
         assert!(decoded.contains("¡Hola, mi señora! 🤔💛"));
         assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn sanitize_gemini_tool_history_converts_only_for_gemini() {
+        let msgs = vec![
+            ChatMessage {
+                role: crate::chal::ChatRole::Assistant,
+                content: None,
+                tool_calls: Some(vec![crate::chal::ToolCallRecord {
+                    id: "call_1".to_string(),
+                    type_: "function".to_string(),
+                    function: crate::chal::FunctionCallRecord {
+                        name: "list_files".to_string(),
+                        arguments: "{}".to_string(),
+                    },
+                }]),
+                ..Default::default()
+            },
+            ChatMessage {
+                role: crate::chal::ChatRole::Tool,
+                name: Some("list_files".to_string()),
+                tool_call_id: Some("call_1".to_string()),
+                content: Some("Cargo.toml".to_string()),
+                ..Default::default()
+            },
+        ];
+
+        let untouched =
+            sanitize_gemini_tool_history("https://api.groq.com/openai/v1", msgs.clone());
+        assert!(untouched[0].tool_calls.is_some());
+        assert!(matches!(untouched[1].role, crate::chal::ChatRole::Tool));
+
+        let sanitized = sanitize_gemini_tool_history(
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            msgs,
+        );
+        assert!(sanitized[0].tool_calls.is_none());
+        assert!(sanitized[0]
+            .content
+            .as_deref()
+            .unwrap_or_default()
+            .contains("list_files"));
+        assert!(matches!(sanitized[1].role, crate::chal::ChatRole::User));
+        assert!(sanitized[1].tool_call_id.is_none());
+    }
+
+    #[test]
+    fn parse_quota_error_for_url_attributes_openrouter_429_correctly() {
+        let openrouter_body = r#"{"error":{"message":"Rate limit exceeded","code":429}}"#;
+        let (msg, secs) = CloudProxyDriver::parse_quota_error_for_url(
+            openrouter_body,
+            "https://openrouter.ai/api/v1/chat/completions",
+        )
+        .expect("should parse OpenRouter 429");
+        assert!(msg.contains("OpenRouter"), "got: {msg}");
+        assert!(!msg.contains("Gemini"), "got: {msg}");
+        assert_eq!(secs, 60);
+    }
+
+    #[test]
+    fn enforce_groq_char_budget_truncates_utf8_tool_output_safely() {
+        let big_tool_output = "áéíóúñ🤖".repeat(2500);
+        assert!(big_tool_output.len() > 25_000);
+        let mut msgs = vec![
+            ChatMessage {
+                role: crate::chal::ChatRole::System,
+                content: Some("system prompt".to_string()),
+                ..Default::default()
+            },
+            ChatMessage {
+                role: crate::chal::ChatRole::Tool,
+                name: Some("inspect_github_repo".to_string()),
+                content: Some(big_tool_output),
+                ..Default::default()
+            },
+        ];
+
+        enforce_groq_char_budget(&mut msgs, 8_000);
+        let total: usize = msgs
+            .iter()
+            .filter_map(|m| m.content.as_deref())
+            .map(str::len)
+            .sum();
+        assert!(total <= 8_000, "total chars after truncation: {total}");
+        assert_eq!(msgs[0].content.as_deref(), Some("system prompt"));
+        assert!(msgs[1]
+            .content
+            .as_deref()
+            .unwrap_or_default()
+            .contains("[truncado por límite TPM de Groq]"));
     }
 }

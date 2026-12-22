@@ -73,6 +73,12 @@ impl CognitiveHAL {
 
         let mut messages = messages;
         let mut loop_guard = super::AgentLoopGuard::with_defaults();
+        // QA-BATCH-08: subagents running coding tasks need more headroom than interactive chat.
+        loop_guard.config.max_iterations = std::env::var("AEGIS_SUBAGENT_MAX_ITERATIONS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or_else(|| loop_guard.config.max_iterations.max(30));
         let mut finished = false;
         let mut guard_triggered = false;
 
@@ -125,6 +131,7 @@ impl CognitiveHAL {
                 let _ = super::compact_context_deterministically(&mut messages, 24_000);
             }
             let mut autocorrect_retries = 0;
+            let mut empty_reply_fallbacks = 0u32;
             let mut local_messages = messages.clone();
 
             let mut assistant_text = String::new();
@@ -280,6 +287,81 @@ impl CognitiveHAL {
                                 }
                             }
                         }
+                        if recovered.is_none() {
+                            // QA-BATCH-08: if all providers are momentarily rate-limited/503,
+                            // wait through a short cooldown and retry with a fresh router selection.
+                            let is_transient = matches!(
+                                &primary_err,
+                                SystemError::HardwareFailure(msg)
+                                    if {
+                                        let lc = msg.to_lowercase();
+                                        lc.contains("429")
+                                            || lc.contains("503")
+                                            || lc.contains("rate_limit")
+                                            || lc.contains("tpm")
+                                            || lc.contains("límite")
+                                            || lc.contains("temporar")
+                                    }
+                            );
+                            if is_transient {
+                                if let Some(r) = self.router_ref.read().await.clone() {
+                                    let mut dyn_pcb = crate::pcb::PCB::new(
+                                        format!("agent_cd_{}", agent_id),
+                                        5,
+                                        String::new(),
+                                    );
+                                    dyn_pcb.task_type = agent_task_type;
+                                    dyn_pcb.model_pref = agent_model_pref;
+                                    dyn_pcb.agent_id = Some(agent_id);
+                                    dyn_pcb.tenant_id = agent_tenant_id.clone();
+                                    for cooldown_round in 1..=2u32 {
+                                        warn!(
+                                            agent_id = %agent_id,
+                                            round = cooldown_round,
+                                            "QA-BATCH-08: transient rate-limit across fallbacks — waiting 12s before retry"
+                                        );
+                                        tokio::time::sleep(std::time::Duration::from_secs(12))
+                                            .await;
+                                        tried_models.clear();
+                                        let dyn_dec = match r.read().await.decide(&dyn_pcb).await {
+                                            Ok(d) => d,
+                                            Err(_) => continue,
+                                        };
+                                        if !dyn_dec.supports_tools {
+                                            continue;
+                                        }
+                                        tried_models.insert(dyn_dec.model_id.clone());
+                                        let dyn_driver = CloudProxyDriver::new_with_callback(
+                                            Arc::clone(&self.http_client),
+                                            dyn_dec.api_url.clone(),
+                                            dyn_dec.api_key.clone(),
+                                            dyn_dec.model_id.clone(),
+                                            dyn_dec.key_id.clone(),
+                                            make_rate_limited_cb(dyn_dec.key_id.clone()),
+                                        );
+                                        let dyn_tools = build_agent_tools(
+                                            &dyn_dec.provider,
+                                            dyn_dec.supports_tools,
+                                        );
+                                        if let Ok(s) = dyn_driver
+                                            .generate_stream(
+                                                local_messages.clone(),
+                                                None,
+                                                dyn_tools.clone(),
+                                            )
+                                            .await
+                                        {
+                                            active_model_id = dyn_dec.model_id.clone();
+                                            active_provider = dyn_dec.provider.clone();
+                                            tools = dyn_tools;
+                                            driver = dyn_driver;
+                                            recovered = Some(s);
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         match recovered {
                             Some(s) => s,
                             None => return Err(primary_err),
@@ -351,6 +433,58 @@ impl CognitiveHAL {
                     assistant_text.push_str(&tail);
                     if autocorrect_retries == 0 {
                         let _ = text_tx.send(Ok(tail));
+                    }
+                }
+
+                if tool_calls.is_empty()
+                    && assistant_text.trim().is_empty()
+                    && empty_reply_fallbacks < 2
+                {
+                    empty_reply_fallbacks += 1;
+                    self.note_empty_response(&active_model_id, &active_provider, agent_task_type)
+                        .await;
+                    if let Some(r) = self.router_ref.read().await.clone() {
+                        let mut dyn_pcb = crate::pcb::PCB::new(
+                            format!("agent_empty_{}", agent_id),
+                            5,
+                            String::new(),
+                        );
+                        dyn_pcb.task_type = agent_task_type;
+                        dyn_pcb.model_pref = agent_model_pref;
+                        dyn_pcb.agent_id = Some(agent_id);
+                        dyn_pcb.tenant_id = agent_tenant_id.clone();
+                        if let Ok(dyn_dec) = r
+                            .read()
+                            .await
+                            .decide_excluding(&dyn_pcb, &tried_models)
+                            .await
+                        {
+                            if dyn_dec.supports_tools
+                                && tried_models.insert(dyn_dec.model_id.clone())
+                            {
+                                let dyn_tools =
+                                    build_agent_tools(&dyn_dec.provider, dyn_dec.supports_tools);
+                                self.note_fallback_selected(
+                                    &agent_id.to_string(),
+                                    &dyn_dec.model_id,
+                                    &dyn_dec.provider,
+                                    dyn_dec.supports_tools,
+                                    dyn_tools.is_some(),
+                                );
+                                driver = CloudProxyDriver::new_with_callback(
+                                    Arc::clone(&self.http_client),
+                                    dyn_dec.api_url.clone(),
+                                    dyn_dec.api_key.clone(),
+                                    dyn_dec.model_id.clone(),
+                                    dyn_dec.key_id.clone(),
+                                    make_rate_limited_cb(dyn_dec.key_id.clone()),
+                                );
+                                active_model_id = dyn_dec.model_id;
+                                active_provider = dyn_dec.provider;
+                                tools = dyn_tools;
+                                continue;
+                            }
+                        }
                     }
                 }
 

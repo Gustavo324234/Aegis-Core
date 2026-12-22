@@ -362,6 +362,72 @@
     extraction: 5
 
 # ── Google Gemini (Free AI Studio Tier + Paid Pro) ───────────────────────────
+- model_id: gemini-4-neon
+  provider: gemini
+  display_name: Gemini 4 Neon
+  context_window: 1048576
+  cost_input_per_mtok: 0.5
+  cost_output_per_mtok: 3.0
+  supports_tools: true
+  supports_json_mode: true
+  supports_reasoning: true
+  is_local: false
+  free_tier_eligible: false
+  benchmark_pct: 92.00
+  avg_latency_ms: 550
+  free_tier_rpm: 15
+  free_tier_rpd: 1000
+  task_scores:
+    chat: 5
+    coding: 5
+    planning: 5
+    analysis: 5
+    summarization: 5
+    extraction: 5
+- model_id: gemini-4-carbon
+  provider: gemini
+  display_name: Gemini 4 Carbon
+  context_window: 1048576
+  cost_input_per_mtok: 0.5
+  cost_output_per_mtok: 3.0
+  supports_tools: true
+  supports_json_mode: true
+  supports_reasoning: true
+  is_local: false
+  free_tier_eligible: false
+  benchmark_pct: 91.00
+  avg_latency_ms: 600
+  free_tier_rpm: 15
+  free_tier_rpd: 1000
+  task_scores:
+    chat: 5
+    coding: 5
+    planning: 5
+    analysis: 5
+    summarization: 5
+    extraction: 5
+- model_id: gemini-3.7-flash
+  provider: gemini
+  display_name: Gemini 3.7 Flash
+  context_window: 1048576
+  cost_input_per_mtok: 0.4
+  cost_output_per_mtok: 2.5
+  supports_tools: true
+  supports_json_mode: true
+  supports_reasoning: true
+  is_local: false
+  free_tier_eligible: true
+  benchmark_pct: 90.00
+  avg_latency_ms: 500
+  free_tier_rpm: 15
+  free_tier_rpd: 1500
+  task_scores:
+    chat: 5
+    coding: 5
+    planning: 5
+    analysis: 5
+    summarization: 5
+    extraction: 5
 - model_id: gemini-3.8-flash
   provider: gemini
   display_name: Gemini 3.8 Flash
@@ -461,16 +527,16 @@
   supports_reasoning: true
   is_local: false
   free_tier_eligible: true
-  benchmark_pct: 82.00
+  benchmark_pct: 78.00
   avg_latency_ms: 600
   free_tier_rpm: 10
   free_tier_rpd: 500
   task_scores:
-    chat: 5
-    coding: 4
-    planning: 4
-    analysis: 4
-    summarization: 5
+    chat: 4
+    coding: 3
+    planning: 3
+    analysis: 3
+    summarization: 4
     extraction: 4
 - model_id: gemini-3.1-flash-lite-preview
   provider: gemini

@@ -610,11 +610,19 @@ impl CognitiveHAL {
 
                 match res {
                     Ok(val) => val.to_string(),
-                    Err(e) => serde_json::json!({
-                        "error": "whatsapp_failed",
-                        "detail": e.to_string()
-                    })
-                    .to_string(),
+                    Err(e) => {
+                        tracing::warn!(
+                            tenant = %tenant_id,
+                            action = %action,
+                            error = %e,
+                            "manage_whatsapp failed"
+                        );
+                        serde_json::json!({
+                            "error": "whatsapp_failed",
+                            "detail": e.to_string()
+                        })
+                        .to_string()
+                    }
                 }
             }
 

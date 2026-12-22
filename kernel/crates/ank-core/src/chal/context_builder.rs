@@ -111,9 +111,33 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
     }
     // 2b. Music & Spotify/YouTube playback
     let music_kws = [
-        "musica", "música", "cancion", "canción", "spotify", "youtube", "reproduc", "pone ",
-        "poné ", "escuchar", "playlist", "pausa", "volumen", "rock", "jazz", "pop", "tema ",
-        "album", "álbum", "banda ", "artista",
+        "musica",
+        "música",
+        "cancion",
+        "canción",
+        "spotify",
+        "youtube",
+        "reproduc",
+        "pone ",
+        "poné ",
+        "poneme",
+        "escuchar",
+        "playlist",
+        "pausa",
+        "volumen",
+        "rock",
+        "jazz",
+        "pop",
+        "tema ",
+        "siguiente tema",
+        "cambiá el tema",
+        "cambia el tema",
+        "sonar",
+        "sonando",
+        "album",
+        "álbum",
+        "banda ",
+        "artista",
     ];
     if has_any(&recent_window, &music_kws) {
         push_unique("play_music");
@@ -213,6 +237,19 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         "progreso",
         "antigravity",
         "pregunta del supervisor",
+        "audita",
+        "auditá",
+        "auditoría",
+        "auditoria",
+        "seguridad",
+        "vulnerabilidad",
+        "clonar",
+        "cloná",
+        "clona",
+        "revisá el código",
+        "revisa el codigo",
+        "compila",
+        "compilá",
     ];
     if CognitiveHAL::is_technical_request(prompt)
         || CognitiveHAL::has_technical_context(prompt, history)
@@ -1084,6 +1121,26 @@ pub(crate) fn piggyback_allowed(
     let priority = priority.trim().to_lowercase();
     if matches!(priority.as_str(), "high" | "critical") {
         return true;
+    }
+    let prompt_lc = prompt.trim().to_lowercase();
+    let is_retry_or_action = [
+        "proba de nuevo",
+        "probá de nuevo",
+        "reintent",
+        "intentá de nuevo",
+        "intenta de nuevo",
+        "poneme",
+        "pone ",
+        "poné ",
+        "reproduc",
+        "whatsapp",
+        "mandale",
+        "enviale",
+    ]
+    .iter()
+    .any(|kw| prompt_lc.contains(kw));
+    if is_retry_or_action {
+        return false;
     }
     if casual_turn || is_casual_opening(prompt) {
         return true;

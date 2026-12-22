@@ -64,7 +64,7 @@ async fn get_related_tracks(
 
         let resp = http
             .get("https://api.spotify.com/v1/search")
-            .query(&[("q", query), ("type", "track"), ("limit", "15")])
+            .query(&[("q", query), ("type", "track"), ("limit", "10")])
             .bearer_auth(&token)
             .timeout(std::time::Duration::from_secs(6))
             .send()
@@ -72,6 +72,11 @@ async fn get_related_tracks(
             .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!(e)))?;
 
         if !resp.status().is_success() {
+            tracing::warn!(
+                status = %resp.status(),
+                provider = %provider,
+                "music_api: upstream search failed"
+            );
             return Ok(Json(json!({ "tracks": [] })));
         }
 
@@ -132,6 +137,11 @@ async fn get_related_tracks(
         .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!(e)))?;
 
     if !resp.status().is_success() {
+        tracing::warn!(
+            status = %resp.status(),
+            provider = %provider,
+            "music_api: upstream search failed"
+        );
         return Ok(Json(json!({ "tracks": [] })));
     }
 

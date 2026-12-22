@@ -51,6 +51,7 @@ pub struct ToolPolicyDto {
 /// GET /api/mcp/tools — Lista todas las herramientas MCP activas
 async fn list_tools(
     State(state): State<AppState>,
+    _auth: CitadelAuthenticated,
 ) -> Result<Json<Vec<McpToolDto>>, AegisHttpError> {
     let tools = state.hal.mcp_registry.list_tools().await;
     let dtos = tools
@@ -67,8 +68,14 @@ async fn list_tools(
 /// POST /api/mcp/servers — Registra y conecta dinámicamente un servidor MCP
 async fn register_server(
     State(state): State<AppState>,
+    auth: CitadelAuthenticated,
     Json(payload): Json<RegisterServerDto>,
 ) -> Result<Json<RegisterServerResponse>, AegisHttpError> {
+    if !auth.is_master {
+        return Err(AegisHttpError::Citadel(
+            crate::citadel::CitadelError::Unauthorized,
+        ));
+    }
     let server_name = payload.name.clone();
     let mut cfg_map = serde_json::Map::new();
 
@@ -118,8 +125,14 @@ async fn register_server(
 /// DELETE /api/mcp/tools/:name — Desregistra una herramienta MCP
 async fn unregister_tool(
     State(state): State<AppState>,
+    auth: CitadelAuthenticated,
     Path(name): Path<String>,
 ) -> Result<StatusCode, AegisHttpError> {
+    if !auth.is_master {
+        return Err(AegisHttpError::Citadel(
+            crate::citadel::CitadelError::Unauthorized,
+        ));
+    }
     if state.hal.mcp_registry.unregister_tool(&name).await {
         Ok(StatusCode::NO_CONTENT)
     } else {

@@ -193,6 +193,11 @@ pub fn is_non_chat_model_id(model_id: &str) -> bool {
         "transcribe",
         "kokoro",
         "parakeet",
+        "lyria",
+        "scaledown/toolcall",
+        "imagen",
+        "-tts",
+        "-audio",
     ]
     .iter()
     .any(|kw| lower.contains(kw))
@@ -716,7 +721,13 @@ mod tests {
         assert!(is_non_chat_model_id("openai/gpt-oss-safeguard-20b"));
         assert!(is_non_chat_model_id("whisper-large-v3-turbo"));
         assert!(is_non_chat_model_id("playai-tts"));
+        assert!(is_non_chat_model_id("google/lyria-4"));
+        assert!(is_non_chat_model_id("google/lyria-3-pro-preview"));
+        assert!(is_non_chat_model_id("scaledown/toolcall:free"));
+        assert!(is_non_chat_model_id("scaledown/toolcall-fast:free"));
         assert!(!is_non_chat_model_id("openai/gpt-oss-120b"));
         assert!(!is_non_chat_model_id("llama-3.3-70b-versatile"));
+        assert!(!is_non_chat_model_id("nvidia/nemotron-3.5-super-vl:free"));
+        assert!(!is_non_chat_model_id("gemini-3.5-flash"));
     }
 }

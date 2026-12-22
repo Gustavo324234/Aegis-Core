@@ -327,6 +327,8 @@ pub(crate) async fn run_server_with_shutdown(
     }
 
     // Seed keys from environment if present (preserves de-duplication)
+    let mut env_key_counts: std::collections::HashMap<&str, usize> =
+        std::collections::HashMap::new();
     for (env_var, provider, default_url) in [
         (
             "OPENROUTER_API_KEYS",
@@ -353,12 +355,27 @@ pub(crate) async fn run_server_with_shutdown(
     ] {
         if let Ok(val) = std::env::var(env_var) {
             for key_str in val.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                let idx = env_key_counts.entry(provider).or_insert(0);
+                *idx += 1;
+                let label = if key_str.len() >= 8 {
+                    let tail: String = key_str
+                        .chars()
+                        .rev()
+                        .take(4)
+                        .collect::<String>()
+                        .chars()
+                        .rev()
+                        .collect();
+                    format!("Env ({}) #{} · ...{}", provider, idx, tail)
+                } else {
+                    format!("Env ({}) #{}", provider, idx)
+                };
                 let entry = ank_core::router::key_pool::ApiKeyEntry {
                     key_id: uuid::Uuid::new_v4().to_string(),
                     provider: provider.to_string(),
                     api_key: key_str.to_string(),
                     api_url: Some(default_url.to_string()),
-                    label: Some(format!("Env ({})", provider)),
+                    label: Some(label),
                     is_active: true,
                     rate_limited_until: None,
                     active_models: None,
