@@ -42,6 +42,7 @@ ACTIVE_SECTIONS = [
     "EPIC 69 — Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First)",
     "EPIC 70 — Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad",
     "EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad",
+    "EPIC 72 — Cognitive Router v3: Universal Multi-Account, Fast-TTFT & Live Quality Intelligence",
     "Governance & Tooling"
 ]
 
@@ -129,6 +130,8 @@ def get_target_section(ticket):
     epic = ticket.get("Épica", "")
     ticket_id = ticket["ID"]
     
+    if "EPIC 72" in epic or "Router v3" in epic:
+        return "EPIC 72 — Cognitive Router v3: Universal Multi-Account, Fast-TTFT & Live Quality Intelligence"
     if "EPIC 71" in epic or "Inferencia Local" in epic or "Modo Gratuito" in epic:
         return "EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad"
     if "EPIC 70" in epic or "Inteligencia Anticipatoria" in epic or "Aprendizaje de Utilidad" in epic:
@@ -180,6 +183,8 @@ def get_target_section(ticket):
         
     # Clasificación por rangos numéricos si no especifica épica
     num = int(ticket_id.split("-")[1])
+    if 511 <= num <= 519:
+        return "EPIC 72 — Cognitive Router v3: Universal Multi-Account, Fast-TTFT & Live Quality Intelligence"
     if 489 <= num <= 501:
         return "EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad"
     if num >= 468:

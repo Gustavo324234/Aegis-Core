@@ -1,5 +1,6 @@
 pub mod catalog;
 pub mod discovery;
+pub mod health;
 pub mod key_pool;
 pub mod module_runtime;
 pub mod modules;
@@ -85,6 +86,8 @@ pub struct CognitiveRouter {
     pub(in crate::router) catalog: Arc<ModelCatalog>,
     pub(in crate::router) key_pool: Arc<KeyPool>,
     pub(in crate::router) tracker: Arc<ModelUsageTracker>,
+    /// Router v3 Phase 1: per-account (`key_id`) health, tier, TPM & in-flight state.
+    pub health: Arc<health::KeyHealthMatrix>,
     /// CORE-FIX (B4): cache of the last routing decision per conversation
     /// intent. Keeps consecutive turns on the same model so the persona/style
     /// stays consistent. Invalidated on failure (see `invalidate_sticky`).
@@ -98,6 +101,7 @@ impl CognitiveRouter {
             catalog,
             key_pool,
             tracker: Arc::new(ModelUsageTracker::new()),
+            health: Arc::new(health::KeyHealthMatrix::new()),
             sticky: Arc::new(RwLock::new(HashMap::new())),
             modules: Arc::new(RwLock::new(HashMap::new())),
         }
@@ -505,6 +509,10 @@ impl CognitiveRouter {
             )));
         }
 
+        // Step 3: Take a single point-in-time health snapshot (Router v3 Phase 1)
+        // so account-level cooldowns and in-flight load checks avoid lock churn.
+        let health_snap = self.health.snapshot().await;
+
         // Step 3: Filter by key availability AND circuit breaker.
         // CORE-FIX (B3): if a provider has 3+ failures in the last 30s, skip
         // all its models — better to fall through to another provider than
@@ -777,6 +785,17 @@ impl CognitiveRouter {
             // Soft penalty: multiply by sqrt(capacity) so a model at 50% headroom
             // scores ~70% of its base, still competitive but deprioritised.
             let mut adjusted = base * capacity.sqrt();
+            // Router v3 Phase 1: mild Peak EWMA penalty when a provider key already
+            // has active in-flight requests so parallel subagents spread load.
+            if let Some(ref kid_entry) = self.resolve_key(&entry, tenant_id).await {
+                if !health_snap.is_key_model_healthy(&kid_entry.key_id, &entry.model_id) {
+                    adjusted *= 0.25;
+                }
+                let in_flight = health_snap.in_flight(&kid_entry.key_id);
+                if in_flight > 0 {
+                    adjusted *= 1.0 / (1.0 + 0.35 * in_flight as f64);
+                }
+            }
             // CORE-FIX (B): multi-step, token-heavy task types (Planning, Code)
             // burn a free tier's per-minute budget fast — the ReAct loop fires
             // several calls in quick succession (the smoke test blew Groq's 12k
@@ -1036,6 +1055,38 @@ impl CognitiveRouter {
     /// model.
     pub fn key_pool_ref(&self) -> Arc<KeyPool> {
         Arc::clone(&self.key_pool)
+    }
+
+    /// Router v3 Phase 1: shared handle to the per-account `KeyHealthMatrix`.
+    pub fn health_arc(&self) -> Arc<health::KeyHealthMatrix> {
+        Arc::clone(&self.health)
+    }
+
+    /// Router v3 Phase 1: classifies a failure and isolates account-scoped errors
+    /// (`429`, `402`, `401`, `limit: 0`) to `key_id` without tripping the provider-wide
+    /// circuit breaker for healthy sibling accounts.
+    pub async fn record_classified_failure(
+        &self,
+        key_id: Option<&str>,
+        model_id: &str,
+        provider: &str,
+        task: TaskType,
+        err_msg: &str,
+    ) {
+        let class = health::FailureClass::classify(err_msg);
+        let trip_provider = self
+            .health
+            .record_failure(key_id, provider, model_id, class)
+            .await;
+        if trip_provider {
+            self.tracker
+                .record_failure_for_task(model_id, provider, task)
+                .await;
+        } else {
+            self.tracker
+                .record_model_failure_for_task(model_id, task)
+                .await;
+        }
     }
 
     fn compute_score(&self, entry: &ModelEntry, task_type: TaskType, ctx: &ScoreCtx<'_>) -> f64 {

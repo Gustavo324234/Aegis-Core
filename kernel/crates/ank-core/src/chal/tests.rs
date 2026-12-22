@@ -1,5 +1,6 @@
 use super::sanitizer::{emit_stream_text_chunk, StreamTextSanitizer};
 use super::*;
+use crate::chal::failover::is_model_scoped_failure;
 use crate::pcb::PCB;
 use crate::scheduler::ModelPreference;
 use std::sync::Arc;

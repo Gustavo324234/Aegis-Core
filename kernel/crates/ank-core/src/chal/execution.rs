@@ -47,6 +47,22 @@ impl CognitiveHAL {
             }
             _ => None,
         };
+        let make_ratelimit_headers_cb =
+            |key_id: Option<String>, model_id: String| match (router_opt.clone(), key_id) {
+                (Some(router), Some(kid)) => Some(Arc::new(
+                    move |rl: crate::router::health::RateLimitHeaders| {
+                        let router = Arc::clone(&router);
+                        let kid = kid.clone();
+                        let model_id = model_id.clone();
+                        tokio::spawn(async move {
+                            let health = router.read().await.health_arc();
+                            health.record_ratelimit_headers(&kid, &model_id, &rl).await;
+                        });
+                    },
+                )
+                    as Arc<dyn Fn(crate::router::health::RateLimitHeaders) + Send + Sync>),
+                _ => None,
+            };
         // Mutable so that B1 (fallback chain) can swap to a backup model on
         // first-call failure without rebuilding the whole closure.
         let mut active_model_id = decision.model_id.clone();
@@ -58,7 +74,11 @@ impl CognitiveHAL {
             decision.model_id.clone(),
             decision.key_id.clone(),
             make_rate_limited_cb(decision.key_id.clone()),
-        );
+        )
+        .with_ratelimit_headers_cb(make_ratelimit_headers_cb(
+            decision.key_id.clone(),
+            decision.model_id.clone(),
+        ));
         let casual_turn = is_casual_chat_turn(pcb);
         // CORE-377: Cachear herramientas dinámicas descubiertas vía MCP para poder reconstruir
         // el esquema si el router hace failover hacia otro proveedor en medio del turno.
@@ -226,7 +246,8 @@ impl CognitiveHAL {
                         Ok(s) => s,
                         Err(primary_err) => {
                             let tracker = self.router_ref.read().await.clone();
-                            self.note_model_failure(
+                            self.note_model_failure_for_key(
+                                active_key_id.as_deref(),
                                 &active_model_id,
                                 &active_provider,
                                 pcb.task_type,
@@ -292,7 +313,11 @@ impl CognitiveHAL {
                                         active_model_id.clone(),
                                         Some(alt.key_id.clone()),
                                         make_rate_limited_cb(Some(alt.key_id.clone())),
-                                    );
+                                    )
+                                    .with_ratelimit_headers_cb(make_ratelimit_headers_cb(
+                                        Some(alt.key_id.clone()),
+                                        active_model_id.clone(),
+                                    ));
                                     match alt_driver
                                         .generate_stream(
                                             local_messages.clone(),
@@ -318,7 +343,8 @@ impl CognitiveHAL {
                                             break;
                                         }
                                         Err(e) => {
-                                            self.note_model_failure(
+                                            self.note_model_failure_for_key(
+                                                Some(alt.key_id.as_str()),
                                                 &active_model_id,
                                                 &active_provider,
                                                 pcb.task_type,
@@ -361,7 +387,11 @@ impl CognitiveHAL {
                                     fb.model_id.clone(),
                                     fb.key_id.clone(),
                                     make_rate_limited_cb(fb.key_id.clone()),
-                                );
+                                )
+                                .with_ratelimit_headers_cb(make_ratelimit_headers_cb(
+                                    fb.key_id.clone(),
+                                    fb.model_id.clone(),
+                                ));
                                 let fb_tools =
                                     build_tools_for(&fb.provider, &extra_tools, fb.supports_tools);
                                 self.note_fallback_selected(
@@ -395,7 +425,8 @@ impl CognitiveHAL {
                                         break;
                                     }
                                     Err(e) => {
-                                        self.note_model_failure(
+                                        self.note_model_failure_for_key(
+                                            fb.key_id.as_deref(),
                                             &fb.model_id,
                                             &fb.provider,
                                             pcb.task_type,
@@ -443,7 +474,11 @@ impl CognitiveHAL {
                                             dyn_dec.model_id.clone(),
                                             dyn_dec.key_id.clone(),
                                             make_rate_limited_cb(dyn_dec.key_id.clone()),
-                                        );
+                                        )
+                                        .with_ratelimit_headers_cb(make_ratelimit_headers_cb(
+                                            dyn_dec.key_id.clone(),
+                                            dyn_dec.model_id.clone(),
+                                        ));
                                         let dyn_tools = build_tools_for(
                                             &dyn_dec.provider,
                                             &extra_tools,
@@ -741,7 +776,11 @@ impl CognitiveHAL {
                                             dyn_dec.model_id.clone(),
                                             dyn_dec.key_id.clone(),
                                             make_rate_limited_cb(dyn_dec.key_id.clone()),
-                                        );
+                                        )
+                                        .with_ratelimit_headers_cb(make_ratelimit_headers_cb(
+                                            dyn_dec.key_id.clone(),
+                                            dyn_dec.model_id.clone(),
+                                        ));
                                         let dyn_tools = build_tools_for(
                                             &dyn_dec.provider,
                                             &extra_tools,

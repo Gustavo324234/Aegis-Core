@@ -25,6 +25,9 @@ pub struct CloudProxyDriver {
     client: Arc<Client>,
     /// CORE-267: callback invocado cuando el provider devuelve 429.
     on_rate_limited: Option<Arc<dyn Fn(chrono::DateTime<chrono::Utc>) + Send + Sync>>,
+    /// Router v3 Phase 1: callback for proactive `x-ratelimit-*` headers on HTTP 200.
+    on_ratelimit_headers:
+        Option<Arc<dyn Fn(crate::router::health::RateLimitHeaders) + Send + Sync>>,
 }
 
 impl std::fmt::Debug for CloudProxyDriver {
@@ -57,7 +60,17 @@ impl CloudProxyDriver {
             model_id,
             key_id,
             on_rate_limited,
+            on_ratelimit_headers: None,
         }
+    }
+
+    /// Attaches a proactive `x-ratelimit-*` header callback (Router v3 Phase 1).
+    pub fn with_ratelimit_headers_cb(
+        mut self,
+        cb: Option<Arc<dyn Fn(crate::router::health::RateLimitHeaders) + Send + Sync>>,
+    ) -> Self {
+        self.on_ratelimit_headers = cb;
+        self
     }
 
     pub fn from_env(client: Arc<Client>) -> Option<Self> {
@@ -830,6 +843,14 @@ impl InferenceDriver for CloudProxyDriver {
             )));
         }
 
+        if let Some(ref cb) = self.on_ratelimit_headers {
+            if let Some(rl) =
+                crate::router::health::RateLimitHeaders::parse_from_reqwest(response.headers())
+            {
+                cb(rl);
+            }
+        }
+
         let stream = response.bytes_stream();
         // Tool call accumulator: maps index -> (id, name, arguments_buffer)
         let tool_calls_acc: std::collections::HashMap<u32, (String, String, String)> =
@@ -1341,5 +1362,26 @@ mod tests {
             .as_deref()
             .unwrap_or_default()
             .contains("[truncado por límite TPM de Groq]"));
+    }
+
+    #[test]
+    fn ratelimit_headers_parser_reads_groq_style_headers() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            "x-ratelimit-limit-tokens",
+            reqwest::header::HeaderValue::from_static("7000"),
+        );
+        headers.insert(
+            "x-ratelimit-remaining-tokens",
+            reqwest::header::HeaderValue::from_static("800"),
+        );
+        headers.insert(
+            "x-ratelimit-reset-tokens",
+            reqwest::header::HeaderValue::from_static("9s"),
+        );
+        let parsed = crate::router::health::RateLimitHeaders::parse_from_reqwest(&headers)
+            .expect("should parse Groq headers");
+        assert!(parsed.is_near_exhaustion());
+        assert_eq!(parsed.reset_after_secs, Some(9));
     }
 }
