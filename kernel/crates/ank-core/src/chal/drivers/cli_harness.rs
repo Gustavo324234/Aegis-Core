@@ -9,7 +9,6 @@ use crate::chal::{
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -65,7 +64,7 @@ pub fn is_binary_in_path(binary: &str) -> bool {
         }
         #[cfg(windows)]
         {
-            if Path::new(binary).extension().is_none() {
+            if std::path::Path::new(binary).extension().is_none() {
                 for ext in &exts {
                     let with_ext = dir.join(format!("{binary}{ext}"));
                     if with_ext.is_file() {
