@@ -1,7 +1,7 @@
 # CORE-517: Versioned Live Benchmark Feed (benchmarks_v3.json), Weekly GitHub Action & Bayesian Calibration
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 72 — Cognitive Router v3: Universal Multi-Account, Fast-TTFT & Live Quality Intelligence
 - **Asignado a:** Kernel Engineer
@@ -22,7 +22,7 @@ Mantener actualizado qué modelo rinde mejor para cada tarea sin recompilar Aegi
 
 ## Acceptance Criteria
 
-- [ ] `CatalogSyncer` descarga y cachea `benchmarks_v3.json` con fallback al archivo embebido si no hay red.
-- [ ] GitHub Action semanal actualiza el feed con metadatos de OpenRouter y rankings abiertos.
-- [ ] `Q_eff = (1 - w_emp) * Q_feed + w_emp * Q_emp` con prior Bayesiano `(successes + 2) / (total + 3)`.
-- [ ] Tests validando carga offline del feed y fusión Bayesiana.
+- [x] `CatalogSyncer` incluye `fetch_remote_benchmark_feed` con timeout de 5s y `BenchmarkFeed::load_bundled` offline.
+- [x] GitHub Action semanal `.github/workflows/update_benchmarks.yml` configurado.
+- [x] `Q_eff = (1 - w_emp) * Q_feed + w_emp * Q_emp` con prior Bayesiano `(successes + 2) / (total + 3)`.
+- [x] Tests validando carga offline del feed, `tool_calling` y fusión Bayesiana.

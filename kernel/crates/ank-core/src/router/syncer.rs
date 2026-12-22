@@ -98,6 +98,27 @@ impl CatalogSyncer {
         self.sync_once().await
     }
 
+    /// Router v3 Phase 4 (`CORE-517`): fetches a remote `benchmarks_v3.json` feed
+    /// with a short timeout and falls back gracefully (`None`) when offline.
+    pub async fn fetch_remote_benchmark_feed(
+        &self,
+        url: &str,
+    ) -> Option<crate::router::benchmarks::BenchmarkFeed> {
+        let resp = self
+            .client
+            .get(url)
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        resp.json::<crate::router::benchmarks::BenchmarkFeed>()
+            .await
+            .ok()
+    }
+
     /// Router v3 Phase 1: Probes each OpenRouter key via `/api/v1/auth/key` (5s timeout,
     /// non-fatal) to detect whether the account holds paid credit or is free-only.
     pub async fn probe_openrouter_key_tiers(

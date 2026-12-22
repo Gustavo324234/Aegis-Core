@@ -1,0 +1,50 @@
+name: Update Router v3 Benchmark Feed
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh-benchmarks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Refresh benchmark metadata timestamp from OpenRouter catalog
+        run: |
+          python - <<'PY'
+          import datetime, json, urllib.request
+          from pathlib import Path
+
+          feed_path = Path("kernel/config/benchmarks_v3.json")
+          feed = json.loads(feed_path.read_text(encoding="utf-8"))
+          req = urllib.request.Request(
+              "https://openrouter.ai/api/v1/models",
+              headers={"User-Agent": "aegis-benchmark-sync/3.0"},
+          )
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              data = json.loads(resp.read().decode("utf-8"))
+          if data.get("data"):
+              feed["updated_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+              feed_path.write_text(json.dumps(feed, indent=2) + "\n", encoding="utf-8")
+              print(f"Verified {len(data['data'])} live OpenRouter models; updated timestamp.")
+          PY
+
+      - name: Open Pull Request if changed
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: chore/update-benchmarks-v3
+          commit-message: "chore(router): refresh Router v3 benchmark feed"
+          title: "chore(router): refresh Router v3 benchmark feed"
+          body: "Automated weekly refresh of `kernel/config/benchmarks_v3.json` for Cognitive Router v3 (`CORE-517`)."

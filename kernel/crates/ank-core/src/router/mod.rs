@@ -1,3 +1,4 @@
+pub mod benchmarks;
 pub mod catalog;
 pub mod discovery;
 pub mod health;

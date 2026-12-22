@@ -33,10 +33,15 @@ pub(crate) fn compute_model_score(
         ctx.recent_errors,
     );
 
-    // ── 1. Quality (continuous benchmark + task score) ──────────────
+    // ── 1. Quality (continuous benchmark + task score + Bayesian empirical blend) ──
     let base_quality = entry.normalized_quality_for(task_type, ctx.chat_complexity);
+    let calibrated_quality = crate::router::benchmarks::bayesian_blended_quality(
+        base_quality,
+        ctx.outcomes.successes,
+        ctx.outcomes.failures,
+    );
     let content_boost = detect_content_type(prompt, task_type);
-    let quality = (base_quality * (1.0 + content_boost)).min(1.0);
+    let quality = (calibrated_quality * (1.0 + content_boost)).min(1.0);
 
     // ── 2. Cost (task-weighted) ─────────────────────────────────────
     let total_cost = task_weighted_cost(entry, task_type);
