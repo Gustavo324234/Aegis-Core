@@ -24,6 +24,15 @@ import {
 
 export type ChatSlice = Pick<AegisState, 'proactiveProposals' | 'queuedOutbox' | 'fetchProactiveCards' | 'pushProactiveCard' | 'removeProactiveCard' | 'loadChatHistory' | 'loadOlderHistory' | 'clearChatView' | 'setCleanOnOpen' | 'connect' | 'disconnect' | 'sendMessage' | 'retryPendingMessage' | 'dismissPendingRetry' | 'appendToken' | 'setStatus' | 'clearHistory' | 'clearAgentTraces' | 'addSystemMessage'>;
 
+const CONTEXT_PREFIX_RE = /^(?:\[CONTEXT:[^\]\n]*\]\s*)+/i;
+
+function sanitizeHistoricalMessages<T extends { content: string }>(messages: T[]): T[] {
+    return messages.map((m) => ({
+        ...m,
+        content: m.content.replace(CONTEXT_PREFIX_RE, ''),
+    }));
+}
+
 export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
     proactiveProposals: [],
     queuedOutbox: [],
@@ -76,7 +85,9 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
             const startIndex = typeof data.start_index === 'number' ? data.start_index : 0;
             const hasMore = typeof data.has_more === 'boolean' ? data.has_more : startIndex > 0;
             const cleanOnOpen = typeof data.clean_on_open === 'boolean' ? data.clean_on_open : get().cleanOnOpen;
-            const historicalMessages = mapHistoricalMessages(data.messages || [], startIndex);
+            const historicalMessages = sanitizeHistoricalMessages(
+                mapHistoricalMessages(data.messages || [], startIndex),
+            );
             // Setear mensajes históricos ANTES de que el WebSocket empiece a recibir
             set({
                 messages: historicalMessages,
@@ -109,7 +120,9 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
             const total = typeof data.total === 'number' ? data.total : historyTotalCount;
             const startIndex = typeof data.start_index === 'number' ? data.start_index : 0;
             const hasMore = typeof data.has_more === 'boolean' ? data.has_more : startIndex > 0;
-            const older = mapHistoricalMessages(data.messages || [], startIndex);
+            const older = sanitizeHistoricalMessages(
+                mapHistoricalMessages(data.messages || [], startIndex),
+            );
             let prependedCount = 0;
             set((state) => {
                 const existingIds = new Set(state.messages.map((m) => m.id));

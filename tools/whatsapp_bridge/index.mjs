@@ -41,5 +41,12 @@ async function shutdown() {
   setTimeout(() => process.exit(0), 2000);
 }
 
+process.on('unhandledRejection', (reason) => {
+  console.error('[WhatsAppBridge] Unhandled promise rejection (kept alive):', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[WhatsAppBridge] Uncaught exception (kept alive):', err);
+});
+
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

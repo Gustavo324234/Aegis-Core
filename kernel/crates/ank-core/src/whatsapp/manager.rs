@@ -161,6 +161,24 @@ impl WhatsAppManager {
 
         if child_guard.is_none() {
             let node_bin = std::env::var("AEGIS_NODE_BIN").unwrap_or_else(|_| "node".to_string());
+            let logs_dir = self.data_dir.join("logs");
+            let _ = std::fs::create_dir_all(&logs_dir);
+            let log_file_opt = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(logs_dir.join("whatsapp_bridge.log"))
+                .ok();
+            let (stdout_cfg, stderr_cfg) = match log_file_opt {
+                Some(file) => match file.try_clone() {
+                    Ok(err_file) => (
+                        std::process::Stdio::from(file),
+                        std::process::Stdio::from(err_file),
+                    ),
+                    Err(_) => (std::process::Stdio::from(file), std::process::Stdio::null()),
+                },
+                None => (std::process::Stdio::null(), std::process::Stdio::null()),
+            };
+
             let mut cmd = tokio::process::Command::new(&node_bin);
             cmd.arg("index.mjs")
                 .current_dir(bridge_dir)
@@ -169,8 +187,8 @@ impl WhatsAppManager {
                 .env("WA_BRIDGE_SECRET", &self.shared_secret)
                 .env("WA_DATA_DIR", wa_sessions_dir.to_string_lossy().as_ref())
                 .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
+                .stdout(stdout_cfg)
+                .stderr(stderr_cfg)
                 .kill_on_drop(true);
 
             #[cfg(windows)]

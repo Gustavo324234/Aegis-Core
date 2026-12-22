@@ -197,6 +197,22 @@ impl CatalogSyncer {
         let mut added_free_count = 0usize;
 
         for remote in model_list.data {
+            // Skip non-chat specialized models (e.g. Lyria audio gen, tool-only routers)
+            // and models whose output modality is audio/image instead of text.
+            if crate::router::discovery::is_non_chat_model_id(&remote.id) {
+                continue;
+            }
+            if let Some(modality) = remote
+                .architecture
+                .as_ref()
+                .and_then(|a| a.modality.as_deref())
+            {
+                let mod_lc = modality.to_ascii_lowercase();
+                if mod_lc.ends_with("->audio") || mod_lc.ends_with("->image") {
+                    continue;
+                }
+            }
+
             let parsed_input =
                 parse_pricing_per_mtok(remote.pricing.as_ref().and_then(|p| p.prompt.as_ref()));
             let parsed_output =
@@ -307,6 +323,7 @@ impl CatalogSyncer {
             updated_count, added_free_count
         );
 
+        current.retain(|e| !crate::router::discovery::is_non_chat_model_id(&e.model_id));
         self.catalog.replace_all(current).await;
         Ok(())
     }
@@ -369,18 +386,27 @@ pub async fn register_provider_models(
             // as $0.00/1500ms; otherwise they outrank vetted flash models in models.yaml.
             (0.25, 1.0, Some(2500))
         };
+        let is_local_or_custom = matches!(provider.as_str(), "ollama" | "custom");
+        let id_lc = model_id.to_lowercase();
+        let cloud_supports_tools =
+            !is_local_or_custom && !id_lc.contains("gemma") && !id_lc.contains("lyria");
+        let (ctx_window, supports_tools, supports_json) = if is_local_or_custom {
+            // CORE-491: discovered local/custom models must not be assumed
+            // tool-capable until metadata or a runtime probe confirms it.
+            (8192, false, false)
+        } else {
+            (128_000, cloud_supports_tools, cloud_supports_tools)
+        };
         catalog
             .add_entry(ModelEntry {
                 model_id: model_id.to_string(),
                 provider: provider.to_string(),
                 display_name: format!("{} ({})", model_id, provider),
-                context_window: 8192,
+                context_window: ctx_window,
                 cost_input_per_mtok: cost_in,
                 cost_output_per_mtok: cost_out,
-                // CORE-491: discovered local/custom models must not be assumed
-                // tool-capable until metadata or a runtime probe confirms it.
-                supports_tools: false,
-                supports_json_mode: false,
+                supports_tools,
+                supports_json_mode: supports_json,
                 tool_use_support: ToolUseSupport::Unknown,
                 is_local: provider == "ollama",
                 avg_latency_ms: avg_lat,
@@ -955,6 +981,32 @@ mod tests {
         assert_eq!(entry.cost_input_per_mtok, 0.0);
         assert!(!entry.supports_tools);
         assert!(!entry.supports_json_mode);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_cloud_discovered_gemini_model_supports_tools() -> anyhow::Result<()> {
+        let catalog = Arc::new(ModelCatalog::load_bundled_with_profile(
+            ModelProfile::Hybrid,
+        )?);
+        let added = register_provider_models(
+            "gemini",
+            &[
+                "gemini-4-hydrogen".to_string(),
+                "gemma-4-31b-it".to_string(),
+            ],
+            &catalog,
+        )
+        .await;
+        assert_eq!(added, 2);
+        let g4 = catalog.find("gemini-4-hydrogen").await.unwrap();
+        assert!(!g4.is_local);
+        assert!(g4.supports_tools);
+        assert!(g4.supports_json_mode);
+        assert_eq!(g4.context_window, 128_000);
+
+        let gemma = catalog.find("gemma-4-31b-it").await.unwrap();
+        assert!(!gemma.supports_tools);
         Ok(())
     }
 }

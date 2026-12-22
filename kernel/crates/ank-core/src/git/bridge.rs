@@ -73,6 +73,21 @@ impl GitHubBridge {
         add_args.extend_from_slice(files);
         self.git(&add_args).await?;
 
+        let commit_message = if message.contains("Co-Authored-By:") {
+            message.to_string()
+        } else {
+            let co_name =
+                std::env::var("AEGIS_CO_AUTHOR_NAME").unwrap_or_else(|_| "Aegis OS".to_string());
+            let co_email = std::env::var("AEGIS_CO_AUTHOR_EMAIL")
+                .unwrap_or_else(|_| "aegis-os@users.noreply.github.com".to_string());
+            format!(
+                "{}\n\nCo-Authored-By: {} <{}>",
+                message.trim_end(),
+                co_name,
+                co_email
+            )
+        };
+
         let user_name_cfg = format!("user.name={}", self.bot_name);
         let user_email_cfg = format!("user.email={}", self.bot_email);
         self.git(&[
@@ -82,7 +97,7 @@ impl GitHubBridge {
             &user_email_cfg,
             "commit",
             "-m",
-            message,
+            &commit_message,
         ])
         .await?;
 

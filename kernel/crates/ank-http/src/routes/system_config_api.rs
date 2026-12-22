@@ -122,7 +122,10 @@ pub async fn generate_tls(
     }
 
     let _ = std::process::Command::new("chmod")
-        .args(["640", cert_path, key_path])
+        .args(["644", cert_path])
+        .status();
+    let _ = std::process::Command::new("chmod")
+        .args(["600", key_path])
         .status();
 
     let enclave = {

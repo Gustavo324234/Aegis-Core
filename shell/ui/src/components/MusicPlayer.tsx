@@ -8,6 +8,7 @@ import { getApiBase } from './connected_accounts/types';
 interface SpotifyPlaybackState {
     paused?: boolean;
     position?: number;
+    duration?: number;
     track_window?: {
         current_track?: {
             name?: string;
@@ -21,6 +22,7 @@ interface SpotifyPlayerInstance {
     connect: () => Promise<boolean>;
     disconnect: () => void;
     addListener: <T>(event: string, cb: (payload: T) => void) => void;
+    getCurrentState?: () => Promise<SpotifyPlaybackState | null>;
     pause: () => Promise<void>;
     resume: () => Promise<void>;
     seek: (positionMs: number) => Promise<void>;
@@ -49,11 +51,20 @@ interface YouTubePlayer {
     playVideo: () => void;
     pauseVideo: () => void;
     seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
+    getCurrentTime?: () => number;
+    getDuration?: () => number;
     setVolume: (vol: number) => void;
     getVolume: () => number;
     getVideoData: () => { title: string; author: string };
     destroy: () => void;
 }
+
+const formatTime = (ms: number): string => {
+    const totalSec = Math.max(0, Math.floor(ms / 1000));
+    const min = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    return `${min}:${sec.toString().padStart(2, '0')}`;
+};
 
 const MusicPlayer: React.FC = () => {
     const {
@@ -69,22 +80,46 @@ const MusicPlayer: React.FC = () => {
     const spotifyWasPlayingRef = useRef(false);
     const spotifyEndedLockRef = useRef(false);
     const [isMinimized, setIsMinimized] = useState(false);
-    const [showVolume, setShowVolume] = useState(false);
+    const prevVolumeRef = useRef(volume > 0 ? volume : 80);
     const [resolvedTitle, setResolvedTitle] = useState('');
     const [spotifyThumb, setSpotifyThumb] = useState('');
     const [spotifySdkFailed, setSpotifySdkFailed] = useState(false);
+    const [positionMs, setPositionMs] = useState(0);
+    const [durationMs, setDurationMs] = useState(0);
 
-    const fetchRelatedAndAdvance = async () => {
+    const fallbackManualAdvance = () => {
+        const { queue, currentIndex, shuffle } = useMusicStore.getState();
+        if (queue.length > 1) {
+            const candidates = queue.map((_, i) => i).filter((i) => i !== currentIndex);
+            const chosen = shuffle
+                ? candidates[Math.floor(Math.random() * candidates.length)]
+                : (currentIndex + 1) % queue.length;
+            useMusicStore.setState({
+                currentIndex: chosen,
+                currentTrack: queue[chosen],
+                playedIndices: [chosen],
+                isPlaying: true,
+                playerReady: false,
+            });
+        }
+        // If only 1 track is in the queue, keep it playing instead of pausing.
+    };
+
+    const fetchRelatedAndAdvance = async (fromEnded = false) => {
         const { currentTrack: active, queue, appendQueue, nextTrack: advance, setPlaying: setPlay } =
             useMusicStore.getState();
         const { tenantId, sessionKey } = useAegisStore.getState();
+        const handleUnavailable = () => {
+            if (fromEnded) setPlay(false);
+            else fallbackManualAdvance();
+        };
         if (!active || !tenantId || !sessionKey) {
-            setPlay(false);
+            handleUnavailable();
             return;
         }
         const seedQuery = (resolvedTitle || active.title || active.channel || '').trim();
         if (!seedQuery) {
-            setPlay(false);
+            handleUnavailable();
             return;
         }
         try {
@@ -102,7 +137,7 @@ const MusicPlayer: React.FC = () => {
                 }),
             });
             if (!res.ok) {
-                setPlay(false);
+                handleUnavailable();
                 return;
             }
             const data = await res.json();
@@ -111,10 +146,10 @@ const MusicPlayer: React.FC = () => {
                 appendQueue(tracks);
                 advance();
             } else {
-                setPlay(false);
+                handleUnavailable();
             }
         } catch {
-            setPlay(false);
+            handleUnavailable();
         }
     };
 
@@ -175,8 +210,16 @@ const MusicPlayer: React.FC = () => {
         document.head.appendChild(tag);
     }, []);
 
+    useEffect(() => () => {
+        spotifyPlayerRef.current?.disconnect();
+        spotifyPlayerRef.current = null;
+        spotifyDeviceIdRef.current = null;
+    }, []);
+
     useEffect(() => {
         if (!currentTrack) {
+            setPositionMs(0);
+            setDurationMs(0);
             if (spotifyPlayerRef.current) {
                 void spotifyPlayerRef.current.pause().catch(() => {});
             }
@@ -197,6 +240,8 @@ const MusicPlayer: React.FC = () => {
             setSpotifySdkFailed(false);
             setSpotifyThumb('');
             setResolvedTitle(currentTrack.title);
+            setPositionMs(0);
+            setDurationMs(0);
 
             if (spotifyDeviceIdRef.current && spotifyPlayerRef.current) {
                 void playSpotifyOnDevice(spotifyDeviceIdRef.current, currentTrack.videoId);
@@ -217,7 +262,7 @@ const MusicPlayer: React.FC = () => {
                             if (tok) cb(tok);
                         });
                     },
-                    volume: volume / 100,
+                    volume: useMusicStore.getState().volume / 100,
                 });
 
                 spPlayer.addListener('ready', ({ device_id }: { device_id: string }) => {
@@ -242,11 +287,13 @@ const MusicPlayer: React.FC = () => {
                         spotifyWasPlayingRef.current = false;
                         const res = useMusicStore.getState().handleTrackEnded();
                         if (res === 'need_related') {
-                            void fetchRelatedAndAdvance();
+                            void fetchRelatedAndAdvance(true);
                         }
                         return;
                     }
                     setPlaying(!state.paused);
+                    if (typeof state.position === 'number') setPositionMs(state.position);
+                    if (typeof state.duration === 'number') setDurationMs(state.duration);
                     const track = state.track_window?.current_track;
                     if (track?.name) {
                         const artist = track.artists?.[0]?.name || '';
@@ -313,9 +360,12 @@ const MusicPlayer: React.FC = () => {
                 },
                 events: {
                     onReady: (e: { target: YouTubePlayer }) => {
-                        e.target.setVolume(volume);
+                        e.target.setVolume(useMusicStore.getState().volume);
                         const data = e.target.getVideoData();
                         setResolvedTitle(data.title || currentTrack.title);
+                        setPositionMs(0);
+                        const dur = e.target.getDuration?.() ?? 0;
+                        setDurationMs(dur > 0 ? dur * 1000 : 0);
                         setPlayerReady(true);
                     },
                     onStateChange: (e: { data: number }) => {
@@ -324,7 +374,7 @@ const MusicPlayer: React.FC = () => {
                         if (e.data === window.YT.PlayerState.ENDED) {
                             const res = useMusicStore.getState().handleTrackEnded();
                             if (res === 'need_related') {
-                                void fetchRelatedAndAdvance();
+                                void fetchRelatedAndAdvance(true);
                             }
                         }
                     },
@@ -343,7 +393,28 @@ const MusicPlayer: React.FC = () => {
             playerRef.current = null;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [currentTrack, setPlayerReady, setPlaying, volume]);
+    }, [currentTrack, setPlayerReady, setPlaying]);
+
+    useEffect(() => {
+        if (!playerReady || !isPlaying || !currentTrack || (currentTrack.provider === 'spotify' && spotifySdkFailed)) {
+            return;
+        }
+        const timer = window.setInterval(() => {
+            if (currentTrack.provider === 'spotify') {
+                void spotifyPlayerRef.current?.getCurrentState?.().then((st) => {
+                    if (!st) return;
+                    if (typeof st.position === 'number') setPositionMs(st.position);
+                    if (typeof st.duration === 'number') setDurationMs(st.duration);
+                });
+                return;
+            }
+            const cur = playerRef.current?.getCurrentTime?.() ?? 0;
+            const dur = playerRef.current?.getDuration?.() ?? 0;
+            if (cur >= 0) setPositionMs(cur * 1000);
+            if (dur > 0) setDurationMs(dur * 1000);
+        }, 1000);
+        return () => window.clearInterval(timer);
+    }, [playerReady, isPlaying, currentTrack, spotifySdkFailed]);
 
     useEffect(() => {
         if (currentTrack?.provider === 'spotify') {
@@ -359,13 +430,14 @@ const MusicPlayer: React.FC = () => {
 
     useEffect(() => {
         if (currentTrack?.provider === 'spotify') {
-            if (spotifyPlayerRef.current && playerReady && !spotifySdkFailed) {
-                void spotifyPlayerRef.current.setVolume(volume / 100);
+            if (spotifyPlayerRef.current && !spotifySdkFailed) {
+                const clamped = Math.max(0, Math.min(1, volume / 100));
+                void spotifyPlayerRef.current.setVolume(clamped).catch(() => {});
             }
             return;
         }
         if (playerRef.current && playerReady) {
-            playerRef.current.setVolume(volume);
+            playerRef.current.setVolume(Math.max(0, Math.min(100, volume)));
         }
     }, [volume, playerReady, currentTrack?.provider, spotifySdkFailed]);
 
@@ -388,7 +460,7 @@ const MusicPlayer: React.FC = () => {
     const handleNext = () => {
         const res = nextTrack(false);
         if (res === 'need_related') {
-            void fetchRelatedAndAdvance();
+            void fetchRelatedAndAdvance(false);
         }
     };
 
@@ -397,8 +469,35 @@ const MusicPlayer: React.FC = () => {
     };
 
     const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        setVolume(Number(e.target.value));
+        const nextVol = Number(e.target.value);
+        if (nextVol > 0) prevVolumeRef.current = nextVol;
+        setVolume(nextVol);
     };
+
+    const handleToggleMute = () => {
+        if (volume > 0) {
+            prevVolumeRef.current = volume;
+            setVolume(0);
+        } else {
+            setVolume(prevVolumeRef.current > 0 ? prevVolumeRef.current : 80);
+        }
+    };
+
+    const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const nextMs = Number(e.target.value);
+        setPositionMs(nextMs);
+        if (currentTrack?.provider === 'spotify') {
+            if (spotifyPlayerRef.current && playerReady && !spotifySdkFailed) {
+                void spotifyPlayerRef.current.seek(nextMs);
+            }
+            return;
+        }
+        if (playerRef.current && playerReady) {
+            playerRef.current.seekTo(nextMs / 1000, true);
+        }
+    };
+
+    const isSpotifyEmbed = currentTrack?.provider === 'spotify' && spotifySdkFailed;
 
     return (
         <>
@@ -454,7 +553,7 @@ const MusicPlayer: React.FC = () => {
                                         </div>
                                     </div>
 
-                                    {currentTrack.provider === 'spotify' && spotifySdkFailed && (
+                                    {isSpotifyEmbed && (
                                         <iframe
                                             title="Spotify Player"
                                             src={`https://open.spotify.com/embed/track/${encodeURIComponent(currentTrack.videoId.replace('spotify:track:', ''))}?utm_source=generator&autoplay=1`}
@@ -467,23 +566,43 @@ const MusicPlayer: React.FC = () => {
                                         />
                                     )}
 
-                                    <div className="flex items-center gap-3 mb-4">
-                                        {(spotifyThumb || currentTrack.thumbnail) && (
-                                            <img
-                                                src={spotifyThumb || currentTrack.thumbnail}
-                                                alt="thumbnail"
-                                                className="w-12 h-12 rounded-lg object-cover"
-                                            />
-                                        )}
-                                        <div className="flex-1 min-w-0">
-                                            <p className="text-xs font-mono text-white font-bold truncate leading-tight">
-                                                {resolvedTitle || currentTrack.title || 'Cargando...'}
-                                            </p>
-                                            <p className="text-[10px] font-mono text-white/40 truncate mt-0.5">
-                                                {currentTrack.channel}
-                                            </p>
+                                    {!isSpotifyEmbed && (
+                                        <div className="flex items-center gap-3 mb-4">
+                                            {(spotifyThumb || currentTrack.thumbnail) && (
+                                                <img
+                                                    src={spotifyThumb || currentTrack.thumbnail}
+                                                    alt="thumbnail"
+                                                    className="w-12 h-12 rounded-lg object-cover"
+                                                />
+                                            )}
+                                            <div className="flex-1 min-w-0">
+                                                <p className="text-xs font-mono text-white font-bold truncate leading-tight">
+                                                    {resolvedTitle || currentTrack.title || 'Cargando...'}
+                                                </p>
+                                                <p className="text-[10px] font-mono text-white/40 truncate mt-0.5">
+                                                    {currentTrack.channel}
+                                                </p>
+                                            </div>
                                         </div>
-                                    </div>
+                                    )}
+
+                                    {durationMs > 0 && !isSpotifyEmbed && (
+                                        <div className="mb-3">
+                                            <input
+                                                type="range"
+                                                min="0"
+                                                max={durationMs}
+                                                value={Math.min(positionMs, durationMs)}
+                                                onChange={handleSeek}
+                                                aria-label="Progreso de reproducción"
+                                                className="w-full h-1 accent-aegis-cyan cursor-pointer"
+                                            />
+                                            <div className="flex justify-between text-[9px] font-mono text-white/35 mt-1">
+                                                <span>{formatTime(positionMs)}</span>
+                                                <span>{formatTime(durationMs)}</span>
+                                            </div>
+                                        </div>
+                                    )}
 
                                     <div className="flex items-center justify-between gap-2 mb-3">
                                         <button
@@ -508,26 +627,28 @@ const MusicPlayer: React.FC = () => {
                                             <SkipBack className="w-4 h-4" />
                                         </button>
 
-                                        <button
-                                            onClick={togglePlay}
-                                            disabled={!playerReady}
-                                            className={`
-                                                w-10 h-10 rounded-full flex items-center justify-center
-                                                transition-all duration-200
-                                                ${playerReady
-                                                    ? 'bg-aegis-cyan text-black hover:scale-105 active:scale-95'
-                                                    : 'bg-white/10 text-white/30 cursor-wait'
-                                                }
-                                            `}
-                                        >
-                                            {!playerReady ? (
-                                                <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                                            ) : isPlaying ? (
-                                                <Pause className="w-4 h-4" />
-                                            ) : (
-                                                <Play className="w-4 h-4 ml-0.5" />
-                                            )}
-                                        </button>
+                                        {!isSpotifyEmbed && (
+                                            <button
+                                                onClick={togglePlay}
+                                                disabled={!playerReady}
+                                                className={`
+                                                    w-10 h-10 rounded-full flex items-center justify-center
+                                                    transition-all duration-200
+                                                    ${playerReady
+                                                        ? 'bg-aegis-cyan text-black hover:scale-105 active:scale-95'
+                                                        : 'bg-white/10 text-white/30 cursor-wait'
+                                                    }
+                                                `}
+                                            >
+                                                {!playerReady ? (
+                                                    <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                                                ) : isPlaying ? (
+                                                    <Pause className="w-4 h-4" />
+                                                ) : (
+                                                    <Play className="w-4 h-4 ml-0.5" />
+                                                )}
+                                            </button>
+                                        )}
 
                                         <button
                                             type="button"
@@ -562,30 +683,35 @@ const MusicPlayer: React.FC = () => {
                                         </button>
                                     </div>
 
-                                    <div className="flex items-center gap-2">
-                                        <button
-                                            onClick={() => setShowVolume(!showVolume)}
-                                            className="text-white/40 hover:text-white transition-colors"
-                                        >
-                                            {volume === 0
-                                                ? <VolumeX className="w-4 h-4" />
-                                                : <Volume2 className="w-4 h-4" />
-                                            }
-                                        </button>
-                                        <input
-                                            type="range"
-                                            min="0"
-                                            max="100"
-                                            value={volume}
-                                            onChange={handleVolumeChange}
-                                            className="flex-1 h-1 accent-aegis-cyan cursor-pointer"
-                                        />
-                                        <span className="text-[9px] font-mono text-white/30 w-6 text-right">
-                                            {volume}
-                                        </span>
-                                    </div>
+                                    {!isSpotifyEmbed && (
+                                        <div className="flex items-center gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={handleToggleMute}
+                                                aria-label={volume === 0 ? 'Activar sonido' : 'Silenciar'}
+                                                className="text-white/40 hover:text-white transition-colors"
+                                            >
+                                                {volume === 0
+                                                    ? <VolumeX className="w-4 h-4" />
+                                                    : <Volume2 className="w-4 h-4" />
+                                                }
+                                            </button>
+                                            <input
+                                                type="range"
+                                                min="0"
+                                                max="100"
+                                                value={volume}
+                                                onChange={handleVolumeChange}
+                                                aria-label="Volumen"
+                                                className="flex-1 h-1 accent-aegis-cyan cursor-pointer"
+                                            />
+                                            <span className="text-[9px] font-mono text-white/30 w-6 text-right">
+                                                {volume}
+                                            </span>
+                                        </div>
+                                    )}
 
-                                    {isPlaying && (
+                                    {isPlaying && !isSpotifyEmbed && (
                                         <div className="mt-3 h-0.5 bg-white/10 rounded-full overflow-hidden">
                                             <motion.div
                                                 className="h-full bg-aegis-cyan rounded-full"

@@ -77,7 +77,7 @@ impl AgentLoopGuardConfig {
                 .unwrap_or(default)
         };
         Self {
-            max_iterations: parse("AEGIS_AGENT_LOOP_MAX_ITERATIONS", 10),
+            max_iterations: parse("AEGIS_AGENT_LOOP_MAX_ITERATIONS", 25),
             repeated_tool_limit: parse("AEGIS_AGENT_REPEATED_TOOL_LIMIT", 3),
             empty_final_reply_limit: parse("AEGIS_AGENT_EMPTY_FINAL_REPLY_LIMIT", 1),
             no_progress_limit: parse("AEGIS_AGENT_NO_PROGRESS_LIMIT", 3),
