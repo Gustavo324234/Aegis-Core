@@ -31,7 +31,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 use tracing::{info, warn};
 
-pub use stats::{ModelOutcomeStat, RouterStats, StickyDecisionStat};
+pub use stats::{
+    KeyInspectorEntry, ModelOutcomeStat, RouterInspectorSnapshot, RouterStats, StickyDecisionStat,
+};
 pub(crate) use url_norm::normalize_chat_api_url;
 use url_norm::provider_default_chat_url;
 pub use url_norm::{bare_model_id, normalize_provider_id};

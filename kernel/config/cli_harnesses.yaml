@@ -1,0 +1,51 @@
+# Declarative local CLI harness adapters for Cognitive Router v3 (CORE-518).
+# All entries are opt-in (`enabled: false`) by default and invoke only
+# documented non-interactive CLI flags without reading private credentials.
+- id: claude
+  display_name: Claude Code CLI
+  binary: claude
+  args:
+    - "-p"
+  enabled: false
+  tasks:
+    - code
+    - planning
+    - analysis
+- id: opencode
+  display_name: OpenCode CLI
+  binary: opencode
+  args:
+    - "run"
+  enabled: false
+  tasks:
+    - code
+    - planning
+    - analysis
+- id: freebuff
+  display_name: Freebuff CLI
+  binary: freebuff
+  args:
+    - "run"
+  enabled: false
+  tasks:
+    - code
+    - planning
+- id: codex
+  display_name: OpenAI Codex CLI
+  binary: codex
+  args:
+    - "exec"
+  enabled: false
+  tasks:
+    - code
+    - planning
+- id: gemini
+  display_name: Gemini CLI
+  binary: gemini
+  args:
+    - "-p"
+  enabled: false
+  tasks:
+    - code
+    - planning
+    - analysis

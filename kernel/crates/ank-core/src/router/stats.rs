@@ -42,6 +42,27 @@ pub struct StickyDecisionStat {
     pub age_secs: u64,
 }
 
+/// Router v3 Phase 5 (`CORE-519`): secrets-free per-account health view.
+#[derive(Debug, serde::Serialize)]
+pub struct KeyInspectorEntry {
+    pub key_id: String,
+    pub provider: String,
+    pub label: Option<String>,
+    pub is_active: bool,
+    pub is_free_tier: bool,
+    pub detected_tier: super::health::AccountTier,
+    pub healthy: bool,
+    pub in_flight: usize,
+}
+
+/// Router v3 Phase 5 (`CORE-519`): payload returned by `/api/router/v3/inspector`.
+#[derive(Debug, serde::Serialize)]
+pub struct RouterInspectorSnapshot {
+    pub keys: Vec<KeyInspectorEntry>,
+    pub cli_harnesses: Vec<crate::chal::drivers::cli_harness::CliHarnessStatus>,
+    pub stats: RouterStats,
+}
+
 impl CognitiveRouter {
     pub fn tracker_ref(&self) -> &Arc<ModelUsageTracker> {
         &self.tracker
@@ -140,6 +161,34 @@ impl CognitiveRouter {
             open_provider_circuits: self.tracker.open_provider_circuits().await,
             open_model_circuits: self.tracker.open_model_circuits().await,
             sticky_decisions,
+        }
+    }
+
+    /// Router v3 Phase 5 (`CORE-519`): secrets-free snapshot combining per-key
+    /// health/tiers, detected local CLI harnesses, and live router telemetry.
+    pub async fn inspector_snapshot(&self, tenant_id: &str) -> RouterInspectorSnapshot {
+        let health_snap = self.health.snapshot().await;
+        let mut raw_keys = self.key_pool.list_global_keys().await;
+        raw_keys.extend(self.key_pool.list_tenant_keys(tenant_id).await);
+
+        let keys = raw_keys
+            .into_iter()
+            .map(|k| KeyInspectorEntry {
+                healthy: k.is_available() && health_snap.is_key_model_healthy(&k.key_id, ""),
+                detected_tier: health_snap.account_tier(&k.key_id),
+                in_flight: health_snap.in_flight(&k.key_id),
+                key_id: k.key_id,
+                provider: k.provider,
+                label: k.label,
+                is_active: k.is_active,
+                is_free_tier: k.is_free_tier,
+            })
+            .collect();
+
+        RouterInspectorSnapshot {
+            keys,
+            cli_harnesses: crate::chal::drivers::cli_harness::detect_installed_harnesses(),
+            stats: self.stats().await,
         }
     }
 

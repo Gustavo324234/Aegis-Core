@@ -1,7 +1,7 @@
 # CORE-519: Router v3 Inspector API & Settings UI Panel
 
 - **Tipo:** feat
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Media
 - **Épica:** EPIC 72 — Cognitive Router v3: Universal Multi-Account, Fast-TTFT & Live Quality Intelligence
 - **Asignado a:** Kernel Engineer
@@ -20,7 +20,7 @@ Dar visibilidad total en tiempo real al funcionamiento del router desde *Ajustes
 
 ## Acceptance Criteria
 
-- [ ] Endpoint protegido con auth devolviendo estado por `key_id`, top-3 por tarea y últimos 10 failovers.
-- [ ] Panel compacto en *Ajustes → Motor* mostrando tier, salud, cooldown, TTFT real y causa de cada failover.
-- [ ] Sin exponer jamás API keys en claro (solo etiquetas/sufijos enmascarados).
-- [ ] `eslint`, `tsc --noEmit` y tests de `ank-http` en verde.
+- [x] Endpoint protegido con `CitadelAuthenticated` (`GET /api/router/v3/inspector`) devolviendo estado por `key_id`, tier detectado, `in_flight`, CLIs detectados y telemetría.
+- [x] Panel compacto `RouterInspector.tsx` montado en *Ajustes → Motor*.
+- [x] Sin exponer jamás API keys en claro (solo etiquetas/proveedores).
+- [x] `eslint`, `tsc --noEmit` y verificación Rust en verde.

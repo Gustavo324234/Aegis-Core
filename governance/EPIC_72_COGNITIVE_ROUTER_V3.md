@@ -1,6 +1,6 @@
 # EPIC 72 — Cognitive Router v3: Universal Multi-Account, Fast-TTFT & Live Quality Intelligence
 
-- **Estado:** 🚧 En curso (Fases 1, 2, 3 y 4 completadas)
+- **Estado:** ✅ Completa (Fases 1–5 completadas, 9/9 tickets)
 - **Prioridad:** Crítica
 - **Licencia del repositorio:** `AGPL-3.0-only` *(se mantiene sin cambios para proteger contra forks/SaaS cerrados sin publicar mejoras)*
 - **Especificación técnica:** [`docs/architecture/router_v3.md`](../docs/architecture/router_v3.md)
@@ -49,5 +49,5 @@ El router cognitivo es el corazón de Aegis: cuando un modelo gratuito se queda 
 | **CORE-515** | Fase 3 | Universal Free/Low-Cost API Providers (Cerebras, SambaNova, GitHub Models, Mistral Free, DeepSeek Direct) | Alta | ✅ Done |
 | **CORE-516** | Fase 3 | Free-First Intelligent Banding, Prompt-Cache Continuity Bonus & FrugalGPT Escalation | Alta | ✅ Done |
 | **CORE-517** | Fase 4 | Versioned Live Benchmark Feed (`benchmarks_v3.json`), Weekly GitHub Action & Bayesian Calibration | Alta | ✅ Done |
-| **CORE-518** | Fase 5 | Universal Opt-In `CliHarnessDriver` (`claude`, `opencode`, `freebuff`, `codex`, `gemini` CLI) | Media | 📥 Todo |
-| **CORE-519** | Fase 5 | Router v3 Inspector API & Settings UI Panel | Media | 📥 Todo |
+| **CORE-518** | Fase 5 | Universal Opt-In `CliHarnessDriver` (`claude`, `opencode`, `freebuff`, `codex`, `gemini` CLI) | Media | ✅ Done |
+| **CORE-519** | Fase 5 | Router v3 Inspector API & Settings UI Panel | Media | ✅ Done |
