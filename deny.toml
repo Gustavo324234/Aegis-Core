@@ -61,6 +61,11 @@ ignore = [
     "RUSTSEC-2026-0429",
     "RUSTSEC-2026-0545",
     "RUSTSEC-2026-0548",
+
+    # --- git2 0.21.0: unreachable DiffBinaryFile::data() UB ---
+    # Neither ank-core nor any workspace crate calls DiffBinaryFile::data(), and
+    # git2 = '^0.21' currently precludes updating until an upstream release lands.
+    "RUSTSEC-2026-0706",
 ]
 
 [bans]
