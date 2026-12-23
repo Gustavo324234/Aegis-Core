@@ -301,6 +301,9 @@ impl CognitiveHAL {
                                             || lc.contains("tpm")
                                             || lc.contains("límite")
                                             || lc.contains("temporar")
+                                            || lc.contains("stream interrupted")
+                                            || lc.contains("error decoding response body")
+                                            || lc.contains("ttft headers timeout")
                                     }
                             );
                             if is_transient {

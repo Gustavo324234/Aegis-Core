@@ -63,6 +63,8 @@ pub fn router() -> Router<AppState> {
         .route("/stats", get(router_stats))
         .route("/v3/inspector", get(router_v3_inspector))
         .route("/v3/harnesses/:id/install", post(install_cli_harness_route))
+        .route("/v3/harnesses/:id/login", post(login_cli_harness_route))
+        .route("/v3/harnesses/:id/toggle", put(toggle_cli_harness_route))
         .route(
             "/inference-mode",
             get(get_inference_mode).put(set_inference_mode),
@@ -869,6 +871,43 @@ async fn install_cli_harness_route(
             }
         })?;
     Ok(Json(result))
+}
+
+#[derive(Deserialize)]
+pub struct ToggleHarnessRequest {
+    pub enabled: bool,
+}
+
+#[derive(Serialize)]
+pub struct ToggleHarnessResponse {
+    pub id: String,
+    pub enabled: bool,
+}
+
+async fn login_cli_harness_route(
+    Path(id): Path<String>,
+    _auth: CitadelAuthenticated,
+) -> Result<Json<ank_core::chal::drivers::cli_harness::CliHarnessLoginResult>, AegisHttpError> {
+    let result = ank_core::chal::drivers::cli_harness::start_cli_harness_login(&id)
+        .await
+        .map_err(|msg| {
+            if msg.starts_with("Unknown CLI harness") || msg.contains("is not installed") {
+                AegisHttpError::BadRequest(msg)
+            } else {
+                AegisHttpError::Internal(anyhow::anyhow!(msg))
+            }
+        })?;
+    Ok(Json(result))
+}
+
+async fn toggle_cli_harness_route(
+    Path(id): Path<String>,
+    _auth: CitadelAuthenticated,
+    Json(req): Json<ToggleHarnessRequest>,
+) -> Result<Json<ToggleHarnessResponse>, AegisHttpError> {
+    let enabled = ank_core::chal::drivers::cli_harness::set_harness_enabled(&id, req.enabled)
+        .map_err(AegisHttpError::BadRequest)?;
+    Ok(Json(ToggleHarnessResponse { id, enabled }))
 }
 
 #[derive(Deserialize, ToSchema)]

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, Download, Loader2, RefreshCw, Terminal } from 'lucide-react';
+import { Activity, Download, ExternalLink, Loader2, LogIn, Power, RefreshCw, Terminal } from 'lucide-react';
 
 interface KeyInspectorEntry {
     key_id: string;
@@ -49,11 +49,24 @@ const tierBadge = (entry: KeyInspectorEntry): { label: string; className: string
     return { label: 'Auto', className: 'bg-white/10 text-white/60 border-white/20' };
 };
 
+interface CliHarnessLoginResult {
+    id: string;
+    binary: string;
+    auth_url?: string | null;
+    device_code?: string | null;
+    message: string;
+    output: string;
+}
+
 export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sessionKey }) => {
     const [data, setData] = useState<RouterInspectorSnapshot | null>(null);
     const [loading, setLoading] = useState(false);
+    const [showAccounts, setShowAccounts] = useState(false);
     const [installingId, setInstallingId] = useState<string | null>(null);
     const [installingAll, setInstallingAll] = useState(false);
+    const [loggingInId, setLoggingInId] = useState<string | null>(null);
+    const [togglingId, setTogglingId] = useState<string | null>(null);
+    const [loginResult, setLoginResult] = useState<CliHarnessLoginResult | null>(null);
     const [installMessage, setInstallMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
     const load = async () => {
@@ -124,6 +137,65 @@ export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sess
         }
     };
 
+    const toggleHarness = async (harness: CliHarnessStatus) => {
+        if (!tenantId || !sessionKey || togglingId) return;
+        setTogglingId(harness.id);
+        setInstallMessage(null);
+        try {
+            const res = await fetch(`/api/router/v3/harnesses/${encodeURIComponent(harness.id)}/toggle`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-citadel-tenant': tenantId,
+                    'x-citadel-key': sessionKey,
+                },
+                body: JSON.stringify({ enabled: !harness.enabled }),
+            });
+            if (!res.ok) {
+                setInstallMessage({ type: 'err', text: `No se pudo cambiar el estado de ${harness.binary}.` });
+                return;
+            }
+            await load();
+        } catch {
+            setInstallMessage({ type: 'err', text: `Error de red al cambiar ${harness.binary}.` });
+        } finally {
+            setTogglingId(null);
+        }
+    };
+
+    const connectHarness = async (harness: CliHarnessStatus) => {
+        if (!tenantId || !sessionKey || loggingInId) return;
+        setLoggingInId(harness.id);
+        setLoginResult(null);
+        setInstallMessage(null);
+        try {
+            const res = await fetch(`/api/router/v3/harnesses/${encodeURIComponent(harness.id)}/login`, {
+                method: 'POST',
+                headers: {
+                    'x-citadel-tenant': tenantId,
+                    'x-citadel-key': sessionKey,
+                },
+            });
+            if (!res.ok) {
+                let errText = `Error HTTP ${res.status}`;
+                try {
+                    const errBody = (await res.json()) as { error?: string; message?: string };
+                    errText = errBody.error || errBody.message || errText;
+                } catch {
+                    // ignore non-json error body
+                }
+                setInstallMessage({ type: 'err', text: `No se pudo iniciar sesión en ${harness.binary}: ${errText}` });
+                return;
+            }
+            const result = (await res.json()) as CliHarnessLoginResult;
+            setLoginResult(result);
+        } catch {
+            setInstallMessage({ type: 'err', text: `Error de red al conectar ${harness.binary}.` });
+        } finally {
+            setLoggingInId(null);
+        }
+    };
+
     const installMissing = async () => {
         if (!data || installingAll || installingId) return;
         const missing = data.cli_harnesses.filter((h) => !h.installed);
@@ -184,12 +256,33 @@ export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sess
             {data && (
                 <>
                     <div className="space-y-1.5">
-                        <p className="text-[10px] font-mono uppercase tracking-wider text-white/40">
-                            Cuentas ({data.keys.length})
-                        </p>
-                        {data.keys.length === 0 ? (
-                            <p className="text-[11px] text-white/40 font-mono">Sin API keys configuradas.</p>
-                        ) : (
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-black/30 border border-white/5 text-[11px] font-mono">
+                            <span className="text-white/75">
+                                {data.keys.length} cuenta{data.keys.length === 1 ? '' : 's'} ·{' '}
+                                <span className="text-emerald-300">
+                                    {data.keys.filter((k) => k.healthy).length} saludable
+                                    {data.keys.filter((k) => k.healthy).length === 1 ? '' : 's'}
+                                </span>
+                                {data.keys.some((k) => !k.healthy) && (
+                                    <>
+                                        {' · '}
+                                        <span className="text-rose-300">
+                                            {data.keys.filter((k) => !k.healthy).length} en cooldown
+                                        </span>
+                                    </>
+                                )}
+                            </span>
+                            {data.keys.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => setShowAccounts((prev) => !prev)}
+                                    className="text-[10px] text-aegis-cyan hover:text-white transition"
+                                >
+                                    {showAccounts ? 'Ocultar' : 'Ver detalle'}
+                                </button>
+                            )}
+                        </div>
+                        {showAccounts && data.keys.length > 0 && (
                             <div className="space-y-1 max-h-48 overflow-y-auto pr-1">
                                 {data.keys.map((k) => {
                                     const badge = tierBadge(k);
@@ -248,13 +341,55 @@ export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sess
                         <div className="flex flex-wrap gap-1.5">
                             {data.cli_harnesses.map((h) => {
                                 if (h.installed) {
+                                    const toggling = togglingId === h.id;
+                                    const loggingIn = loggingInId === h.id;
                                     return (
-                                        <span
+                                        <div
                                             key={h.id}
-                                            className="px-2 py-0.5 rounded border text-[10px] font-mono bg-emerald-500/10 text-emerald-300 border-emerald-500/30"
+                                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-mono ${
+                                                h.enabled
+                                                    ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/35'
+                                                    : 'bg-white/5 text-white/75 border-white/15'
+                                            }`}
                                         >
-                                            {h.binary}: instalado
-                                        </span>
+                                            <span>{h.binary}</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => void toggleHarness(h)}
+                                                disabled={toggling || loggingIn}
+                                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[9px] transition disabled:opacity-40 ${
+                                                    h.enabled
+                                                        ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30'
+                                                        : 'bg-white/5 border-white/15 text-aegis-cyan hover:bg-aegis-cyan/15 hover:border-aegis-cyan/40'
+                                                }`}
+                                                title={
+                                                    h.enabled
+                                                        ? `Desactivar ${h.binary} para subagentes`
+                                                        : `Activar ${h.binary} para ejecutar subagentes`
+                                                }
+                                            >
+                                                {toggling ? (
+                                                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                                ) : (
+                                                    <Power className="w-2.5 h-2.5" />
+                                                )}
+                                                {h.enabled ? 'Activo' : 'Activar'}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => void connectHarness(h)}
+                                                disabled={loggingIn || toggling}
+                                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-white/15 bg-black/30 text-white/75 hover:text-white hover:border-aegis-cyan/40 text-[9px] transition disabled:opacity-40"
+                                                title={`Conectar cuenta de ${h.display_name}`}
+                                            >
+                                                {loggingIn ? (
+                                                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                                ) : (
+                                                    <LogIn className="w-2.5 h-2.5" />
+                                                )}
+                                                Conectar cuenta
+                                            </button>
+                                        </div>
                                     );
                                 }
                                 const busy = installingId === h.id;
@@ -291,6 +426,27 @@ export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sess
                             >
                                 {installMessage.text}
                             </p>
+                        )}
+                        {loginResult && (
+                            <div className="p-2.5 rounded-lg border border-aegis-cyan/30 bg-aegis-cyan/10 space-y-1.5 text-[10px] font-mono">
+                                <p className="text-white/90">{loginResult.message}</p>
+                                {loginResult.device_code && (
+                                    <p className="text-amber-300">
+                                        Código: <span className="font-bold select-all">{loginResult.device_code}</span>
+                                    </p>
+                                )}
+                                {loginResult.auth_url && (
+                                    <a
+                                        href={loginResult.auth_url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-aegis-cyan/50 bg-aegis-cyan/20 text-aegis-cyan hover:bg-aegis-cyan/30 transition"
+                                    >
+                                        Abrir enlace de autenticación
+                                        <ExternalLink className="w-3 h-3" />
+                                    </a>
+                                )}
+                            </div>
                         )}
                     </div>
                 </>

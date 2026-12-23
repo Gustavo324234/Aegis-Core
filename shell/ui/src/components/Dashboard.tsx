@@ -343,11 +343,6 @@ const Dashboard: React.FC = () => {
     const [editingFactCategory, setEditingFactCategory] = useState('general');
     const [savingFact, setSavingFact] = useState(false);
 
-    // Antigravity Bridge state (kept inside Advanced tab)
-    const [agyInstruction, setAgyInstruction] = useState('');
-    const [agySending, setAgySending] = useState(false);
-    const [agyFeedback, setAgyFeedback] = useState<string | null>(null);
-
     const fetchWorkspaceOverview = useCallback(async () => {
         if (!tenantId || !sessionKey) return;
         setLoadingSummary(true);
@@ -465,34 +460,6 @@ const Dashboard: React.FC = () => {
             headers: { 'x-citadel-tenant': tenantId, 'x-citadel-key': sessionKey },
         });
         if (res.ok) await fetchWorkspaceOverview();
-    };
-
-    const handleSendToAntigravity = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!agyInstruction.trim() || agySending) return;
-        setAgySending(true);
-        setAgyFeedback(null);
-        try {
-            const res = await fetch('/api/antigravity/ide/outbox', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'x-citadel-tenant': tenantId || 'default',
-                    'x-citadel-key': sessionKey || '',
-                },
-                body: JSON.stringify({ instruction: agyInstruction.trim(), dispatch_sdk: true }),
-            });
-            if (res.ok) {
-                setAgyInstruction('');
-                setAgyFeedback('Enviado a Google Antigravity (SDK + IDE).');
-            } else {
-                setAgyFeedback('No se pudo enviar la instrucción a Antigravity.');
-            }
-        } catch {
-            setAgyFeedback('Error de red al contactar Antigravity Bridge.');
-        } finally {
-            setAgySending(false);
-        }
     };
 
     const totalAmount = summary?.ledger?.total ?? 0;
@@ -1002,32 +969,6 @@ const Dashboard: React.FC = () => {
                             {advancedSubTab === 'agents' ? (
                                 <div className="space-y-6">
                                     <ApiCostWidget lastRoutingInfo={lastRoutingInfo} />
-
-                                    {/* Antigravity Bridge moved here out of main assistant drawer */}
-                                    <div className="glass p-5 rounded-2xl border border-aegis-cyan/20 space-y-3">
-                                        <div className="flex items-center justify-between">
-                                            <span className="text-xs font-mono font-bold uppercase tracking-wider text-aegis-cyan">
-                                                ⚡ Puente Google Antigravity (SDK + IDE Hook)
-                                            </span>
-                                        </div>
-                                        <form onSubmit={handleSendToAntigravity} className="flex flex-col sm:flex-row gap-2">
-                                            <input
-                                                type="text"
-                                                value={agyInstruction}
-                                                onChange={(e) => setAgyInstruction(e.target.value)}
-                                                placeholder="Enviar instrucción directa al agente del IDE..."
-                                                className="flex-1 bg-black/50 border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-aegis-cyan/60"
-                                            />
-                                            <button
-                                                type="submit"
-                                                disabled={agySending || !agyInstruction.trim()}
-                                                className="px-4 py-2 rounded-xl bg-aegis-cyan/20 border border-aegis-cyan/40 text-xs font-mono font-bold text-aegis-cyan hover:bg-aegis-cyan/30 disabled:opacity-40"
-                                            >
-                                                {agySending ? 'Enviando...' : 'Enviar'}
-                                            </button>
-                                        </form>
-                                        {agyFeedback && <p className="text-xs font-mono text-emerald-300">{agyFeedback}</p>}
-                                    </div>
 
                                     <Suspense fallback={null}>
                                         <WidgetErrorBoundary name="DynamicModulePanel">

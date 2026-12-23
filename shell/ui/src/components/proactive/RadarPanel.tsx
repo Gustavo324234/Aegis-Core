@@ -39,6 +39,8 @@ export const RadarPanel: React.FC<RadarPanelProps> = ({ compact = false }) => {
     );
     const [data, setData] = useState<RadarResponse | null>(null);
     const [loading, setLoading] = useState(true);
+    const [scanning, setScanning] = useState(false);
+    const [scanInfo, setScanInfo] = useState<string | null>(null);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
     const [expanded, setExpanded] = useState(!compact);
 
@@ -103,6 +105,37 @@ export const RadarPanel: React.FC<RadarPanelProps> = ({ compact = false }) => {
     const showInitialLoading = loading && !data;
     const showSections = !showInitialLoading && !(errorMsg && !data);
 
+    const handleScanNow = async () => {
+        if (!tenantId || !sessionKey || scanning) return;
+        setScanning(true);
+        setScanInfo(null);
+        setErrorMsg(null);
+        try {
+            const res = await fetch('/api/personal/proactive/scan', {
+                method: 'POST',
+                headers: {
+                    'x-citadel-tenant': tenantId,
+                    'x-citadel-key': sessionKey,
+                },
+            });
+            if (!res.ok) {
+                throw new Error(`HTTP ${res.status}`);
+            }
+            const payload = (await res.json()) as {
+                signals_scanned?: number;
+                opportunities_created?: number;
+            };
+            const sig = payload.signals_scanned ?? 0;
+            const opp = payload.opportunities_created ?? 0;
+            setScanInfo(`Escaneado: ${sig} señales · ${opp} oportunidades`);
+            await load();
+        } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : 'Error');
+        } finally {
+            setScanning(false);
+        }
+    };
+
     const handleResolved = (proposalId?: number | null) => {
         if (typeof proposalId === 'number') removeProactiveCard(proposalId);
         void load();
@@ -149,6 +182,25 @@ export const RadarPanel: React.FC<RadarPanelProps> = ({ compact = false }) => {
                     )}
                 </button>
                 <div className="flex items-center gap-1.5 shrink-0">
+                    {scanInfo && (
+                        <span className="text-[10px] font-mono text-aegis-cyan/80 hidden sm:inline">
+                            {scanInfo}
+                        </span>
+                    )}
+                    <button
+                        type="button"
+                        onClick={() => void handleScanNow()}
+                        disabled={scanning || loading}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-aegis-cyan/30 bg-aegis-cyan/10 text-[10px] font-mono text-aegis-cyan hover:bg-aegis-cyan/20 disabled:opacity-50"
+                        title="Escanear señales locales ahora"
+                    >
+                        {scanning ? (
+                            <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                        ) : (
+                            <Radar className="w-3 h-3" aria-hidden="true" />
+                        )}
+                        Escanear ahora
+                    </button>
                     <button
                         type="button"
                         onClick={() => void load()}

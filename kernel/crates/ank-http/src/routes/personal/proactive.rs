@@ -316,3 +316,30 @@ pub(super) async fn dismiss_proactive_card(
 
     Ok(Json(json!({ "success": true, "proposal": resolved })))
 }
+
+/// QA-V3-11: Manual immediate scan trigger for the Radar de Aegis.
+pub(super) async fn scan_proactive_radar(
+    State(_state): State<AppState>,
+    auth: CitadelAuthenticated,
+) -> Result<Json<Value>, AegisHttpError> {
+    let cfg = ank_core::chronos::anticipatory::AnticipatoryConfig::default();
+    let inflight = ank_core::chronos::anticipatory::SingleFlight::default();
+    let summary = ank_core::chronos::anticipatory::run_anticipatory_cycle(
+        &auth.tenant_id,
+        &auth.session_key_hash,
+        0,
+        chrono::Utc::now(),
+        &cfg,
+        &inflight,
+        None,
+        None,
+    )
+    .await
+    .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("Radar scan failed: {}", e)))?;
+
+    Ok(Json(json!({
+        "signals_scanned": summary.signals_scanned,
+        "opportunities_created": summary.opportunities_created,
+        "open_loop_signals": summary.open_loop_signals,
+    })))
+}

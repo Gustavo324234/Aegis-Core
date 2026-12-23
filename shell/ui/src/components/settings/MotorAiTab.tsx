@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Cpu, Globe, Loader2, Shield, Server, Zap, Box, Terminal, Activity, Info, ChevronDown, ChevronUp, Cloud } from 'lucide-react';
+import { Cpu, Globe, Loader2, Shield, Server, Zap, Box, Terminal, Activity, Info, Cloud, ChevronDown, ChevronUp } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore } from '../../store/useAegisStore';
 import { useTranslation } from '../../i18n';
@@ -20,15 +20,7 @@ export const MotorAiTab: React.FC<{ tenantId: string; sessionKey: string; openCo
     );
 
     const [globalProviders, setGlobalProviders] = useState<GlobalProviderEntry[]>([]);
-    const [agyStatus, setAgyStatus] = useState<{
-        sdk_installed: boolean;
-        version: string;
-        mode: string;
-        use_antigravity_sdk: boolean;
-        pending_outbox_count: number;
-    } | null>(null);
-    const [isTogglingAgy, setIsTogglingAgy] = useState(false);
-    const [showAdvancedAgy, setShowAdvancedAgy] = useState(false);
+    const [showGlobalKeys, setShowGlobalKeys] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
 
     const getHeaders = useCallback(() => ({
@@ -40,17 +32,10 @@ export const MotorAiTab: React.FC<{ tenantId: string; sessionKey: string; openCo
     useEffect(() => {
         const fetchMotorData = async () => {
             try {
-                const [provRes, agyRes] = await Promise.all([
-                    fetch('/api/router/keys/global', { headers: getHeaders() }),
-                    fetch('/api/antigravity/status', { headers: getHeaders() }),
-                ]);
+                const provRes = await fetch('/api/router/keys/global', { headers: getHeaders() });
                 if (provRes.ok) {
                     const data = await provRes.json();
                     setGlobalProviders(data.keys || []);
-                }
-                if (agyRes.ok) {
-                    const agyData = await agyRes.json();
-                    setAgyStatus(agyData);
                 }
             } catch (err) {
                 console.error('Fetch motor data error:', err);
@@ -60,26 +45,6 @@ export const MotorAiTab: React.FC<{ tenantId: string; sessionKey: string; openCo
         };
         fetchMotorData();
     }, [getHeaders]);
-
-    const handleToggleAgySdk = async () => {
-        if (!agyStatus || isTogglingAgy) return;
-        const nextVal = !agyStatus.use_antigravity_sdk;
-        setIsTogglingAgy(true);
-        try {
-            const res = await fetch('/api/antigravity/config', {
-                method: 'POST',
-                headers: getHeaders(),
-                body: JSON.stringify({ use_antigravity_sdk: nextVal }),
-            });
-            if (res.ok) {
-                setAgyStatus((prev) => (prev ? { ...prev, use_antigravity_sdk: nextVal } : prev));
-            }
-        } catch (err) {
-            console.error('Toggle Antigravity SDK error:', err);
-        } finally {
-            setIsTogglingAgy(false);
-        }
-    };
 
     if (isLoading) {
         return (
@@ -143,9 +108,38 @@ export const MotorAiTab: React.FC<{ tenantId: string; sessionKey: string; openCo
                 />
             </div>
 
-            {/* Global Providers Section — owner/admin can manage them directly */}
+            {/* Global Providers Section — collapsed by default for single-user setups */}
             {(isOwner || isAdmin) ? (
-                <GlobalKeyManager tenantId={tenantId} sessionKey={sessionKey} />
+                <div className="rounded-xl border border-white/10 bg-white/[0.02] overflow-hidden">
+                    <button
+                        type="button"
+                        onClick={() => setShowGlobalKeys((v) => !v)}
+                        aria-expanded={showGlobalKeys}
+                        className="w-full p-4 flex items-center justify-between text-left hover:bg-white/[0.03] transition-colors"
+                    >
+                        <div className="flex items-center gap-2.5">
+                            <Shield className="w-4 h-4 text-aegis-cyan/80" />
+                            <div>
+                                <div className="text-xs font-mono font-bold uppercase tracking-wider text-white/80">
+                                    Keys Globales / Compartidas (Multi-Usuario / .env)
+                                </div>
+                                <div className="text-[10px] font-mono text-white/40 mt-0.5">
+                                    {globalProviders.length} key{globalProviders.length === 1 ? '' : 's'} compartida{globalProviders.length === 1 ? '' : 's'} — solo necesario si usás cuentas secundarias
+                                </div>
+                            </div>
+                        </div>
+                        {showGlobalKeys ? (
+                            <ChevronUp className="w-4 h-4 text-white/40 shrink-0" />
+                        ) : (
+                            <ChevronDown className="w-4 h-4 text-white/40 shrink-0" />
+                        )}
+                    </button>
+                    {showGlobalKeys && (
+                        <div className="p-4 pt-2 border-t border-white/5">
+                            <GlobalKeyManager tenantId={tenantId} sessionKey={sessionKey} />
+                        </div>
+                    )}
+                </div>
             ) : (
             <div className="space-y-4">
                 <div>
@@ -202,60 +196,6 @@ export const MotorAiTab: React.FC<{ tenantId: string; sessionKey: string; openCo
                 </div>
             </div>
             )}
-
-            {/* Advanced collapsible Antigravity SDK integration */}
-            <div className="rounded-xl border border-white/10 bg-white/[0.02] overflow-hidden">
-                <button
-                    type="button"
-                    onClick={() => setShowAdvancedAgy((v) => !v)}
-                    aria-expanded={showAdvancedAgy}
-                    aria-controls="advanced-agy-panel"
-                    className="w-full p-4 flex items-center justify-between text-left hover:bg-white/[0.03] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-aegis-cyan"
-                >
-                    <div className="flex items-center gap-2.5">
-                        <Zap className="w-4 h-4 text-aegis-purple" />
-                        <div>
-                            <div className="text-xs font-mono font-bold uppercase tracking-wider text-white/80">
-                                Integración avanzada: Google Antigravity SDK
-                            </div>
-                            <div className="text-[11px] text-white/40">
-                                {agyStatus?.use_antigravity_sdk ? 'Activo para subagentes complejos' : 'Opcional para delegar tareas a tu IDE'}
-                            </div>
-                        </div>
-                    </div>
-                    {showAdvancedAgy ? <ChevronUp className="w-4 h-4 text-white/40" /> : <ChevronDown className="w-4 h-4 text-white/40" />}
-                </button>
-                {showAdvancedAgy && (
-                    <div id="advanced-agy-panel" className="p-4 pt-2 border-t border-white/5 flex items-start justify-between gap-4">
-                        <div className="space-y-1">
-                            {agyStatus?.sdk_installed ? (
-                                <span className="inline-block px-2 py-0.5 rounded-full text-[9px] font-mono bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
-                                    SDK v{agyStatus.version} Detectado
-                                </span>
-                            ) : (
-                                <span className="inline-block px-2 py-0.5 rounded-full text-[9px] font-mono bg-amber-500/15 border border-amber-500/30 text-amber-300">
-                                    No detectado
-                                </span>
-                            )}
-                            <p className="text-[11px] text-white/60 leading-relaxed">
-                                Delega proyectos y subagentes a <span className="text-aegis-cyan font-mono">google-antigravity</span> en lugar de consumir tokens del chat.
-                            </p>
-                        </div>
-                        <button
-                            type="button"
-                            onClick={handleToggleAgySdk}
-                            disabled={isTogglingAgy}
-                            className={`px-3.5 py-2 rounded-xl border text-xs font-mono font-bold uppercase tracking-wider transition-all shrink-0 ${
-                                agyStatus?.use_antigravity_sdk
-                                    ? 'bg-aegis-cyan/20 border-aegis-cyan text-aegis-cyan'
-                                    : 'bg-white/5 border-white/15 text-white/50 hover:text-white'
-                            }`}
-                        >
-                            {agyStatus?.use_antigravity_sdk ? '⚡ Activo' : 'Desactivado'}
-                        </button>
-                    </div>
-                )}
-            </div>
         </div>
     );
 };

@@ -118,3 +118,20 @@ export const PROVIDER_PRESETS = {
 } as const;
 
 export type ProviderType = keyof typeof PROVIDER_PRESETS;
+
+export const PROVIDER_SHORT_LABELS: Record<ProviderType, string> = {
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  groq: "Groq",
+  deepseek: "DeepSeek",
+  grok: "Grok",
+  openrouter: "OpenRouter",
+  ollama: "Ollama",
+  ollama_cloud: "Ollama Cloud",
+  gemini: "Gemini",
+  cerebras: "Cerebras",
+  sambanova: "SambaNova",
+  github_models: "GitHub",
+  mistral: "Mistral",
+  custom: "Custom",
+};

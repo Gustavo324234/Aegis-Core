@@ -9,7 +9,10 @@ use crate::chal::{
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::{OnceLock, RwLock};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
@@ -22,6 +25,8 @@ pub struct CliHarnessSpec {
     pub binary: String,
     #[serde(default)]
     pub install_package: Option<String>,
+    #[serde(default)]
+    pub login_args: Vec<String>,
     #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
@@ -48,6 +53,91 @@ pub struct CliHarnessInstallResult {
     pub package: String,
     pub installed: bool,
     pub output: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CliHarnessLoginResult {
+    pub id: String,
+    pub binary: String,
+    pub auth_url: Option<String>,
+    pub device_code: Option<String>,
+    pub message: String,
+    pub output: String,
+}
+
+fn enabled_store_path() -> PathBuf {
+    let base = std::env::var("AEGIS_DATA_DIR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("cli_harnesses_enabled.json")
+}
+
+fn enabled_cache() -> &'static RwLock<HashSet<String>> {
+    static CACHE: OnceLock<RwLock<HashSet<String>>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        let loaded = std::fs::read_to_string(enabled_store_path())
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+            .map(|list| list.into_iter().collect::<HashSet<_>>())
+            .unwrap_or_default();
+        RwLock::new(loaded)
+    })
+}
+
+pub fn is_harness_enabled(id: &str) -> bool {
+    enabled_cache()
+        .read()
+        .map(|set| set.contains(id))
+        .unwrap_or(false)
+}
+
+pub fn set_harness_enabled(id: &str, enabled: bool) -> Result<bool, String> {
+    let valid = load_bundled_harness_specs().iter().any(|s| s.id == id);
+    if !valid {
+        return Err(format!("Unknown CLI harness id: {id}"));
+    }
+    let snapshot: Vec<String> = {
+        let mut guard = enabled_cache()
+            .write()
+            .map_err(|_| "CLI harness state lock poisoned".to_string())?;
+        if enabled {
+            guard.insert(id.to_string());
+        } else {
+            guard.remove(id);
+        }
+        let mut v: Vec<String> = guard.iter().cloned().collect();
+        v.sort();
+        v
+    };
+    let path = enabled_store_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let json = serde_json::to_string_pretty(&snapshot)
+        .map_err(|e| format!("Failed to serialize harness state: {e}"))?;
+    std::fs::write(&path, json).map_err(|e| format!("Failed to persist harness state: {e}"))?;
+    Ok(enabled)
+}
+
+fn task_tag(task: crate::pcb::TaskType) -> &'static str {
+    match task {
+        crate::pcb::TaskType::Code => "code",
+        crate::pcb::TaskType::Analysis => "analysis",
+        crate::pcb::TaskType::Planning => "planning",
+        _ => "chat",
+    }
+}
+
+/// Returns the first user-enabled, installed CLI harness matching `task`.
+pub fn pick_enabled_harness_for_task(task: crate::pcb::TaskType) -> Option<CliHarnessSpec> {
+    let tag = task_tag(task);
+    load_bundled_harness_specs().into_iter().find(|spec| {
+        is_harness_enabled(&spec.id)
+            && is_binary_in_path(&spec.binary)
+            && (spec.tasks.is_empty() || spec.tasks.iter().any(|t| t == tag))
+    })
 }
 
 /// Loads the bundled declarative CLI harness definitions cleanly (panic-free).
@@ -95,14 +185,170 @@ pub fn detect_installed_harnesses() -> Vec<CliHarnessStatus> {
         .into_iter()
         .map(|spec| CliHarnessStatus {
             installed: is_binary_in_path(&spec.binary),
+            enabled: is_harness_enabled(&spec.id),
             id: spec.id,
             display_name: spec.display_name,
             binary: spec.binary,
             install_package: spec.install_package,
-            enabled: spec.enabled,
             tasks: spec.tasks,
         })
         .collect()
+}
+
+/// Extracts the first `https://` URL and optional device code (`XXXX-XXXX`) from CLI output.
+pub fn extract_auth_url_and_code(text: &str) -> (Option<String>, Option<String>) {
+    let auth_url = text.split_whitespace().find_map(|token| {
+        let trimmed = token
+            .trim_matches(|c: char| matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | ',' | ';'));
+        if trimmed.starts_with("https://") && trimmed.len() > 10 {
+            Some(trimmed.to_string())
+        } else {
+            None
+        }
+    });
+    let device_code = text.split_whitespace().find_map(|token| {
+        let trimmed = token.trim_matches(|c: char| {
+            matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | ',' | ';' | ':' | '.')
+        });
+        let bytes = trimmed.as_bytes();
+        if bytes.len() == 9
+            && bytes[4] == b'-'
+            && bytes[..4]
+                .iter()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            && bytes[5..]
+                .iter()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        {
+            Some(trimmed.to_string())
+        } else {
+            None
+        }
+    });
+    (auth_url, device_code)
+}
+
+#[cfg(windows)]
+fn resolves_to_batch_shim(binary: &str) -> bool {
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+    for dir in std::env::split_paths(&path_var) {
+        if dir.join(format!("{binary}.cmd")).is_file()
+            || dir.join(format!("{binary}.bat")).is_file()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Starts the official login command for an allow-listed installed CLI harness,
+/// captures any OAuth URL / device code emitted within ~6s, and leaves the
+/// process alive in the background for up to 180s while the user finishes login.
+pub async fn start_cli_harness_login(id: &str) -> Result<CliHarnessLoginResult, String> {
+    let spec = load_bundled_harness_specs()
+        .into_iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| format!("Unknown CLI harness id: {id}"))?;
+
+    if !is_binary_in_path(&spec.binary) {
+        return Err(format!("CLI harness '{}' is not installed", spec.binary));
+    }
+
+    #[cfg(windows)]
+    let mut cmd = if resolves_to_batch_shim(&spec.binary) {
+        let mut c = Command::new("cmd");
+        c.arg("/C").arg(&spec.binary).args(&spec.login_args);
+        c
+    } else {
+        let mut c = Command::new(&spec.binary);
+        c.args(&spec.login_args);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let mut c = Command::new(&spec.binary);
+        c.args(&spec.login_args);
+        c
+    };
+
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to spawn '{}' login: {e}", spec.binary))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+
+    if let Some(out) = stdout {
+        let tx_out = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(out).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = tx_out.send(line);
+            }
+        });
+    }
+    if let Some(err) = stderr {
+        let tx_err = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(err).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = tx_err.send(line);
+            }
+        });
+    }
+    drop(tx);
+
+    let mut collected = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(6);
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, rx.recv()).await {
+            Ok(Some(line)) => {
+                collected.push_str(&line);
+                collected.push('\n');
+                let (url, _) = extract_auth_url_and_code(&collected);
+                if url.is_some() {
+                    break;
+                }
+            }
+            Ok(None) | Err(_) => break,
+        }
+    }
+
+    // Keep the login process alive for up to 3 minutes so the browser callback completes.
+    tokio::spawn(async move {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(180), child.wait()).await;
+        let _ = child.kill().await;
+    });
+
+    let (auth_url, device_code) = extract_auth_url_and_code(&collected);
+    let message = if auth_url.is_some() {
+        format!(
+            "Abrí el enlace para iniciar sesión en {}.",
+            spec.display_name
+        )
+    } else {
+        format!(
+            "Proceso de login iniciado para {}. Si se abrió tu navegador, completá el acceso ahí.",
+            spec.display_name
+        )
+    };
+
+    Ok(CliHarnessLoginResult {
+        id: spec.id,
+        binary: spec.binary,
+        auth_url,
+        device_code,
+        message,
+        output: tail_chars(&collected, 600),
+    })
 }
 
 fn tail_chars(text: &str, max_chars: usize) -> String {
@@ -300,6 +546,22 @@ mod tests {
     }
 
     #[test]
+    fn extract_auth_url_and_code_parses_oauth_output() {
+        let sample = "Open https://auth.openai.com/codex/device?code=123 and enter ABCD-9876.";
+        let (url, code) = extract_auth_url_and_code(sample);
+        assert_eq!(
+            url.as_deref(),
+            Some("https://auth.openai.com/codex/device?code=123")
+        );
+        assert_eq!(code.as_deref(), Some("ABCD-9876"));
+    }
+
+    #[test]
+    fn set_harness_enabled_rejects_unknown_id() {
+        assert!(set_harness_enabled("unknown-cli", true).is_err());
+    }
+
+    #[test]
     fn detect_installed_harnesses_reports_all_five_entries() {
         let statuses = detect_installed_harnesses();
         assert_eq!(statuses.len(), 5);
@@ -313,6 +575,7 @@ mod tests {
             display_name: "Test Echo".to_string(),
             binary: "cmd".to_string(),
             install_package: None,
+            login_args: vec![],
             args: vec!["/C".to_string(), "echo".to_string()],
             enabled: true,
             tasks: vec!["code".to_string()],
@@ -323,6 +586,7 @@ mod tests {
             display_name: "Test Echo".to_string(),
             binary: "echo".to_string(),
             install_package: None,
+            login_args: vec![],
             args: vec![],
             enabled: true,
             tasks: vec!["code".to_string()],

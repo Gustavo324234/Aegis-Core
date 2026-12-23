@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Plus, Trash2, RefreshCw, Key, Info, Globe, Zap, Box, Server, Activity, Terminal, Eye, EyeOff, Loader2, Check, Search, X, Shield, Settings, Cloud, Download, Upload, CheckCircle, AlertCircle } from 'lucide-react';
+import { Plus, Trash2, RefreshCw, Key, Info, Zap, Terminal, Eye, EyeOff, Loader2, Check, Search, X, Shield, Settings, Cloud, Download, Upload, CheckCircle, AlertCircle, ExternalLink } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from '../../i18n';
-import { PROVIDER_PRESETS, ProviderType } from '../../constants/enginePresets';
+import { PROVIDER_PRESETS, PROVIDER_SHORT_LABELS, ProviderType } from '../../constants/enginePresets';
+import { ProviderIcon } from './ProviderIcon';
 
 interface KeyInfo {
     key_id: string;
@@ -203,9 +204,9 @@ const KeyModal: React.FC<{
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.95 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
         >
-            <div className="glass w-full max-w-xl rounded-3xl border border-white/10 shadow-2xl overflow-hidden relative">
+            <div className="bg-[#0c121b] w-full max-w-2xl rounded-3xl border border-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.9)] overflow-hidden relative max-h-[90vh] overflow-y-auto">
                 <button 
                     onClick={onClose}
                     className="absolute top-6 right-6 p-2 rounded-full hover:bg-white/5 text-white/30 hover:text-white transition-colors"
@@ -237,7 +238,7 @@ const KeyModal: React.FC<{
                                 exit={{ opacity: 0, x: 20 }}
                                 className="space-y-6"
                             >
-                                <div className="grid grid-cols-4 sm:grid-cols-9 gap-2">
+                                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                                     {(Object.keys(PROVIDER_PRESETS) as ProviderType[]).map((key) => {
                                         const preset = PROVIDER_PRESETS[key];
                                         const isSelected = selectedProvider === key;
@@ -250,20 +251,13 @@ const KeyModal: React.FC<{
                                                     setSelectedProvider(key);
                                                     setVerifyError(null);
                                                 }} 
-                                                className={`p-2.5 rounded-xl border transition-all duration-300 flex flex-col items-center gap-1.5 group ${isSelected ? 'bg-aegis-cyan/20 border-aegis-cyan shadow-[0_0_15px_rgba(0,186,211,0.2)] scale-105' : 'bg-white/5 border-white/10 hover:border-white/30 hover:bg-white/10 opacity-60 hover:opacity-100'} ${isEdit && !isSelected ? 'hidden' : ''}`}
+                                                className={`p-2.5 rounded-xl border transition-all duration-200 flex flex-col items-center gap-1.5 group ${isSelected ? 'bg-aegis-cyan/20 border-aegis-cyan shadow-[0_0_15px_rgba(0,186,211,0.2)] text-white' : 'bg-white/5 border-white/10 hover:border-white/30 hover:bg-white/10 text-white/65 hover:text-white'} ${isEdit && !isSelected ? 'hidden' : ''}`}
                                                 title={preset.label}
                                             >
-                                                <div className={`p-1 rounded-lg ${isSelected ? 'text-aegis-cyan' : 'text-white/40'}`}>
-                                                    {key === 'openai' && <Globe className="w-3.5 h-3.5" />}
-                                                    {key === 'anthropic' && <Zap className="w-3.5 h-3.5" />}
-                                                    {key === 'groq' && <Activity className="w-3.5 h-3.5" />}
-                                                    {key === 'grok' && <Box className="w-3.5 h-3.5" />}
-                                                    {key === 'openrouter' && <Globe className="w-3.5 h-3.5" />}
-                                                    {key === 'ollama' && <Server className="w-3.5 h-3.5" />}
-                                                    {key === 'ollama_cloud' && <Cloud className="w-3.5 h-3.5" />}
-                                                    {key === 'gemini' && <Shield className="w-3.5 h-3.5" />}
-                                                    {key === 'custom' && <Terminal className="w-3.5 h-3.5" />}
-                                                </div>
+                                                <ProviderIcon provider={key} className="w-4 h-4" />
+                                                <span className="text-[10px] font-mono leading-tight truncate max-w-full">
+                                                    {PROVIDER_SHORT_LABELS[key] ?? preset.label}
+                                                </span>
                                             </button>
                                         );
                                     })}
@@ -272,8 +266,19 @@ const KeyModal: React.FC<{
                                 <div className="space-y-4">
                                     {!isKeylessProvider(selectedProvider) && (
                                         <div className="space-y-1.5">
-                                            <div className="flex justify-between items-center ml-1">
+                                            <div className="flex justify-between items-center ml-1 gap-2">
                                                 <label className="text-[10px] font-mono text-white/40 uppercase tracking-widest">API Key de {PROVIDER_PRESETS[selectedProvider].label}</label>
+                                                {PROVIDER_PRESETS[selectedProvider].keyLink && (
+                                                    <a
+                                                        href={PROVIDER_PRESETS[selectedProvider].keyLink}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-aegis-cyan/30 bg-aegis-cyan/10 text-[10px] font-mono text-aegis-cyan hover:bg-aegis-cyan/20 transition-colors shrink-0"
+                                                    >
+                                                        Conseguir API Key
+                                                        <ExternalLink className="w-3 h-3" />
+                                                    </a>
+                                                )}
                                             </div>
                                             <div className="relative">
                                                 <input
@@ -1125,12 +1130,12 @@ const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string; initial
 
             <AnimatePresence>
                 {passwordPromptType && (
-                    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+                    <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-50 p-4">
                         <motion.div
                             initial={{ scale: 0.95, opacity: 0 }}
                             animate={{ scale: 1, opacity: 1 }}
                             exit={{ scale: 0.95, opacity: 0 }}
-                            className="bg-zinc-900 border border-white/10 rounded-2xl p-6 max-w-md w-full shadow-2xl font-mono text-xs"
+                            className="bg-[#0c121b] border border-white/15 rounded-2xl p-6 max-w-md w-full shadow-2xl font-mono text-xs"
                         >
                             <h4 className="text-sm font-bold tracking-widest uppercase text-white mb-4">
                                 {passwordPromptType === 'export' ? 'Exportar Llaves' : 'Importar Llaves'}
