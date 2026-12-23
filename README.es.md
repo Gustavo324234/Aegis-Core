@@ -1,8 +1,8 @@
-# Aegis OS — Tu Asistente Personal Autónomo y Auto-Alojado
+# Aegis OS — Sistema Operativo de IA Auto-Alojado y Asistente Personal Autónomo
 
-> **Un único chat infinito. Memoria de corto y largo plazo. Agentes autónomos en segundo plano. Todo en un único binario en Rust.**
+> **Un kernel cognitivo en Rust con política Zero-Panic que unifica más de 14 proveedores LLM, failover multi-cuenta, modelos locales, memoria cifrada y orquestación multi-agente no bloqueante en un único binario.**
 >
-> 🌐 **[🇺🇸 Read in English](README.md)** · **[⚡ Probá el Cerebro en 30s (`agent_sandbox`)](tools/agent_sandbox/README.md)** · **[🤝 Cómo Colaborar (`EPIC 58`)](CONTRIBUTING.md)**
+> 🌐 **[🇺🇸 Read in English](README.md)** · **[🗺️ Mapa de Arquitectura](docs/ARCHITECTURE_MAP.md)** · **[⚡ Spec Router v3](docs/architecture/router_v3.md)** · **[🧪 Probá el Cerebro en 30s (`agent_sandbox`)](tools/agent_sandbox/README.md)** · **[🤝 Cómo Colaborar](CONTRIBUTING.md)**
 
 [![Licencia: AGPL-3.0](https://img.shields.io/badge/Licencia-AGPL--3.0-blue.svg)](LICENSE)
 [![Build & Test](https://github.com/Gustavo324234/Aegis-Core/actions/workflows/publish-native.yml/badge.svg)](https://github.com/Gustavo324234/Aegis-Core/actions)
@@ -12,22 +12,20 @@
 
 ---
 
-## 🤖 ¿Qué es Aegis?
+## ¿Por qué Aegis OS?
 
-Aegis es **un asistente personal privado y auto-alojado**, construido sobre un motor cognitivo determinístico en Rust (`ank-server`).
+La mayoría de los asistentes de IA open-source son wrappers frágiles en Python atados a una sola API key. En cuanto aparece un `429` o una tarea requiere ejecución en paralelo, se traban, pierden contexto o exponen datos sensibles.
 
-En lugar de obligarte a abrir decenas de chats descartables que olvidan quién sos, Aegis te da **una única conversación infinita** que aprende sobre vos a medida que hablás, lleva tus finanzas y recordatorios cotidianos, y delega tareas pesadas a agentes en segundo plano sin trabar tu charla:
+**Aegis OS** está diseñado como un sistema operativo en **Rust** (`ank-server`). Interactuás desde **un único chat infinito cifrado** mientras el kernel determinístico gestiona modelos, aísla cuentas, lanza workers autónomos en segundo plano y protege tus datos localmente con enclaves **Citadel SQLCipher**.
 
-| Capacidad | Ejemplo Real en el Chat | Cómo lo Resuelve Aegis |
+| Pilar Central | Qué Resuelve en Producción | Ingeniería Real |
 | :--- | :--- | :--- |
-| **💰 Finanzas e Inferencia Semántica** | *"Agregá $10.000 de súper y $4.500 de carnicería"* | Deduce automáticamente que ambos corresponden a la categoría **`comida`**, los registra en tu libro contable cifrado y te informa el acumulado en <1s. |
-| **🧠 Memoria a Corto y Largo Plazo** | *"Acordate que soy intolerante a la lactosa y entreno los martes a las 19hs"* | Guarda tus preferencias, rutinas y datos clave en memoria de largo plazo (`facts` + vectores L3) y los tiene presentes en cada charla futura. |
-| **🌙 Aprendizaje Nocturno (`Chronos`)** | Comentás al pasar en una charla en qué proyecto estás trabajando | El motor `Chronos` analiza tus conversaciones recientes cuando no estás activo y consolida hechos implícitos sin que tengas que pedírselo. |
-| **🕰️ Motor Proactivo 24/7 y Multicanal** | Recordatorios, choques de agenda, alertas WhatsApp/Telegram y *"lo que estaba por decir"* | Corre 24/7 en `ank-server` con cascada cognitiva de 3 niveles, **Tarjetas de Acción** de 1 clic, bot nativo de Telegram, *Quiet Hours* y entrega orgánica al volver a chatear. |
-| **🌐 Navegador Integrado y Paneles Dinámicos** | *"Vigilá esta página de vuelos y armame un panel de presupuesto de comida"* | Chromium CDP aislado por usuario con guardia SSRF, *Hard Gate* financiero, Split-Screen en vivo (**Tomar control / Devolver a Aegis**), bóveda cifrada y paneles declarativos en tu Dashboard. |
-| **⚡ Agentes en Segundo Plano (No Bloqueantes)** | *"Mientras charlamos, armame un script en Python que resuma mis gastos del mes"* | Lanza un worker autónomo (`read_file`, `write_file`, `execute_command`, `web_search`) en segundo plano, te devuelve el control del chat al instante y te avisa (`🔔 Tarea Completada`) cuando termina. |
-
-Por debajo, Aegis no es un wrapper frágil de LangChain: corre como **un único binario nativo en Rust sin dependencias externas**, con almacenamiento cifrado por usuario (**Protocolo Citadel / SQLCipher**) y ruteo inteligente entre APIs en la nube (OpenRouter, Gemini, Anthropic, OpenAI) o modelos 100% locales vía **Ollama**.
+| **🧠 Cognitive Router v3 (`EPIC 72`)** | Las APIs gratuitas/baratas dan `429`, `402` o se cuelgan — y normalmente una cuenta caída bloquea a las demás. | **14+ proveedores OpenAI-compat** (Gemini, Groq, Cerebras, SambaNova, GitHub Models, Mistral, DeepSeek, OpenRouter, Anthropic, OpenAI, xAI, Ollama, Ollama Cloud) + **CLI harnesses locales opt-in** (`claude`, `opencode`, `freebuff`, `codex`, `gemini`). `KeyHealthMatrix` por cuenta, headers `x-ratelimit-*` proactivos, ventana TPM de 60s, failover multi-iteración con Fast-TTFT (`8s`) y benchmarks + calibración Bayesiana. |
+| **⚖️ Inferencia Híbrida Local / Cloud (`EPIC 71`)** | Privacidad local cuando estás offline o con datos sensibles, y potencia cloud cuando hace falta. | Modos explícitos `LocalOnly`, `Hybrid` y `CloudOnly` persistidos punta a punta, bandas *Free-First Inteligente* (Banda 0 gratis → Banda 1 ultra-económica → Banda 2 frontier/CLI), compactación determinística y guardas anti-bucle. |
+| **🛡️ Kernel Rust Zero-Panic y Privacidad Citadel** | Claves, finanzas, repos y mensajes no pueden guardarse en texto plano ni caer por un panic. | Binario nativo único (`ank-server`) con `clippy::unwrap_used` prohibido en CI, enclaves SQLCipher por tenant, rutas MCP protegidas por auth/owner (`SEC-01`), claves TLS en `chmod 600` y redacción centralizada de secretos. |
+| **⚡ Orquestación Multi-Agente No Bloqueante** | Un loop de chat único se congela al programar, auditar repositorios o correr comandos. | Supervisores y especialistas jerárquicos (`read_file`, `write_file`, `execute_command`, `git`, `web_search`) con `FileOwnershipRegistry` (evita conflictos de escritura paralela) y atribución `Co-Authored-By: Aegis OS`. |
+| **📚 Memoria Infinita y Motor Proactivo 24/7** | Los hilos descartables olvidan preferencias, proyectos y compromisos. | Memoria en capas L1/L2/L3 (LanceDB), libro personal semántico, daemon nocturno `Chronos` y tarjetas proactivas de acción (Radar de Aegis). |
+| **🌐 Omnicanal y Extensible** | Un asistente encerrado en una pestaña no se usa todos los días. | UI React embebida + **Router v3 Inspector**, relay WSS Aegis Connect + app móvil, WhatsApp (Baileys) y Telegram nativo, Voz Siren, navegador Chromium CDP integrado, cliente MCP y SDK de plugins Wasm. |
 
 ---
 
@@ -323,6 +321,7 @@ aegis-core/
 │   └── antigravity_bridge/ Worker Python y hooks de IDE para delegación al SDK de Antigravity
 ├── app/             Cliente mobile — React Native / Expo (modos Satélite y Cloud)
 ├── installer/       Deployment — install.sh, install.ps1, aegis CLI, servicio systemd
+├── docs/            ARCHITECTURE_MAP.md, architecture/router_v3.md, guías y benchmarks
 ├── governance/      Tickets (TICKETS_MASTER.md), epics activos, docs de arquitectura
 ├── run_sandbox.bat  Lanzador sandbox Windows (server web de prueba + CLI interactiva)
 └── distro/          Flake de distribución Linux inmutable (NixOS)
@@ -360,6 +359,8 @@ Creemos en la honestidad de ingeniería absoluta. El núcleo cognitivo, la arqui
 | Epic 68 | **Modularización Quirúrgica y Salud del Código** (sin techos legacy de tamaño de archivo) | `[Core / Estable]` ✅ Listo ([EPIC 68](governance/EPIC_68_MODULARIZATION_AND_CODE_HEALTH.md)) |
 | Epic 69 | **Aegis Fuera de Casa** (relay WSS público + `node_id` + app móvil offline-first) | `[Core / Estable]` ✅ Listo ([EPIC 69](governance/EPIC_69_AEGIS_AWAY_FROM_HOME.md)) |
 | Epic 70 | **Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad** (Radar de Aegis) | `[Core / Estable]` ✅ Listo ([EPIC 70](governance/EPIC_70_ANTICIPATORY_PROACTIVITY_AND_OUTBOX_RESILIENCE.md)) |
+| Epic 71 | **Inferencia Híbrida Local/Cloud, Compactación Determinística y Smoke Eval Suite** | `[Core / Estable]` ✅ Listo (`12/12`, `agent_eval_smoke`) |
+| Epic 72 | **Cognitive Router v3** — Aislamiento Multi-Cuenta, Failover Fast-TTFT, Benchmarks Vivos, Proveedores Universales y CLI Harnesses | `[Core / Estable]` ✅ Listo ([EPIC 72](governance/EPIC_72_COGNITIVE_ROUTER_V3.md) · [Spec](docs/architecture/router_v3.md)) |
 | Epic 52 | Calidad de Voz (estabilización de stream Siren WebRTC y feedback de silenciar mic) | `[Experimental / I+D]` 🧪 I+D Activo |
 | Epic 55 | App Móvil (modos Satélite y Cloud con integración Orion ID y Web) | `[Experimental / I+D]` 🧪 I+D Activo |
 
@@ -406,28 +407,18 @@ Los sponsoreos van directamente a la infraestructura de desarrollo: cómputo, co
 
 ---
 
-## Evidencia de Ruteo Cognitivo y Eficiencia (CMR v4 + PinchBench)
+## Cognitive Router v3 e Inteligencia de Calidad en Vivo (`EPIC 72`)
 
-Aegis OS rutea cada turno de forma adaptativa usando evaluaciones empíricas de **PinchBench**, precios en vivo de OpenRouter y armado de contexto **Cache-First + Dynamic Tool Gating** (`EPIC 62`), reduciendo el consumo de tokens por turno entre **60% y 75%** mientras escala automáticamente preguntas complejas hacia modelos de mayor razonamiento.
+Aegis enruta cada turno con **aislamiento de salud por cuenta**, **detección proactiva de headers de rate-limit**, **timeouts separados Fast-TTFT** y **calidad en 2 capas** (feed versionado de benchmarks + calibración Bayesiana empírica local), logrando velocidad y estabilidad incluso mezclando cuentas gratuitas y económicas.
 
-### Matriz Recomendada 2026 (Perfiles Gratis y Pagos)
+### Capacidades Clave de Router v3
+1. **`KeyHealthMatrix` por Cuenta y Clasificación de Fallos:** `429`, `402`, `401` y `limit: 0` se aíslan estrictamente al `key_id` (o `(key_id, model_id)`) que falló, sin bloquear cuentas hermanas sanas del mismo proveedor. Los fallos de infraestructura (`5xx` / `TTFT timeout`) saltean el proveedor y van directo a otro.
+2. **Headers `x-ratelimit-*` Proactivos y Ventana TPM de 60s:** Lee cuota restante en respuestas `200 OK` para enfriar cuentas **antes** del `429`, junto a una ventana deslizante de 60s para evitar errores `413`.
+3. **Failover Multi-Iteración y Timeouts Separados:** Recupera en **cualquier iteración del loop ReAct** con `TTFT` de `8s` (`:free`/fallback), `15s` (estándar), `25s` (razonamiento) y `stream_idle` de `15s` — midiendo `ttft_ewma_ms` solo en streams exitosos.
+4. **Proveedores Universales y CLI Harnesses Locales:** Soporte nativo para **Gemini, Groq, Cerebras, SambaNova, GitHub Models, Mistral Free, DeepSeek Directo, OpenRouter, Anthropic, OpenAI, xAI, Ollama y Ollama Cloud** — más `CliHarnessDriver` opt-in (`claude`, `opencode`, `freebuff`, `codex`, `gemini` CLI) y visibilidad en vivo en **Ajustes → Motor → Router v3 Inspector** (`GET /api/router/v3/inspector`).
+5. **Feed de Benchmarks en 2 Capas (`kernel/config/benchmarks_v3.json`):** Actualizado semanalmente vía `.github/workflows/update_benchmarks.yml` y fusionado con telemetría empírica Bayesiana a partir de `total >= 3` muestras.
 
-| ID del Modelo | Perfil | PinchBench | Costo (1M In / Out) | Rol Óptimo (`CMR v4`) |
-|---|---|---|---|---|
-| `anthropic/claude-opus-4.6` | Pago Frontier | **96.30%** | $5.00 / $25.00 | **Orquestación DAG / Arquitectura Crítica** |
-| `deepseek/deepseek-v4-flash` | Pago Valor (#1) | **91.46%** | $0.09 / $0.18 | **Razonamiento Diario y Código (`$0.018` cache read)** |
-| `openai/gpt-5.6-luna` | Pago Valor | **90.79%** | $0.20 / $1.20 | **Asistente Confiable y Síntesis** |
-| `nvidia/nemotron-3-ultra-550b-a55b:free` | 100% Gratis (OR) | **90.58%** | Gratis | **Razonamiento Profundo sin Costo (1M ctx)** |
-| `gemini-3.8-flash` | Free Tier (AI Studio) | **89.20%** | Free Tier | **Asistente Diario Gratuito Principal** |
-| `qwen/qwen3.8-27b` | Free Tier (Groq) | **86.40%** | Free Tier | **Failover Rápido con Tool Calling Gratis** |
-| `qwen2.5-coder:32b` (Ollama) | Local Soberano | **72.10%** | Gratis (GPU Local) | **Respaldo Offline / Enclaves Air-Gapped** |
-
-### Cómo Optimiza Inteligencia por Token Aegis (CMR v4)
-1. **Cache-First + Dynamic Tool Gating:** El prefijo `System` (`messages[0]`) permanece invariante entre turnos para aprovechar KV-caching de los proveedores, el reloj y la memoria personal selectiva viajan justo antes del turno del usuario, y solo se adjuntan esquemas de herramientas del dominio activo (`0` en charla conceptual pura).
-2. **`ChatComplexity` Adaptativo (`Quick` / `Standard` / `DeepReasoning`):** Saludos breves van a modelos livianos/gratis (`gemini-3.5-flash-lite`, `gpt-oss-20b`), mientras consultas analíticas o estratégicas eliminan penalizaciones de chat y desbloquean modelos razonadores con hasta `4096` tokens de salida.
-3. **Blend Continuo con `benchmark_pct`:** La calidad efectiva combina `0.70 * task_score + 0.30 * benchmark_pct`, y `LocalOnly` mantiene enclaves sensibles 100% locales en Ollama.
-
-Para instrucciones de reproducibilidad y la matriz completa 2026, ver [docs/BENCHMARKS_PINCHBENCH.md](docs/BENCHMARKS_PINCHBENCH.md).
+Ver [docs/architecture/router_v3.md](docs/architecture/router_v3.md), [docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md) y [docs/BENCHMARKS_PINCHBENCH.md](docs/BENCHMARKS_PINCHBENCH.md) para el detalle completo.
 
 Para notas operativas del mundo real y experiencias de resiliencia SRE, ver [docs/DOGFOODING.md](docs/DOGFOODING.md).
 
