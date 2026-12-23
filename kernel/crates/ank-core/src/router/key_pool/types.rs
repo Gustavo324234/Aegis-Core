@@ -90,7 +90,10 @@ pub(crate) fn can_route_via_openrouter(provider: &str, model_id: &str) -> bool {
     if provider == "openrouter" {
         return true;
     }
-    if matches!(provider, "ollama" | "ollama_cloud" | "groq" | "gemini") {
+    if matches!(
+        provider,
+        "ollama" | "ollama_cloud" | "groq" | "gemini" | "cerebras" | "sambanova" | "github_models"
+    ) {
         return false;
     }
     model_id.contains('/')

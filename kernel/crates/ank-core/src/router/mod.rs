@@ -1,5 +1,7 @@
+pub mod benchmarks;
 pub mod catalog;
 pub mod discovery;
+pub mod health;
 pub mod key_pool;
 pub mod module_runtime;
 pub mod modules;
@@ -29,16 +31,18 @@ use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 use tracing::{info, warn};
 
-pub use stats::{ModelOutcomeStat, RouterStats, StickyDecisionStat};
+pub use stats::{
+    KeyInspectorEntry, ModelOutcomeStat, RouterInspectorSnapshot, RouterStats, StickyDecisionStat,
+};
 pub(crate) use url_norm::normalize_chat_api_url;
 use url_norm::provider_default_chat_url;
 pub use url_norm::{bare_model_id, normalize_provider_id};
 
-/// CORE-FIX (B4): TTL of the sticky-routing cache. Within this window, the
-/// same (tenant, task_type, model_pref) triple reuses the previous decision
-/// to keep conversations on a consistent model. Long enough to span a typical
-/// reply turn-around, short enough that price/rate-limit changes catch up.
-const STICKY_DECISION_TTL: Duration = Duration::from_secs(30);
+/// Router v3 Phase 3 (CORE-516): 4-minute Prompt-Cache continuity window
+/// (inspired by NotDiamond). Healthy threads stay on the same `(key_id, model_id)`
+/// to keep hot KV/prompt caches; failures, rate-limits, open circuits, or tool
+/// capability mismatches still evict immediately.
+const STICKY_DECISION_TTL: Duration = Duration::from_secs(240);
 
 #[derive(Debug, Clone)]
 pub struct RoutingDecision {
@@ -85,6 +89,8 @@ pub struct CognitiveRouter {
     pub(in crate::router) catalog: Arc<ModelCatalog>,
     pub(in crate::router) key_pool: Arc<KeyPool>,
     pub(in crate::router) tracker: Arc<ModelUsageTracker>,
+    /// Router v3 Phase 1: per-account (`key_id`) health, tier, TPM & in-flight state.
+    pub health: Arc<health::KeyHealthMatrix>,
     /// CORE-FIX (B4): cache of the last routing decision per conversation
     /// intent. Keeps consecutive turns on the same model so the persona/style
     /// stays consistent. Invalidated on failure (see `invalidate_sticky`).
@@ -98,6 +104,7 @@ impl CognitiveRouter {
             catalog,
             key_pool,
             tracker: Arc::new(ModelUsageTracker::new()),
+            health: Arc::new(health::KeyHealthMatrix::new()),
             sticky: Arc::new(RwLock::new(HashMap::new())),
             modules: Arc::new(RwLock::new(HashMap::new())),
         }
@@ -208,7 +215,7 @@ impl CognitiveRouter {
     }
 
     pub async fn decide(&self, pcb: &PCB) -> Result<RoutingDecision, SystemError> {
-        self.decide_inner(pcb, None).await
+        self.decide_inner(pcb, None, None).await
     }
 
     /// Selects the best available model while skipping any model IDs already tried
@@ -219,18 +226,33 @@ impl CognitiveRouter {
         pcb: &PCB,
         excluded_models: &std::collections::HashSet<String>,
     ) -> Result<RoutingDecision, SystemError> {
-        self.decide_inner(pcb, Some(excluded_models)).await
+        self.decide_inner(pcb, Some(excluded_models), None).await
+    }
+
+    /// Router v3 Phase 2 (CORE-513): selects the best available model while
+    /// excluding both failing models and providers experiencing infra outages
+    /// (`5xx` / `TTFT timeout`), so failover jumps directly to a healthy provider.
+    pub async fn decide_excluding_providers(
+        &self,
+        pcb: &PCB,
+        excluded_models: &std::collections::HashSet<String>,
+        excluded_providers: &std::collections::HashSet<String>,
+    ) -> Result<RoutingDecision, SystemError> {
+        self.decide_inner(pcb, Some(excluded_models), Some(excluded_providers))
+            .await
     }
 
     async fn decide_inner(
         &self,
         pcb: &PCB,
         excluded_models: Option<&std::collections::HashSet<String>>,
+        excluded_providers: Option<&std::collections::HashSet<String>>,
     ) -> Result<RoutingDecision, SystemError> {
         let task_type = pcb.task_type;
         let model_pref = pcb.model_pref;
         let tenant_id = pcb.tenant_id.as_deref().unwrap_or("default");
-        let has_exclusions = excluded_models.is_some_and(|s| !s.is_empty());
+        let has_exclusions = excluded_models.is_some_and(|s| !s.is_empty())
+            || excluded_providers.is_some_and(|s| !s.is_empty());
         // CORE-422: a tool-enabled Chat turn must not fall back to a model
         // that cannot emit tool_calls. Reuse the CHAL's tool selector so the
         // router and the ReAct loop agree on what "tools active" means.
@@ -505,6 +527,10 @@ impl CognitiveRouter {
             )));
         }
 
+        // Step 3: Take a single point-in-time health snapshot (Router v3 Phase 1)
+        // so account-level cooldowns and in-flight load checks avoid lock churn.
+        let health_snap = self.health.snapshot().await;
+
         // Step 3: Filter by key availability AND circuit breaker.
         // CORE-FIX (B3): if a provider has 3+ failures in the last 30s, skip
         // all its models — better to fall through to another provider than
@@ -518,6 +544,11 @@ impl CognitiveRouter {
             std::collections::HashSet::new();
         let mut models_in_cooldown: Vec<(String, String)> = Vec::new();
         for entry in filtered {
+            if let Some(ex_prov) = excluded_providers {
+                if ex_prov.contains(&entry.provider) {
+                    continue;
+                }
+            }
             if let Some(excluded) = excluded_models {
                 if excluded.contains(&entry.model_id)
                     || excluded.contains(&bare_model_id(&entry.model_id, &entry.provider))
@@ -777,6 +808,27 @@ impl CognitiveRouter {
             // Soft penalty: multiply by sqrt(capacity) so a model at 50% headroom
             // scores ~70% of its base, still competitive but deprioritised.
             let mut adjusted = base * capacity.sqrt();
+            // Router v3 Phase 1: mild Peak EWMA penalty when a provider key already
+            // has active in-flight requests so parallel subagents spread load.
+            if let Some(ref kid_entry) = self.resolve_key(&entry, tenant_id).await {
+                if let Some(ex_prov) = excluded_providers {
+                    let effective_provider = if entry.is_local {
+                        entry.provider.as_str()
+                    } else {
+                        kid_entry.provider.as_str()
+                    };
+                    if ex_prov.contains(effective_provider) {
+                        continue;
+                    }
+                }
+                if !health_snap.is_key_model_healthy(&kid_entry.key_id, &entry.model_id) {
+                    adjusted *= 0.25;
+                }
+                let in_flight = health_snap.in_flight(&kid_entry.key_id);
+                if in_flight > 0 {
+                    adjusted *= 1.0 / (1.0 + 0.35 * in_flight as f64);
+                }
+            }
             // CORE-FIX (B): multi-step, token-heavy task types (Planning, Code)
             // burn a free tier's per-minute budget fast — the ReAct loop fires
             // several calls in quick succession (the smoke test blew Groq's 12k
@@ -1036,6 +1088,38 @@ impl CognitiveRouter {
     /// model.
     pub fn key_pool_ref(&self) -> Arc<KeyPool> {
         Arc::clone(&self.key_pool)
+    }
+
+    /// Router v3 Phase 1: shared handle to the per-account `KeyHealthMatrix`.
+    pub fn health_arc(&self) -> Arc<health::KeyHealthMatrix> {
+        Arc::clone(&self.health)
+    }
+
+    /// Router v3 Phase 1: classifies a failure and isolates account-scoped errors
+    /// (`429`, `402`, `401`, `limit: 0`) to `key_id` without tripping the provider-wide
+    /// circuit breaker for healthy sibling accounts.
+    pub async fn record_classified_failure(
+        &self,
+        key_id: Option<&str>,
+        model_id: &str,
+        provider: &str,
+        task: TaskType,
+        err_msg: &str,
+    ) {
+        let class = health::FailureClass::classify(err_msg);
+        let trip_provider = self
+            .health
+            .record_failure(key_id, provider, model_id, class)
+            .await;
+        if trip_provider {
+            self.tracker
+                .record_failure_for_task(model_id, provider, task)
+                .await;
+        } else {
+            self.tracker
+                .record_model_failure_for_task(model_id, task)
+                .await;
+        }
     }
 
     fn compute_score(&self, entry: &ModelEntry, task_type: TaskType, ctx: &ScoreCtx<'_>) -> f64 {

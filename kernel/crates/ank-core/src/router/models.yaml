@@ -1241,3 +1241,167 @@
     analysis: 2
     summarization: 3
     extraction: 2
+
+# ── Router v3 Universal Free / Low-Cost Providers (CORE-515) ─────────────────
+- model_id: cerebras/llama-3.3-70b
+  provider: cerebras
+  display_name: Llama 3.3 70B (Cerebras Free)
+  context_window: 131072
+  cost_input_per_mtok: 0.0
+  cost_output_per_mtok: 0.0
+  supports_tools: true
+  supports_json_mode: true
+  is_local: false
+  free_tier_eligible: true
+  avg_latency_ms: 250
+  free_tier_rpm: 30
+  free_tier_rpd: 14400
+  task_scores:
+    chat: 4
+    coding: 4
+    planning: 4
+    analysis: 4
+    summarization: 4
+    extraction: 4
+- model_id: cerebras/qwen-3-32b
+  provider: cerebras
+  display_name: Qwen 3 32B (Cerebras Free)
+  context_window: 131072
+  cost_input_per_mtok: 0.0
+  cost_output_per_mtok: 0.0
+  supports_tools: true
+  supports_json_mode: true
+  supports_reasoning: true
+  is_local: false
+  free_tier_eligible: true
+  avg_latency_ms: 250
+  free_tier_rpm: 30
+  free_tier_rpd: 14400
+  task_scores:
+    chat: 4
+    coding: 4
+    planning: 4
+    analysis: 4
+    summarization: 4
+    extraction: 4
+- model_id: sambanova/Meta-Llama-3.3-70B-Instruct
+  provider: sambanova
+  display_name: Llama 3.3 70B (SambaNova Free)
+  context_window: 131072
+  cost_input_per_mtok: 0.0
+  cost_output_per_mtok: 0.0
+  supports_tools: true
+  supports_json_mode: true
+  is_local: false
+  free_tier_eligible: true
+  avg_latency_ms: 400
+  free_tier_rpm: 20
+  free_tier_rpd: 1000
+  task_scores:
+    chat: 4
+    coding: 4
+    planning: 4
+    analysis: 4
+    summarization: 4
+    extraction: 4
+- model_id: sambanova/Qwen3-32B
+  provider: sambanova
+  display_name: Qwen 3 32B (SambaNova Free)
+  context_window: 131072
+  cost_input_per_mtok: 0.0
+  cost_output_per_mtok: 0.0
+  supports_tools: true
+  supports_json_mode: true
+  supports_reasoning: true
+  is_local: false
+  free_tier_eligible: true
+  avg_latency_ms: 400
+  free_tier_rpm: 20
+  free_tier_rpd: 1000
+  task_scores:
+    chat: 4
+    coding: 4
+    planning: 4
+    analysis: 4
+    summarization: 4
+    extraction: 4
+- model_id: github_models/openai/gpt-4.1-mini
+  provider: github_models
+  display_name: GPT-4.1 Mini (GitHub Models)
+  context_window: 128000
+  cost_input_per_mtok: 0.0
+  cost_output_per_mtok: 0.0
+  supports_tools: true
+  supports_json_mode: true
+  is_local: false
+  free_tier_eligible: true
+  avg_latency_ms: 700
+  free_tier_rpm: 15
+  free_tier_rpd: 150
+  task_scores:
+    chat: 4
+    coding: 4
+    planning: 4
+    analysis: 4
+    summarization: 4
+    extraction: 4
+- model_id: github_models/deepseek/DeepSeek-V3-0324
+  provider: github_models
+  display_name: DeepSeek V3 (GitHub Models)
+  context_window: 128000
+  cost_input_per_mtok: 0.0
+  cost_output_per_mtok: 0.0
+  supports_tools: true
+  supports_json_mode: true
+  is_local: false
+  free_tier_eligible: true
+  avg_latency_ms: 700
+  free_tier_rpm: 15
+  free_tier_rpd: 150
+  task_scores:
+    chat: 4
+    coding: 5
+    planning: 4
+    analysis: 4
+    summarization: 4
+    extraction: 4
+- model_id: mistral/mistral-small-latest
+  provider: mistral
+  display_name: Mistral Small (Free Tier)
+  context_window: 128000
+  cost_input_per_mtok: 0.0
+  cost_output_per_mtok: 0.0
+  supports_tools: true
+  supports_json_mode: true
+  is_local: false
+  free_tier_eligible: true
+  avg_latency_ms: 550
+  free_tier_rpm: 15
+  free_tier_rpd: 1000
+  task_scores:
+    chat: 4
+    coding: 3
+    planning: 3
+    analysis: 3
+    summarization: 4
+    extraction: 4
+- model_id: mistral/codestral-latest
+  provider: mistral
+  display_name: Codestral (Mistral Free Tier)
+  context_window: 256000
+  cost_input_per_mtok: 0.0
+  cost_output_per_mtok: 0.0
+  supports_tools: true
+  supports_json_mode: true
+  is_local: false
+  free_tier_eligible: true
+  avg_latency_ms: 550
+  free_tier_rpm: 15
+  free_tier_rpd: 1000
+  task_scores:
+    chat: 3
+    coding: 5
+    planning: 4
+    analysis: 4
+    summarization: 3
+    extraction: 4

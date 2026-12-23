@@ -1,0 +1,105 @@
+{
+  "schema_version": 3,
+  "updated_at": "2026-12-22T00:00:00Z",
+  "models": {
+    "gemini-3.5-flash": {
+      "chat": 87,
+      "coding": 84,
+      "planning": 83,
+      "analysis": 85,
+      "tool_calling": 88,
+      "reasoning": 82,
+      "speed_tps": 140
+    },
+    "gemini-2.5-flash": {
+      "chat": 82,
+      "coding": 79,
+      "planning": 78,
+      "analysis": 80,
+      "tool_calling": 85,
+      "reasoning": 78,
+      "speed_tps": 120
+    },
+    "deepseek/deepseek-v4-flash": {
+      "chat": 90,
+      "coding": 92,
+      "planning": 89,
+      "analysis": 90,
+      "tool_calling": 91,
+      "reasoning": 88,
+      "speed_tps": 95
+    },
+    "deepseek/deepseek-chat": {
+      "chat": 86,
+      "coding": 89,
+      "planning": 85,
+      "analysis": 86,
+      "tool_calling": 87,
+      "reasoning": 82,
+      "speed_tps": 80
+    },
+    "cerebras/llama-3.3-70b": {
+      "chat": 83,
+      "coding": 82,
+      "planning": 80,
+      "analysis": 81,
+      "tool_calling": 82,
+      "reasoning": 76,
+      "speed_tps": 1800
+    },
+    "cerebras/qwen-3-32b": {
+      "chat": 84,
+      "coding": 86,
+      "planning": 83,
+      "analysis": 84,
+      "tool_calling": 85,
+      "reasoning": 85,
+      "speed_tps": 1500
+    },
+    "sambanova/Meta-Llama-3.3-70B-Instruct": {
+      "chat": 83,
+      "coding": 82,
+      "planning": 80,
+      "analysis": 81,
+      "tool_calling": 82,
+      "reasoning": 76,
+      "speed_tps": 500
+    },
+    "github_models/openai/gpt-4.1-mini": {
+      "chat": 86,
+      "coding": 85,
+      "planning": 84,
+      "analysis": 85,
+      "tool_calling": 89,
+      "reasoning": 81,
+      "speed_tps": 110
+    },
+    "mistral/codestral-latest": {
+      "chat": 78,
+      "coding": 88,
+      "planning": 81,
+      "analysis": 80,
+      "tool_calling": 84,
+      "reasoning": 78,
+      "speed_tps": 100
+    },
+    "anthropic/claude-sonnet-4-6": {
+      "chat": 93,
+      "coding": 95,
+      "planning": 94,
+      "analysis": 93,
+      "tool_calling": 96,
+      "reasoning": 92,
+      "speed_tps": 85
+    },
+    "anthropic/claude-opus-4.6": {
+      "chat": 96,
+      "coding": 97,
+      "planning": 96,
+      "analysis": 96,
+      "tool_calling": 97,
+      "reasoning": 96,
+      "speed_tps": 55
+    }
+  }
+}

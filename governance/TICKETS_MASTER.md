@@ -35,6 +35,7 @@
 | EPIC 69 | Aegis Fuera de Casa (Aegis Connect WSS Público + App Móvil Offline-First) | 🚧 En Curso | 89% (8/9) |
 | EPIC 70 | Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad | ✅ Completa | 100% (5/5 Done — PR #410) |
 | EPIC 71 | Inferencia Local/Híbrida y Modo Gratuito sin Publicidad | ✅ Done | 100% (12/12 Done — CORE-490, CORE-491, CORE-492, CORE-493, CORE-494, CORE-495, CORE-496, CORE-497, CORE-498, CORE-499, CORE-500, CORE-501) |
+| EPIC 72 | Cognitive Router v3: Universal Multi-Account, Fast-TTFT & Live Quality Intelligence | ✅ Completa | 100% (9/9 Done — CORE-511..519) |
 
 ## EPIC 49 — Cognitive Loop
 
@@ -479,6 +480,20 @@
 | CORE-499 | fix | Redacción centralizada de secretos y hardening de configuración sensible | ✅ Done | Alta | Kernel Engineer |
 | CORE-500 | feat | Aislamiento de agentes en worktrees con propiedad de archivos | ✅ Done | Media | Kernel Engineer |
 | CORE-501 | chore | Reconciliación de docs/prompts/tickets de orquestación y runtime | ✅ Done | Media | AI Architect + Governance |
+
+## EPIC 72 — Cognitive Router v3: Universal Multi-Account, Fast-TTFT & Live Quality Intelligence
+
+| ID | Tipo | Título | Estado | Prioridad | Asignado a |
+|---|---|---|---|---|---|
+| CORE-511 | feat | Per-Account KeyHealthMatrix, FailureClass & OpenRouter Tier Probing | ✅ Done | Alta | Kernel Engineer |
+| CORE-512 | feat | Proactive x-ratelimit-* Header Parsing & Sliding-Window TPM Pre-Consumption | ✅ Done | Alta | Kernel Engineer |
+| CORE-513 | feat | Multi-Iteration ReAct Failover & Failure-Class-Aware Provider Diversity | ✅ Done | Crítica | Kernel Engineer |
+| CORE-514 | feat | Split connect/TTFT/stream_idle Timeouts & Real ttft_ewma_ms Telemetry | ✅ Done | Crítica | Kernel Engineer |
+| CORE-515 | feat | Universal Free/Low-Cost API Providers (Cerebras, SambaNova, GitHub Models, Mistral Free, DeepSeek Direct) | ✅ Done | Alta | Kernel Engineer |
+| CORE-516 | feat | Free-First Intelligent Banding, Prompt-Cache Continuity Bonus & FrugalGPT Escalation | ✅ Done | Alta | Kernel Engineer |
+| CORE-517 | feat | Versioned Live Benchmark Feed (benchmarks_v3.json), Weekly GitHub Action & Bayesian Calibration | ✅ Done | Alta | Kernel Engineer |
+| CORE-518 | feat | Universal Opt-In CliHarnessDriver (claude, opencode, freebuff, codex, gemini CLI) | ✅ Done | Media | Kernel Engineer |
+| CORE-519 | feat | Router v3 Inspector API & Settings UI Panel | ✅ Done | Media | Kernel Engineer |
 
 ## Governance & Tooling
 

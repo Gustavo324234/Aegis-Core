@@ -1,0 +1,105 @@
+# Aegis Core — Architecture Map
+
+> Concise, token-efficient navigation index for agents and contributors.  
+> Read this **once** before broad searches. License: **`AGPL-3.0-only`**.
+
+---
+
+## 1. Monorepo Layout
+
+| Path | Responsibility |
+|---|---|
+| `kernel/` | Rust workspace (`ank-core`, `ank-http`, `ank-server`, `ank-cli`, `ank-mcp`, `ank-proto`, `aegis-supervisor`, `aegis-sdk`, `aegis-connect-relay`, `plugins_src`) |
+| `kernel/config/` | Agent prompts (`agents/chat_agent.md`), `benchmarks_v3.json`, `cli_harnesses.yaml` |
+| `kernel/modules/` | Dynamic domain microkernel modules (`aegis-biz`, `aegis-creator`, `aegis-dev`, `aegis-video`) |
+| `shell/ui/` | React + Vite + Zustand + Tailwind desktop/web UI (proxies `/api` via `VITE_AEGIS_PORT`) |
+| `app/` | React Native / Expo mobile client |
+| `tools/` | `whatsapp_bridge/` (Node.js Baileys `:8100`), `agent_sandbox/`, `sync_tickets_master.py` |
+| `governance/` | `TICKETS_MASTER.md`, `EPIC_*.md`, `Tickets/CORE-NNN.md`, `AEGIS_MASTER_CODEX.md` |
+| `docs/architecture/` | Deep design specs (e.g. `router_v3.md`) |
+
+---
+
+## 2. Kernel (`kernel/crates/`)
+
+### `ank-core/src/router/` — Cognitive Router v3 (EPIC 72)
+| File | Responsibility |
+|---|---|
+| `mod.rs` | `CognitiveRouter`, `decide`, `decide_excluding`, `decide_excluding_providers`, `STICKY_DECISION_TTL` (240s), `health_snap` |
+| `health.rs` | `AccountTier`, `FailureClass`, `RateLimitHeaders` (`x-ratelimit-*`), `KeyHealthMatrix`, 60s TPM window, `HealthSnapshot` |
+| `scoring.rs` | `compute_model_score`, `cost_band` (Band 0/1/2), `should_escalate_frugal` |
+| `benchmarks.rs` | `BenchmarkFeed::load_bundled`, `score_for_task`, `bayesian_blended_quality` (`total >= 3` threshold) |
+| `rate_tracker.rs` | `ModelUsageTracker`, `ttft_samples` (`record_ttft_ms`/`observed_ttft_ms`), outcomes, circuits (`checked_sub` safe on fresh Windows boot) |
+| `stats.rs` | `RouterStats`, `KeyInspectorEntry`, `RouterInspectorSnapshot`, `inspector_snapshot`, dual-ID-space tracker merges |
+| `syncer.rs` | `CatalogSyncer`, OpenRouter sync (non-chat filter), `probe_openrouter_key_tiers`, `fetch_remote_benchmark_feed` |
+| `discovery.rs` | Provider `/models` discovery + `is_non_chat_model_id` (`lyria`, `scaledown/toolcall`, `imagen`, `-tts`, `-audio`) |
+| `url_norm.rs` | `normalize_provider_id`, `bare_model_id`, `provider_default_chat_url`, `normalize_chat_api_url` |
+| `key_pool/` | `pool.rs`, `types.rs` (`ApiKeyEntry`, `can_route_via_openrouter`) |
+| `models.yaml` | Curated catalog (includes Cerebras, SambaNova, GitHub Models, Mistral Free, DeepSeek; Gemini 4 marked `free_tier_eligible: false`) |
+
+### `ank-core/src/chal/` — Cognitive HAL & Inference Drivers
+| File | Responsibility |
+|---|---|
+| `mod.rs` | `CognitiveHAL`, `AgentLoopGuardConfig` (`max_iterations = 25`), `note_model_failure_for_key` |
+| `execution.rs` | ReAct loop, multi-iteration `FailureClass`-aware failover, `make_ratelimit_headers_cb`, `make_ttft_cb` |
+| `agent_loop.rs` | Subagent execution (`AEGIS_SUBAGENT_MAX_ITERATIONS = 30`, cooldown retries, model rotation) |
+| `context_builder.rs` | Prompt assembly, tool selection (`select_chat_tool_names`), piggyback guards |
+| `drivers/cloud.rs` | `CloudProxyDriver`, split `TTFT`/`stream_idle` timeouts, `x-ratelimit-*` cb, `provider_display_name`, Groq TPM truncation, Gemini tool history sanitizer |
+| `drivers/cli_harness.rs` | Opt-in `CliHarnessDriver` (`claude`, `opencode`, `freebuff`, `codex`, `gemini`) + `PATH` detection |
+| `tools/channels_users.rs` | WhatsApp & user-channel tools |
+
+### Other Core Subsystems (`ank-core/src/`)
+- `agents/` — `orchestrator.rs`, `ownership.rs` (parallel file ownership registry), `instructions.rs`
+- `enclave/` — `master.rs`, `TenantDB` (SQLCipher per-tenant encryption)
+- `whatsapp/manager.rs` — Node.js bridge lifecycle & logging (`<data_dir>/logs/whatsapp_bridge.log`)
+- `git/bridge.rs` — Git operations + `Co-Authored-By: Aegis OS` trailer
+- `scheduler/` & `chronos/` — PCB scheduling, persistence, anticipatory daemon
+
+### `ank-http/src/routes/` & `ank-server/`
+- `router_api.rs` — `/api/router/{keys/*,models,sync,status,stats,v3/inspector,inference-mode,modules/*}`
+- `mcp_api.rs` — Auth/owner-gated MCP server registration & tool routes (`SEC-01`)
+- `music_api.rs` — Spotify search/related (`limit=10`)
+- `system_config_api.rs` — TLS key handling (`chmod 600`, `SEC-04`)
+- `ank-server/src/main.rs` — Unified HTTP + gRPC server, `.env` global key seeding
+
+---
+
+## 3. Shell UI (`shell/ui/src/`)
+
+| File | Responsibility |
+|---|---|
+| `constants/enginePresets.ts` | Provider presets (`openai`, `anthropic`, `groq`, `deepseek`, `grok`, `openrouter`, `ollama`, `ollama_cloud`, `gemini`, `cerebras`, `sambanova`, `github_models`, `mistral`, `custom`) |
+| `components/settings/MotorAiTab.tsx` | Engine settings tab (mounts `InferenceModeSelector` & `RouterInspector`) |
+| `components/settings/InferenceModeSelector.tsx` | `LocalOnly` / `Hybrid` / `CloudOnly` selector (`GET/PUT /api/router/inference-mode`) |
+| `components/settings/RouterInspector.tsx` | Router v3 Inspector UI (`GET /api/router/v3/inspector`) |
+| `components/MusicPlayer.tsx` | Playback, shuffle, seek, mute, Spotify embed dedupe |
+| `store/slices/chatSlice.ts` | Chat WS state & `[CONTEXT: ...]` history sanitizer |
+
+---
+
+## 4. Verification & Governance Cheatsheet
+
+```powershell
+# Rust formatting & strict CI clippy (no unwrap/expect in non-test code)
+cargo fmt --all -- --check
+cargo clippy -p ank-core -p ank-http -p ank-server -- -D warnings -D clippy::unwrap_used -D clippy::expect_used -A clippy::double-must-use -A clippy::result-large-err
+
+# Fast targeted tests
+cargo test -p ank-core --lib router::health::tests
+cargo test -p ank-core --lib router::rate_tracker::tests
+cargo test -p ank-core --lib router::benchmarks::tests
+cargo test -p ank-core --lib router::tests
+cargo test -p ank-core --lib router::tests_scoring
+cargo test -p ank-core --lib chal::drivers::cloud::tests
+cargo test -p ank-core --lib chal::drivers::cli_harness::tests
+cargo test -p ank-core --test agent_eval_smoke
+
+# Shell UI checks
+Set-Location shell/ui; npx tsc --noEmit; npm run lint
+
+# Governance ticket sync check (must report 0 discrepancies)
+$env:PYTHONIOENCODING="utf-8"; python tools/sync_tickets_master.py --report
+```
+
+> **Windows PowerShell 5.1 note:** use `;` and check `$LASTEXITCODE` (not `&&`/`||`).  
+> **Keep this map short:** update 1–2 lines only when adding a new crate, route, driver, or top-level module.

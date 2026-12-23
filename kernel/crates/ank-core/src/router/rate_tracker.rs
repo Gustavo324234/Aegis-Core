@@ -14,6 +14,9 @@ pub struct ModelUsageTracker {
     minute_window: Arc<RwLock<HashMap<String, VecDeque<Instant>>>>,
     daily_counts: Arc<RwLock<HashMap<String, (u32, NaiveDate)>>>,
     latency_samples: Arc<RwLock<HashMap<String, VecDeque<u32>>>>,
+    /// Router v3 Phase 2 (CORE-514): Time-to-First-Token samples (ms) recorded
+    /// ONLY on successful streams — never on errors (Finagle/Envoy fast-failure rule).
+    ttft_samples: Arc<RwLock<HashMap<String, VecDeque<u32>>>>,
     error_window: Arc<RwLock<HashMap<String, VecDeque<Instant>>>>,
     /// CORE-FIX: per-model success/failure counts since process start.
     /// Reset never — accumulated over the lifetime of the router.
@@ -95,6 +98,7 @@ impl ModelUsageTracker {
             minute_window: Arc::new(RwLock::new(HashMap::new())),
             daily_counts: Arc::new(RwLock::new(HashMap::new())),
             latency_samples: Arc::new(RwLock::new(HashMap::new())),
+            ttft_samples: Arc::new(RwLock::new(HashMap::new())),
             error_window: Arc::new(RwLock::new(HashMap::new())),
             outcomes: Arc::new(RwLock::new(HashMap::new())),
             provider_failures: Arc::new(RwLock::new(HashMap::new())),
@@ -236,6 +240,26 @@ impl ModelUsageTracker {
             samples.pop_front();
         }
         samples.push_back(latency_ms);
+    }
+
+    /// Registers observed Time-to-First-Token (ms) for a **successful** stream.
+    /// Zero values are ignored so synthetic failures never poison Peak EWMA.
+    pub async fn record_ttft_ms(&self, model_id: &str, ttft_ms: u32) {
+        if ttft_ms == 0 {
+            return;
+        }
+        let mut map = self.ttft_samples.write().await;
+        let samples = map.entry(model_id.to_string()).or_default();
+        if samples.len() >= 20 {
+            samples.pop_front();
+        }
+        samples.push_back(ttft_ms);
+    }
+
+    /// Returns the EWMA Time-to-First-Token estimate (ms), or None if no samples exist.
+    pub async fn observed_ttft_ms(&self, model_id: &str) -> Option<u32> {
+        let map = self.ttft_samples.read().await;
+        ewma_ms(map.get(model_id)?)
     }
 
     /// Records a provider error to temporarily penalise the model in scoring.
@@ -567,9 +591,12 @@ impl ModelUsageTracker {
         let now = Instant::now();
         let mut map = self.model_unavailable.write().await;
         let queue = map.entry(model_id.to_string()).or_default();
-        let cutoff = now.checked_sub(Duration::from_secs(3600)).unwrap_or(now);
-        while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
-            queue.pop_front();
+        // On freshly booted Windows machines (< 1h uptime), `checked_sub` returns None;
+        // no event can be older than the window in that case, so skip pruning.
+        if let Some(cutoff) = now.checked_sub(Duration::from_secs(3600)) {
+            while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
+                queue.pop_front();
+            }
         }
         queue.push_back(now);
     }
@@ -577,11 +604,12 @@ impl ModelUsageTracker {
     /// Whether this model had a hard-unavailable event in the last hour.
     pub async fn model_unavailable_recent(&self, model_id: &str) -> bool {
         let now = Instant::now();
-        let cutoff = now.checked_sub(Duration::from_secs(3600)).unwrap_or(now);
         let mut map = self.model_unavailable.write().await;
         let queue = map.entry(model_id.to_string()).or_default();
-        while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
-            queue.pop_front();
+        if let Some(cutoff) = now.checked_sub(Duration::from_secs(3600)) {
+            while queue.front().map(|t| *t < cutoff).unwrap_or(false) {
+                queue.pop_front();
+            }
         }
         !queue.is_empty()
     }
@@ -841,5 +869,22 @@ mod tests {
         let outcomes = t.outcomes_for("openrouter/auto").await.unwrap();
         assert_eq!(outcomes.failures, 5);
         assert_eq!(t.recent_errors("openrouter/auto").await, 5);
+    }
+
+    #[tokio::test]
+    async fn ttft_ewma_tracks_first_token_latency_independently() {
+        let t = ModelUsageTracker::new();
+        assert_eq!(t.observed_ttft_ms("cerebras/llama").await, None);
+        t.record_ttft_ms("cerebras/llama", 0).await;
+        assert_eq!(
+            t.observed_ttft_ms("cerebras/llama").await,
+            None,
+            "zero-ms samples must be ignored"
+        );
+        t.record_ttft_ms("cerebras/llama", 200).await;
+        t.record_ttft_ms("cerebras/llama", 300).await;
+        let ttft = t.observed_ttft_ms("cerebras/llama").await.unwrap();
+        assert!((200..=300).contains(&ttft), "unexpected TTFT EWMA: {ttft}");
+        assert_eq!(t.observed_latency_ms("cerebras/llama").await, None);
     }
 }

@@ -102,6 +102,30 @@ pub async fn fetch_provider_models(
             fetch_openai_compatible(&client, api_url.unwrap_or("https://api.x.ai/v1"), api_key)
                 .await
         }
+        "cerebras" => {
+            fetch_openai_compatible(
+                &client,
+                api_url.unwrap_or("https://api.cerebras.ai/v1"),
+                api_key,
+            )
+            .await
+        }
+        "sambanova" => {
+            fetch_openai_compatible(
+                &client,
+                api_url.unwrap_or("https://api.sambanova.ai/v1"),
+                api_key,
+            )
+            .await
+        }
+        "github_models" => {
+            fetch_openai_compatible(
+                &client,
+                api_url.unwrap_or("https://models.github.ai/inference"),
+                api_key,
+            )
+            .await
+        }
         "anthropic" => fetch_anthropic(&client, api_url, api_key).await,
         "ollama" => fetch_ollama(&client, api_url, api_key, false).await,
         "ollama_cloud" => fetch_ollama(&client, api_url, api_key, true).await,

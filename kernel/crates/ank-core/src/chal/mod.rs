@@ -32,7 +32,7 @@ pub use context_builder::{
     deterministic_compact, estimate_context_tokens, ContextCompactionReport,
 };
 pub(crate) use failover::summarize_configured_providers;
-use failover::{is_casual_chat_turn, is_model_scoped_failure, is_permanent_model_failure};
+use failover::{is_casual_chat_turn, is_permanent_model_failure};
 pub use types::*;
 use types::{DriverToolCallPayload, LEGACY_SPAWN_RE};
 
@@ -388,22 +388,34 @@ impl CognitiveHAL {
         task: crate::pcb::TaskType,
         err: Option<&SystemError>,
     ) {
+        self.note_model_failure_for_key(None, model_id, provider, task, err)
+            .await;
+    }
+
+    /// Router v3 Phase 1: key-aware failure recording so account-level errors
+    /// (`429`, `402`, `401`, `limit: 0`) never trip the provider-wide circuit breaker.
+    async fn note_model_failure_for_key(
+        &self,
+        key_id: Option<&str>,
+        model_id: &str,
+        provider: &str,
+        task: crate::pcb::TaskType,
+        err: Option<&SystemError>,
+    ) {
         if let Some(r) = self.router_ref.read().await.clone() {
             let router = r.read().await;
             let tracker = router.tracker_ref();
-            // Record 402/404/subscription/limit:0 at model scope so healthy sibling
-            // models and keys on the same provider stay routable.
-            if err.is_some_and(is_model_scoped_failure) {
-                tracker.record_model_failure_for_task(model_id, task).await;
+            if let Some(e) = err {
+                router
+                    .record_classified_failure(key_id, model_id, provider, task, &e.to_string())
+                    .await;
+                if is_permanent_model_failure(e) {
+                    tracker.record_model_unavailable(model_id).await;
+                }
             } else {
                 tracker
                     .record_failure_for_task(model_id, provider, task)
                     .await;
-            }
-            if let Some(e) = err {
-                if is_permanent_model_failure(e) {
-                    tracker.record_model_unavailable(model_id).await;
-                }
             }
         }
     }

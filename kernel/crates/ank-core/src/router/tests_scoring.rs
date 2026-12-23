@@ -796,4 +796,39 @@ mod tests {
         );
         Ok(())
     }
+
+    #[tokio::test]
+    async fn phase3_cost_band_and_frugal_escalation_helpers() -> anyhow::Result<()> {
+        let catalog = ModelCatalog::load_bundled_with_profile(ModelProfile::Cloud)?;
+        let cerebras = catalog
+            .find("cerebras/llama-3.3-70b")
+            .await
+            .expect("cerebras model in catalog");
+        let deepseek = catalog
+            .find("deepseek/deepseek-chat")
+            .await
+            .expect("deepseek model in catalog");
+        let opus = catalog
+            .find("anthropic/claude-opus-4.6")
+            .await
+            .expect("opus model in catalog");
+
+        assert_eq!(crate::router::scoring::cost_band(&cerebras), 0);
+        assert_eq!(crate::router::scoring::cost_band(&deepseek), 1);
+        assert_eq!(crate::router::scoring::cost_band(&opus), 2);
+
+        assert!(!crate::router::scoring::should_escalate_frugal(
+            false, false, false
+        ));
+        assert!(crate::router::scoring::should_escalate_frugal(
+            true, false, false
+        ));
+        assert!(crate::router::scoring::should_escalate_frugal(
+            false, true, false
+        ));
+        assert!(crate::router::scoring::should_escalate_frugal(
+            false, false, true
+        ));
+        Ok(())
+    }
 }

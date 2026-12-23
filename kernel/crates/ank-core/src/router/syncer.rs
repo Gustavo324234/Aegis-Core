@@ -98,6 +98,78 @@ impl CatalogSyncer {
         self.sync_once().await
     }
 
+    /// Router v3 Phase 4 (`CORE-517`): fetches a remote `benchmarks_v3.json` feed
+    /// with a short timeout and falls back gracefully (`None`) when offline.
+    pub async fn fetch_remote_benchmark_feed(
+        &self,
+        url: &str,
+    ) -> Option<crate::router::benchmarks::BenchmarkFeed> {
+        let resp = self
+            .client
+            .get(url)
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        resp.json::<crate::router::benchmarks::BenchmarkFeed>()
+            .await
+            .ok()
+    }
+
+    /// Router v3 Phase 1: Probes each OpenRouter key via `/api/v1/auth/key` (5s timeout,
+    /// non-fatal) to detect whether the account holds paid credit or is free-only.
+    pub async fn probe_openrouter_key_tiers(
+        &self,
+        health: &crate::router::health::KeyHealthMatrix,
+    ) {
+        #[derive(Deserialize)]
+        struct OrAuthKeyResp {
+            data: Option<OrAuthKeyData>,
+        }
+        #[derive(Deserialize)]
+        struct OrAuthKeyData {
+            limit_remaining: Option<f64>,
+            is_free_tier: Option<bool>,
+        }
+
+        let mut all_keys = self.key_pool.list_global_keys_unredacted().await;
+        all_keys.extend(self.key_pool.list_all_tenant_keys_unredacted().await);
+        for key in all_keys {
+            if key.provider != "openrouter" || !key.is_active || key.api_key.is_empty() {
+                continue;
+            }
+            let resp = self
+                .client
+                .get("https://openrouter.ai/api/v1/auth/key")
+                .bearer_auth(&key.api_key)
+                .timeout(std::time::Duration::from_secs(5))
+                .send()
+                .await;
+            let Ok(resp) = resp else {
+                continue;
+            };
+            if !resp.status().is_success() {
+                continue;
+            }
+            let Ok(parsed) = resp.json::<OrAuthKeyResp>().await else {
+                continue;
+            };
+            if let Some(data) = parsed.data {
+                let has_credit = data.limit_remaining.is_some_and(|r| r > 0.0)
+                    || data.is_free_tier == Some(false);
+                let tier = if has_credit {
+                    crate::router::health::AccountTier::PaidWithCredit
+                } else {
+                    crate::router::health::AccountTier::FreeOnly
+                };
+                health.set_account_tier(&key.key_id, tier).await;
+            }
+        }
+    }
+
     async fn sync_once(&self) -> anyhow::Result<()> {
         // Sync non-OpenRouter provider models (ollama, custom, etc.) from BOTH global
         // and tenant key pools (CORE-362) so discovered models survive restarts.

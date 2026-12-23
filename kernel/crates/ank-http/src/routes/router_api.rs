@@ -61,6 +61,7 @@ pub fn router() -> Router<AppState> {
         // latency and sticky decisions, so the UI can answer "why did the
         // router pick X?" instead of digging through server logs.
         .route("/stats", get(router_stats))
+        .route("/v3/inspector", get(router_v3_inspector))
         .route(
             "/inference-mode",
             get(get_inference_mode).put(set_inference_mode),
@@ -841,6 +842,16 @@ async fn set_inference_mode(
         .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!(e)))?;
 
     Ok(Json(build_inference_mode_status(&state, model_pref).await))
+}
+
+/// Router v3 Phase 5 (`CORE-519`): secrets-free inspector endpoint exposing
+/// per-key health/tiers, detected CLI harnesses, and live router telemetry.
+async fn router_v3_inspector(
+    State(state): State<AppState>,
+    auth: CitadelAuthenticated,
+) -> Result<Json<ank_core::router::RouterInspectorSnapshot>, AegisHttpError> {
+    let router = state.router.read().await;
+    Ok(Json(router.inspector_snapshot(&auth.tenant_id).await))
 }
 
 #[derive(Deserialize, ToSchema)]

@@ -1,3 +1,4 @@
+pub mod cli_harness;
 pub mod cloud;
 pub mod cloud_voice;
 pub mod embeddings;
@@ -5,6 +6,7 @@ pub mod embeddings;
 pub mod native;
 pub mod siren;
 
+pub use cli_harness::CliHarnessDriver;
 pub use cloud::CloudProxyDriver;
 pub use embeddings::{CloudEmbeddingDriver, LocalEmbeddingDriver};
 #[cfg(feature = "local_llm")]

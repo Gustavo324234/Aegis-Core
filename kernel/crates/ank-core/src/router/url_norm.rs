@@ -46,6 +46,10 @@ pub fn normalize_provider_id(raw: &str) -> String {
         // Groq / Qwen — no aliases, just normalised casing
         "groq" => "groq".to_string(),
         "qwen" => "qwen".to_string(),
+        // Router v3 Phase 3 (CORE-515): universal free/low-cost providers
+        "cerebras" | "cerebrasai" => "cerebras".to_string(),
+        "sambanova" | "sambanovacloud" => "sambanova".to_string(),
+        "github" | "githubmodels" | "ghmodels" => "github_models".to_string(),
         // Unknown — return the stripped lowercase form so downstream behaves
         // consistently for whatever the user typed.
         _ => stripped,
@@ -93,6 +97,9 @@ pub(super) fn provider_default_chat_url(provider: &str) -> String {
         "gemini" => {
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions".to_string()
         }
+        "cerebras" => "https://api.cerebras.ai/v1/chat/completions".to_string(),
+        "sambanova" => "https://api.sambanova.ai/v1/chat/completions".to_string(),
+        "github_models" => "https://models.github.ai/inference/chat/completions".to_string(),
         "openrouter" => "https://openrouter.ai/api/v1/chat/completions".to_string(),
         _ => "https://openrouter.ai/api/v1/chat/completions".to_string(),
     }
@@ -138,9 +145,13 @@ pub(crate) fn normalize_chat_api_url(provider: &str, url: String) -> String {
             | "anthropic"
             | "gemini"
             | "qwen"
+            | "cerebras"
+            | "sambanova"
+            | "github_models"
     ) && (trimmed.ends_with("/v1")
         || trimmed.ends_with("/v1beta/openai")
-        || trimmed.ends_with("/compatible-mode/v1"))
+        || trimmed.ends_with("/compatible-mode/v1")
+        || trimmed.ends_with("/inference"))
     {
         return format!("{}/chat/completions", trimmed);
     }

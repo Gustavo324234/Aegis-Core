@@ -33,10 +33,15 @@ pub(crate) fn compute_model_score(
         ctx.recent_errors,
     );
 
-    // ── 1. Quality (continuous benchmark + task score) ──────────────
+    // ── 1. Quality (continuous benchmark + task score + Bayesian empirical blend) ──
     let base_quality = entry.normalized_quality_for(task_type, ctx.chat_complexity);
+    let calibrated_quality = crate::router::benchmarks::bayesian_blended_quality(
+        base_quality,
+        ctx.outcomes.successes,
+        ctx.outcomes.failures,
+    );
     let content_boost = detect_content_type(prompt, task_type);
-    let quality = (base_quality * (1.0 + content_boost)).min(1.0);
+    let quality = (calibrated_quality * (1.0 + content_boost)).min(1.0);
 
     // ── 2. Cost (task-weighted) ─────────────────────────────────────
     let total_cost = task_weighted_cost(entry, task_type);
@@ -297,4 +302,36 @@ pub(crate) fn detect_content_type(prompt: &str, task_type: TaskType) -> f64 {
     };
 
     (boost * 0.30_f64).min(0.30)
+}
+
+/// Router v3 Phase 3 (CORE-516): Free-First Intelligent budget banding.
+/// - `0`: Free / local / real free-tier models
+/// - `1`: Ultra-low-cost paid models (`<= $0.35 / Mtok` input)
+/// - `2`: Premium / frontier models
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn cost_band(entry: &ModelEntry) -> u8 {
+    if entry.is_local
+        || entry.provider == "ollama_cloud"
+        || entry.model_id.ends_with(":free")
+        || (entry.free_tier_eligible
+            && entry.cost_input_per_mtok <= 0.5
+            && !entry.model_id.contains("pro"))
+    {
+        0
+    } else if entry.cost_input_per_mtok <= 0.35 {
+        1
+    } else {
+        2
+    }
+}
+
+/// Router v3 Phase 3 (CORE-516): FrugalGPT quality-signal escalation trigger.
+/// Escalates Band 0 -> Band 1/2 within the same turn on concrete failure signals.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn should_escalate_frugal(
+    empty_reply: bool,
+    repeated_tool_guard: bool,
+    malformed_tool_json: bool,
+) -> bool {
+    empty_reply || repeated_tool_guard || malformed_tool_json
 }
