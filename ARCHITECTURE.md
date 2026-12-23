@@ -1,7 +1,8 @@
 # Aegis Core — Architecture
 
-> **Version:** 1.3.0
-> **Updated:** 2026-12-18
+> **Version:** 1.4.0
+> **Updated:** 2026-12-22
+> **Quick navigation:** [`docs/ARCHITECTURE_MAP.md`](docs/ARCHITECTURE_MAP.md) · [`docs/architecture/router_v3.md`](docs/architecture/router_v3.md)
 
 ---
 
@@ -55,7 +56,7 @@ Browser / Aegis-App
         │     ├── /api/engine        configuración de modelos
         │     ├── /api/oauth         Google OAuth + Spotify (Cuentas Conectadas)
         │     ├── /api/whatsapp      proxy + anti-spam hacia sidecar Baileys (:8100)
-        │     ├── /api/router        ruteo cognitivo y catálogo CMR v2
+        │     ├── /api/router        Cognitive Router v3 (KeyHealthMatrix, benchmarks_v3, /v3/inspector, /inference-mode)
         │     ├── /api/chat          historial paginado, ui-state y visual-clear
         │     ├── /api/personal      resumen personal, hechos, recordatorios y Chronos
         │     ├── /api/chronos/events eventos próximos de recordatorios
@@ -77,7 +78,9 @@ Browser / Aegis-App
         │
         ├── crate: ank-core   ← motor cognitivo
         │     ├── CognitiveScheduler
-        │     ├── CognitiveHAL + drivers + StreamTextSanitizer + failover dinámico
+        │     ├── CognitiveRouter v3 (`router/health.rs`, `benchmarks.rs`, `scoring.rs`, `rate_tracker.rs`) + `CliHarnessDriver`
+        │     ├── CognitiveHAL + drivers + StreamTextSanitizer + failover dinámico multi-iteración (Fast-TTFT)
+        │     ├── Compactación determinística de contexto + `FileOwnershipRegistry` (EPIC 71)
         │     ├── VCM (Virtual Context Manager)
         │     ├── Citadel Protocol (TenantDB cifrada con SQLCipher)
         │     ├── DAG compiler
