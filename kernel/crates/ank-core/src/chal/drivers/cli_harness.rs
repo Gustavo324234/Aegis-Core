@@ -21,6 +21,8 @@ pub struct CliHarnessSpec {
     pub display_name: String,
     pub binary: String,
     #[serde(default)]
+    pub install_package: Option<String>,
+    #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
     pub enabled: bool,
@@ -33,9 +35,19 @@ pub struct CliHarnessStatus {
     pub id: String,
     pub display_name: String,
     pub binary: String,
+    pub install_package: Option<String>,
     pub installed: bool,
     pub enabled: bool,
     pub tasks: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CliHarnessInstallResult {
+    pub id: String,
+    pub binary: String,
+    pub package: String,
+    pub installed: bool,
+    pub output: String,
 }
 
 /// Loads the bundled declarative CLI harness definitions cleanly (panic-free).
@@ -86,10 +98,81 @@ pub fn detect_installed_harnesses() -> Vec<CliHarnessStatus> {
             id: spec.id,
             display_name: spec.display_name,
             binary: spec.binary,
+            install_package: spec.install_package,
             enabled: spec.enabled,
             tasks: spec.tasks,
         })
         .collect()
+}
+
+fn tail_chars(text: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_chars {
+        text.trim().to_string()
+    } else {
+        chars[chars.len() - max_chars..]
+            .iter()
+            .collect::<String>()
+            .trim()
+            .to_string()
+    }
+}
+
+/// Installs an allow-listed bundled CLI harness globally via npm without spawning a shell.
+pub async fn install_cli_harness(id: &str) -> Result<CliHarnessInstallResult, String> {
+    let spec = load_bundled_harness_specs()
+        .into_iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| format!("Unknown CLI harness id: {id}"))?;
+
+    let package = spec
+        .install_package
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("CLI harness '{id}' has no configured install_package"))?
+        .to_string();
+
+    #[cfg(windows)]
+    let npm_bin = "npm.cmd";
+    #[cfg(not(windows))]
+    let npm_bin = "npm";
+
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(180),
+        Command::new(npm_bin)
+            .args(["install", "-g", &package])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output(),
+    )
+    .await
+    .map_err(|_| format!("Timed out installing {package} after 180s"))?
+    .map_err(|e| format!("Failed to spawn {npm_bin}: {e}"))?;
+
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let tail = tail_chars(&combined, 1000);
+
+    if !output.status.success() {
+        return Err(format!(
+            "npm install -g {package} failed (exit {:?}): {tail}",
+            output.status.code()
+        ));
+    }
+
+    let installed = is_binary_in_path(&spec.binary);
+    Ok(CliHarnessInstallResult {
+        id: spec.id,
+        binary: spec.binary,
+        package,
+        installed,
+        output: tail,
+    })
 }
 
 /// Opt-in `InferenceDriver` that streams stdout lines from a configured CLI harness.
@@ -197,7 +280,23 @@ mod tests {
         for id in ["claude", "opencode", "freebuff", "codex", "gemini"] {
             let spec = specs.iter().find(|s| s.id == id).expect("harness present");
             assert!(!spec.enabled, "harness {id} must be opt-in by default");
+            assert!(
+                spec.install_package
+                    .as_deref()
+                    .map(|p| !p.trim().is_empty())
+                    .unwrap_or(false),
+                "harness {id} must define install_package"
+            );
         }
+    }
+
+    #[tokio::test]
+    async fn install_cli_harness_rejects_unknown_id() {
+        let res = install_cli_harness("nonexistent").await;
+        assert!(res.is_err());
+        assert!(res
+            .unwrap_err()
+            .contains("Unknown CLI harness id: nonexistent"));
     }
 
     #[test]
@@ -213,6 +312,7 @@ mod tests {
             id: "test-echo".to_string(),
             display_name: "Test Echo".to_string(),
             binary: "cmd".to_string(),
+            install_package: None,
             args: vec!["/C".to_string(), "echo".to_string()],
             enabled: true,
             tasks: vec!["code".to_string()],
@@ -222,6 +322,7 @@ mod tests {
             id: "test-echo".to_string(),
             display_name: "Test Echo".to_string(),
             binary: "echo".to_string(),
+            install_package: None,
             args: vec![],
             enabled: true,
             tasks: vec!["code".to_string()],

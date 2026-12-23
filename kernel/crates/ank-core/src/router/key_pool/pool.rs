@@ -29,49 +29,84 @@ impl KeyPool {
     /// Keys are stored as synthetic PCBs with special PIDs — we reuse StatePersistor.
     pub async fn load(&self) -> anyhow::Result<()> {
         let all_pcbs = self.persistence.load_all_pcbs().await?;
-        let mut global = self.global_keys.write().await;
-        let mut tenants = self.tenant_keys.write().await;
-        for pcb in all_pcbs {
-            // We encode KeyPool entries as PCBs where:
-            // - pid = "keypool:global:{key_id}" or "keypool:tenant:{tid}:{key_id}"
-            // - l1_instruction = JSON of ApiKeyEntry
-            if let Some(rest) = pcb.pid.strip_prefix("keypool:global:") {
-                let _ = rest; // key_id embedded in pid
-                match serde_json::from_str::<ApiKeyEntry>(&pcb.memory_pointers.l1_instruction) {
-                    Ok(entry) => {
-                        global.push(sanitize_entry(entry));
-                    }
-                    Err(e) => {
-                        tracing::error!(
-                            error = %e,
-                            pid = %pcb.pid,
-                            "CORE-213: Failed to deserialize global ApiKeyEntry from persisted PCB"
-                        );
-                    }
-                }
-            } else if let Some(rest) = pcb.pid.strip_prefix("keypool:tenant:") {
-                let parts: Vec<&str> = rest.splitn(2, ':').collect();
-                if parts.len() == 2 {
-                    let tid = parts[0].to_string();
+        let mut duplicates_to_delete: Vec<String> = Vec::new();
+        {
+            let mut global = self.global_keys.write().await;
+            let mut tenants = self.tenant_keys.write().await;
+            let mut seen_global: std::collections::HashSet<(String, String)> =
+                std::collections::HashSet::new();
+            let mut seen_tenants: HashMap<String, std::collections::HashSet<(String, String)>> =
+                HashMap::new();
+
+            for pcb in all_pcbs {
+                // We encode KeyPool entries as PCBs where:
+                // - pid = "keypool:global:{key_id}" or "keypool:tenant:{tid}:{key_id}"
+                // - l1_instruction = JSON of ApiKeyEntry
+                if let Some(_rest) = pcb.pid.strip_prefix("keypool:global:") {
                     match serde_json::from_str::<ApiKeyEntry>(&pcb.memory_pointers.l1_instruction) {
                         Ok(entry) => {
-                            tenants.entry(tid).or_default().push(sanitize_entry(entry));
+                            let entry = sanitize_entry(entry);
+                            let is_dup = !entry.api_key.trim().is_empty()
+                                && !seen_global
+                                    .insert((entry.provider.clone(), entry.api_key.clone()));
+                            if is_dup {
+                                duplicates_to_delete.push(pcb.pid.clone());
+                            } else {
+                                global.push(entry);
+                            }
                         }
                         Err(e) => {
                             tracing::error!(
                                 error = %e,
                                 pid = %pcb.pid,
-                                tenant_id = %tid,
-                                "CORE-213: Failed to deserialize tenant ApiKeyEntry from persisted PCB"
+                                "CORE-213: Failed to deserialize global ApiKeyEntry from persisted PCB"
                             );
                         }
                     }
-                } else {
-                    tracing::error!(
-                        pid = %pcb.pid,
-                        "CORE-213: Persisted tenant key PCB has invalid pid format (expected 'keypool:tenant:{{tid}}:{{key_id}}')"
-                    );
+                } else if let Some(rest) = pcb.pid.strip_prefix("keypool:tenant:") {
+                    let parts: Vec<&str> = rest.splitn(2, ':').collect();
+                    if parts.len() == 2 {
+                        let tid = parts[0].to_string();
+                        match serde_json::from_str::<ApiKeyEntry>(
+                            &pcb.memory_pointers.l1_instruction,
+                        ) {
+                            Ok(entry) => {
+                                let entry = sanitize_entry(entry);
+                                let seen = seen_tenants.entry(tid.clone()).or_default();
+                                let is_dup = !entry.api_key.trim().is_empty()
+                                    && !seen
+                                        .insert((entry.provider.clone(), entry.api_key.clone()));
+                                if is_dup {
+                                    duplicates_to_delete.push(pcb.pid.clone());
+                                } else {
+                                    tenants.entry(tid).or_default().push(entry);
+                                }
+                            }
+                            Err(e) => {
+                                tracing::error!(
+                                    error = %e,
+                                    pid = %pcb.pid,
+                                    tenant_id = %tid,
+                                    "CORE-213: Failed to deserialize tenant ApiKeyEntry from persisted PCB"
+                                );
+                            }
+                        }
+                    } else {
+                        tracing::error!(
+                            pid = %pcb.pid,
+                            "CORE-213: Persisted tenant key PCB has invalid pid format (expected 'keypool:tenant:{{tid}}:{{key_id}}')"
+                        );
+                    }
                 }
+            }
+        }
+        if !duplicates_to_delete.is_empty() {
+            tracing::info!(
+                count = duplicates_to_delete.len(),
+                "Pruning duplicate persisted keypool entries during startup"
+            );
+            for pid in duplicates_to_delete {
+                let _ = self.persistence.delete_pcb(&pid).await;
             }
         }
         Ok(())
@@ -296,20 +331,25 @@ impl KeyPool {
     }
 
     pub async fn add_global_key(&self, entry: ApiKeyEntry) -> anyhow::Result<()> {
-        let entry = sanitize_entry(entry);
-        let json = serde_json::to_string(&entry).context("Failed to serialize ApiKeyEntry")?;
-        // Store as a synthetic PCB
-        let pcb = self.make_pcb(&format!("keypool:global:{}", entry.key_id), &json);
+        let mut entry = sanitize_entry(entry);
+        let pcb = {
+            let mut global = self.global_keys.write().await;
+            // Replace if exists (by key_id or identical provider+api_key to de-duplicate),
+            // reusing the existing key_id so repeated env seeding overwrites one PCB row.
+            if let Some(existing) = global.iter_mut().find(|k| {
+                k.key_id == entry.key_id
+                    || (k.provider == entry.provider && k.api_key == entry.api_key)
+            }) {
+                let stable_id = existing.key_id.clone();
+                entry.key_id = stable_id;
+                *existing = entry.clone();
+            } else {
+                global.push(entry.clone());
+            }
+            let json = serde_json::to_string(&entry).context("Failed to serialize ApiKeyEntry")?;
+            self.make_pcb(&format!("keypool:global:{}", entry.key_id), &json)
+        };
         self.persistence.save_pcb(&pcb).await?;
-        let mut global = self.global_keys.write().await;
-        // Replace if exists (by key_id or identical provider+api_key to de-duplicate), otherwise push
-        if let Some(existing) = global.iter_mut().find(|k| {
-            k.key_id == entry.key_id || (k.provider == entry.provider && k.api_key == entry.api_key)
-        }) {
-            *existing = entry;
-        } else {
-            global.push(entry);
-        }
         Ok(())
     }
 

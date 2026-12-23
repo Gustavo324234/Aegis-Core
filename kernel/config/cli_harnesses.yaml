@@ -4,6 +4,7 @@
 - id: claude
   display_name: Claude Code CLI
   binary: claude
+  install_package: "@anthropic-ai/claude-code"
   args:
     - "-p"
   enabled: false
@@ -14,6 +15,7 @@
 - id: opencode
   display_name: OpenCode CLI
   binary: opencode
+  install_package: "@opencode/cli"
   args:
     - "run"
   enabled: false
@@ -24,6 +26,7 @@
 - id: freebuff
   display_name: Freebuff CLI
   binary: freebuff
+  install_package: "freebuff"
   args:
     - "run"
   enabled: false
@@ -33,6 +36,7 @@
 - id: codex
   display_name: OpenAI Codex CLI
   binary: codex
+  install_package: "@openai/codex"
   args:
     - "exec"
   enabled: false
@@ -42,6 +46,7 @@
 - id: gemini
   display_name: Gemini CLI
   binary: gemini
+  install_package: "@google/gemini-cli"
   args:
     - "-p"
   enabled: false

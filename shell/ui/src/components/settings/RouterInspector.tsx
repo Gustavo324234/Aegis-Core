@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, RefreshCw, Terminal } from 'lucide-react';
+import { Activity, Download, Loader2, RefreshCw, Terminal } from 'lucide-react';
 
 interface KeyInspectorEntry {
     key_id: string;
@@ -16,6 +16,7 @@ interface CliHarnessStatus {
     id: string;
     display_name: string;
     binary: string;
+    install_package?: string | null;
     installed: boolean;
     enabled: boolean;
     tasks: string[];
@@ -51,6 +52,9 @@ const tierBadge = (entry: KeyInspectorEntry): { label: string; className: string
 export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sessionKey }) => {
     const [data, setData] = useState<RouterInspectorSnapshot | null>(null);
     const [loading, setLoading] = useState(false);
+    const [installingId, setInstallingId] = useState<string | null>(null);
+    const [installingAll, setInstallingAll] = useState(false);
+    const [installMessage, setInstallMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
     const load = async () => {
         if (!tenantId || !sessionKey) return;
@@ -68,6 +72,85 @@ export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sess
             // Keep last snapshot when backend is temporarily unreachable.
         } finally {
             setLoading(false);
+        }
+    };
+
+    const installOne = async (harness: CliHarnessStatus): Promise<boolean> => {
+        if (!tenantId || !sessionKey) return false;
+        setInstallingId(harness.id);
+        setInstallMessage(null);
+        try {
+            const res = await fetch(`/api/router/v3/harnesses/${encodeURIComponent(harness.id)}/install`, {
+                method: 'POST',
+                headers: {
+                    'x-citadel-tenant': tenantId,
+                    'x-citadel-key': sessionKey,
+                },
+            });
+            if (!res.ok) {
+                let errText = `Error HTTP ${res.status}`;
+                try {
+                    const errBody = (await res.json()) as { error?: string; message?: string };
+                    errText = errBody.error || errBody.message || errText;
+                } catch {
+                    const txt = await res.text().catch(() => '');
+                    if (txt.trim()) errText = txt.trim().slice(0, 240);
+                }
+                setInstallMessage({ type: 'err', text: `No se pudo instalar ${harness.binary}: ${errText}` });
+                return false;
+            }
+            const result = (await res.json()) as { installed?: boolean; binary?: string };
+            if (result.installed === false) {
+                setInstallMessage({
+                    type: 'err',
+                    text: `${harness.binary} se instaló pero aún no aparece en PATH. Reiniciá Aegis o la terminal.`,
+                });
+            } else {
+                setInstallMessage({
+                    type: 'ok',
+                    text: `${harness.binary} instalado correctamente. Si requiere login, ejecutá '${harness.binary}' una vez en tu terminal.`,
+                });
+            }
+            await load();
+            return true;
+        } catch {
+            setInstallMessage({
+                type: 'err',
+                text: `Error de red al instalar ${harness.binary}.`,
+            });
+            return false;
+        } finally {
+            setInstallingId(null);
+        }
+    };
+
+    const installMissing = async () => {
+        if (!data || installingAll || installingId) return;
+        const missing = data.cli_harnesses.filter((h) => !h.installed);
+        if (missing.length === 0) return;
+        setInstallingAll(true);
+        let okCount = 0;
+        const failed: string[] = [];
+        try {
+            for (const h of missing) {
+                const ok = await installOne(h);
+                if (ok) okCount += 1;
+                else failed.push(h.binary);
+            }
+            if (failed.length === 0) {
+                setInstallMessage({
+                    type: 'ok',
+                    text: `Se instalaron ${okCount} CLI harness${okCount === 1 ? '' : 'es'} faltante${okCount === 1 ? '' : 's'}. Si alguno requiere login, ejecutalo una vez en tu terminal.`,
+                });
+            } else {
+                setInstallMessage({
+                    type: 'err',
+                    text: `Instalados: ${okCount}. Fallaron: ${failed.join(', ')}.`,
+                });
+            }
+        } finally {
+            setInstallingAll(false);
+            setInstallingId(null);
         }
     };
 
@@ -141,23 +224,74 @@ export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sess
                     </div>
 
                     <div className="space-y-1.5">
-                        <p className="text-[10px] font-mono uppercase tracking-wider text-white/40 flex items-center gap-1.5">
-                            <Terminal className="w-3 h-3" /> CLI Harnesses detectados (opt-in)
-                        </p>
-                        <div className="flex flex-wrap gap-1.5">
-                            {data.cli_harnesses.map((h) => (
-                                <span
-                                    key={h.id}
-                                    className={`px-2 py-0.5 rounded border text-[10px] font-mono ${
-                                        h.installed
-                                            ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                                            : 'bg-white/5 text-white/35 border-white/10'
-                                    }`}
+                        <div className="flex items-center justify-between gap-2">
+                            <p className="text-[10px] font-mono uppercase tracking-wider text-white/40 flex items-center gap-1.5">
+                                <Terminal className="w-3 h-3" /> CLI Harnesses detectados (opt-in)
+                            </p>
+                            {data.cli_harnesses.some((h) => !h.installed) && (
+                                <button
+                                    type="button"
+                                    onClick={() => void installMissing()}
+                                    disabled={installingAll || installingId !== null}
+                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-aegis-cyan/40 bg-aegis-cyan/10 text-aegis-cyan hover:bg-aegis-cyan/20 text-[10px] font-mono transition disabled:opacity-40"
+                                    title="Instalar globalmente los CLI harnesses faltantes con npm"
                                 >
-                                    {h.binary}: {h.installed ? 'instalado' : 'no detectado'}
-                                </span>
-                            ))}
+                                    {installingAll ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                        <Download className="w-3 h-3" />
+                                    )}
+                                    {installingAll ? 'Instalando...' : 'Instalar faltantes'}
+                                </button>
+                            )}
                         </div>
+                        <div className="flex flex-wrap gap-1.5">
+                            {data.cli_harnesses.map((h) => {
+                                if (h.installed) {
+                                    return (
+                                        <span
+                                            key={h.id}
+                                            className="px-2 py-0.5 rounded border text-[10px] font-mono bg-emerald-500/10 text-emerald-300 border-emerald-500/30"
+                                        >
+                                            {h.binary}: instalado
+                                        </span>
+                                    );
+                                }
+                                const busy = installingId === h.id;
+                                return (
+                                    <button
+                                        key={h.id}
+                                        type="button"
+                                        onClick={() => void installOne(h)}
+                                        disabled={installingAll || installingId !== null}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono bg-white/5 text-white/60 border-white/15 hover:text-aegis-cyan hover:border-aegis-cyan/40 hover:bg-aegis-cyan/10 transition disabled:opacity-40"
+                                        title={
+                                            h.install_package
+                                                ? `Instalar ${h.install_package} (npm install -g)`
+                                                : `Instalar ${h.binary}`
+                                        }
+                                    >
+                                        {busy ? (
+                                            <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                        ) : (
+                                            <Download className="w-2.5 h-2.5" />
+                                        )}
+                                        {busy ? `${h.binary}: instalando...` : `${h.binary} · Instalar`}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        {installMessage && (
+                            <p
+                                className={`text-[10px] font-mono leading-snug px-2 py-1 rounded border ${
+                                    installMessage.type === 'ok'
+                                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                                        : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                                }`}
+                            >
+                                {installMessage.text}
+                            </p>
+                        )}
                     </div>
                 </>
             )}

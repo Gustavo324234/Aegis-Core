@@ -62,6 +62,7 @@ pub fn router() -> Router<AppState> {
         // router pick X?" instead of digging through server logs.
         .route("/stats", get(router_stats))
         .route("/v3/inspector", get(router_v3_inspector))
+        .route("/v3/harnesses/:id/install", post(install_cli_harness_route))
         .route(
             "/inference-mode",
             get(get_inference_mode).put(set_inference_mode),
@@ -852,6 +853,22 @@ async fn router_v3_inspector(
 ) -> Result<Json<ank_core::router::RouterInspectorSnapshot>, AegisHttpError> {
     let router = state.router.read().await;
     Ok(Json(router.inspector_snapshot(&auth.tenant_id).await))
+}
+
+async fn install_cli_harness_route(
+    Path(id): Path<String>,
+    _auth: CitadelAuthenticated,
+) -> Result<Json<ank_core::chal::drivers::cli_harness::CliHarnessInstallResult>, AegisHttpError> {
+    let result = ank_core::chal::drivers::cli_harness::install_cli_harness(&id)
+        .await
+        .map_err(|msg| {
+            if msg.starts_with("Unknown CLI harness") {
+                AegisHttpError::BadRequest(msg)
+            } else {
+                AegisHttpError::Internal(anyhow::anyhow!(msg))
+            }
+        })?;
+    Ok(Json(result))
 }
 
 #[derive(Deserialize, ToSchema)]

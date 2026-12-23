@@ -411,6 +411,7 @@ impl CognitiveHAL {
                     .await;
                 if is_permanent_model_failure(e) {
                     tracker.record_model_unavailable(model_id).await;
+                    router.invalidate_all_sticky().await;
                 }
             } else {
                 tracker
