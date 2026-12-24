@@ -20,9 +20,9 @@ Most open-source AI assistants are fragile Python wrappers glued to a single LLM
 
 | Core Pillar | What It Solves in Production | Key Engineering Highlights |
 | :--- | :--- | :--- |
-| **🧠 Cognitive Router v3 (`EPIC 72`)** | Free/low-cost APIs hit `429`, `402`, or stall mid-task — and multi-account keys normally block each other. | **14+ OpenAI-compat providers** (Gemini, Groq, Cerebras, SambaNova, GitHub Models, Mistral, DeepSeek, OpenRouter, Anthropic, OpenAI, xAI, Ollama, Ollama Cloud) + **opt-in local CLI harnesses** (`claude`, `opencode`, `freebuff`, `codex`, `gemini`). Per-account `KeyHealthMatrix`, proactive `x-ratelimit-*` cooldowns, 60s TPM window, `8s` Fast-TTFT multi-iteration failover, and live benchmark + Bayesian calibration. |
-| **⚖️ Hybrid Local / Cloud Inference (`EPIC 71`)** | Teams need privacy-first local models when offline or sensitive, and cloud frontier power when needed. | Explicit `LocalOnly`, `Hybrid`, and `CloudOnly` modes persisted end-to-end, Free-First Intelligent banding (Band 0 free → Band 1 ultra-low-cost → Band 2 frontier/CLI), deterministic context compaction, and anti-loop guards. |
-| **🛡️ Zero-Panic Rust Kernel & Citadel Privacy** | Personal and developer data (keys, finances, repos, messages) cannot sit in plaintext or crash on panics. | Single native binary (`ank-server`) with `clippy::unwrap_used` denied at CI, per-tenant SQLCipher encrypted enclaves, auth/owner-gated MCP routes (`SEC-01`), TLS private-key hardening (`chmod 600`), and centralized secret redaction. |
+| **🧠 Cognitive Router v3** | Free/low-cost APIs hit `429`, `402`, or stall mid-task — and multi-account keys normally block each other. | **14+ OpenAI-compat providers** (Gemini, Groq, Cerebras, SambaNova, GitHub Models, Mistral, DeepSeek, OpenRouter, Anthropic, OpenAI, xAI, Ollama, Ollama Cloud) + **opt-in local CLI harnesses** (`claude`, `opencode`, `freebuff`, `codex`, `gemini`). Per-account `KeyHealthMatrix`, proactive `x-ratelimit-*` cooldowns, 60s TPM window, `8s` Fast-TTFT multi-iteration failover, and live benchmark + Bayesian calibration. |
+| **⚖️ Hybrid Local / Cloud Inference** | Teams need privacy-first local models when offline or sensitive, and cloud frontier power when needed. | Explicit `LocalOnly`, `Hybrid`, and `CloudOnly` modes persisted end-to-end, Free-First Intelligent banding (Band 0 free → Band 1 ultra-low-cost → Band 2 frontier/CLI), deterministic context compaction, and anti-loop guards. |
+| **🛡️ Zero-Panic Rust Kernel & Citadel Privacy** | Personal and developer data (keys, finances, repos, messages) cannot sit in plaintext or crash on panics. | Single native binary (`ank-server`) with `clippy::unwrap_used` denied at CI, per-tenant SQLCipher encrypted enclaves, auth/owner-gated MCP routes, TLS private-key hardening (`chmod 600`), and centralized secret redaction. |
 | **⚡ Non-Blocking Multi-Agent Orchestration** | Single-thread chat loops freeze while coding, auditing repos, or running shell commands. | Hierarchical Supervisor/Specialist workers (`read_file`, `write_file`, `execute_command`, `git`, `web_search`) with `FileOwnershipRegistry` preventing parallel write conflicts and automatic `Co-Authored-By: Aegis OS` git attribution. |
 | **📚 Infinite Memory & 24/7 Proactive Engine** | Stateless threads forget preferences, commitments, and ongoing projects. | Layered L1/L2/L3 (LanceDB) memory, semantic personal ledger, `Chronos` idle consolidation daemon, and non-intrusive Radar proactive action cards. |
 | **🌐 Omnichannel & Extensible** | Assistants locked inside one web tab are hard to use daily. | Embedded React UI + **Router v3 Inspector**, Aegis Connect WSS relay + mobile app, WhatsApp (Baileys) & native Telegram bot, Siren Voice, Integrated Chromium CDP Browser, MCP client, and Wasm plugin SDK. |
@@ -49,7 +49,7 @@ run_sandbox.bat   # Use run_sandbox.bat --server-only to launch only the test se
 
 See [tools/agent_sandbox/README.md](tools/agent_sandbox/README.md) for all interactive commands (`/memoria`, `/gastos`, `/chronos`, `/jobs`).
 
-> **Memory backup note:** `python tools/agent_sandbox/memory_backup.py backup` creates a versioned, SHA-256-verified backup of sandbox memory (`--include-tenant-db` adds an encrypted SQLCipher tenant DB snapshot; never commit backups). See [Memory backup & restore](tools/agent_sandbox/README.md#-memory-backup--restore-core-430).
+> **Memory backup note:** `python tools/agent_sandbox/memory_backup.py backup` creates a versioned, SHA-256-verified backup of sandbox memory (`--include-tenant-db` adds an encrypted SQLCipher tenant DB snapshot; never commit backups). See [tools/agent_sandbox/README.md](tools/agent_sandbox/README.md).
 
 ---
 
@@ -333,58 +333,27 @@ aegis-core/
 ├── app/             Mobile client — React Native / Expo (Satellite and Cloud modes)
 ├── installer/       Deployment — install.sh, install.ps1, aegis CLI, systemd service
 ├── docs/            ARCHITECTURE_MAP.md, architecture/router_v3.md, guides & benchmarks
-├── governance/      Tickets (TICKETS_MASTER.md), active epics, architecture docs
 ├── run_sandbox.bat  Windows sandbox launcher (test web server + interactive CLI)
 └── distro/          NixOS immutable Linux distribution flake
 ```
 
 ---
 
-## Completed Milestones & Active Roadmap
+## What Aegis OS Can Do Today
 
-We believe in absolute engineering honesty. The core cognitive kernel, single-binary architecture, and Citadel protocol are fully validated and production-ready. Cutting-edge extensions (like real-time WebRTC voice streaming and the mobile app client) are currently active, functional experimental R&D layers to prevent technical bloat.
+We clearly distinguish between the battle-tested deterministic core and experimental features still evolving:
 
-| Epic / Core Component | Description | Maturity / Status |
-|---|---|---|
-| Epic 32 | Unification — single Rust binary | `[Core / Stable]` ✅ Done |
-| Epic 42 | Realignment — auth, OAuth, model router | `[Core / Stable]` ✅ Done |
-| Epic 43 | Hierarchical Multi-Agent Orchestration | `[Core / Stable]` ✅ Done |
-| Epic 44 | Developer Workspace (terminal, file browser, Git, PR manager) | `[Core / Stable]` ✅ Done |
-| Epic 45 | Cognitive Agent Architecture | `[Core / Stable]` ✅ Done |
-| Epic 47 | Agent Protocol v2 (Tool Use paradigm replacing text parsing) | `[Core / Stable]` ✅ Done |
-| Epic 48 | Shell Observability (Dashboard real-time widgets & service tab) | `[Core / Stable]` ✅ Done |
-| Epic 49 | Cognitive Loop (Multi-agent ReAct loop & memory layers) | `[Core / Stable]` ✅ Done |
-| Epic 50 | Agent Inbox (Direct User-Supervisor thread exchanges) | `[Core / Stable]` ✅ Done |
-| Epic 51 | Model Intelligence (Ollama Cloud, CMR v2 context scoring) | `[Core / Stable]` ✅ Done |
-| Epic 53 | Stabilization (Real LLM agent loop, observability dashboard, SRE fixes) | `[Core / Stable]` ✅ Done |
-| Epic 54 | Aegis Connect (Persistent WebSocket tunneling mapped to Orion ID) | `[Core / Stable]` ✅ Done |
-| CORE-150 | Sandbox scripting (Maker Capability - autonomous JS sandbox) | `[Core / Stable]` ✅ Done |
-| CORE-151 | Project context integration (Git/VCM active context tracking) | `[Core / Stable]` ✅ Done |
-| Epic 46 | Public Launch (docs, community, open source health) | `[Core / Stable]` ✅ Done |
-| Epic 58 | **Personal Assistant Experience, Zero-Friction UX & Community Onboarding** | `[Core / Stable]` ✅ Done ([EPIC 58](governance/EPIC_58_PERSONAL_ASSISTANT_UX_AND_COMMUNITY.md)) |
-| Epic 59 | **Antigravity SDK Delegation, Bidirectional IDE Bridge & Voice/Identity Studio** | `[Core / Stable]` ✅ Done ([EPIC 59](governance/EPIC_59_ANTIGRAVITY_SDK_AND_VOICE_IDENTITY.md)) |
-| Epic 60 | **Real-World Channels (WhatsApp & Google Calendar), Chat UX & ReAct Resilience** | `[Core / Stable]` ✅ Done ([EPIC 60](governance/EPIC_60_REAL_WORLD_CHANNELS_OAUTH_AND_RESILIENCE.md)) |
-| Epic 61 | **Sandbox Promotion, Security Hardening & SRE Maturation** | `[Core / Stable]` ✅ Done ([EPIC 61](governance/EPIC_61_SANDBOX_PROMOTION_AND_SRE.md)) |
-| Epic 62 | **Cognitive Efficiency (-60%–75% Tokens), CMR v4 & 2026 Model Matrix** | `[Core / Stable]` ✅ Done ([EPIC 62](governance/EPIC_62_COGNITIVE_EFFICIENCY_AND_MODELS_2026.md)) |
-| Epic 63 | **Hands-Free Voice Biometrics (56-dim), Breath-Aware VAD & Native Android/PC Assistant** | `[Core / Stable]` ✅ Done ([EPIC 63](governance/EPIC_63_VOICE_BIOMETRICS_WAKEWORD_AND_NATIVE_ASSISTANT.md)) |
-| Epic 68 | **Surgical Modularization & Code Health** (all legacy file-size ceilings removed) | `[Core / Stable]` ✅ Done ([EPIC 68](governance/EPIC_68_MODULARIZATION_AND_CODE_HEALTH.md)) |
-| Epic 69 | **Aegis Away From Home** (public WSS relay + `node_id` + offline-first mobile app) | `[Core / Stable]` ✅ Done ([EPIC 69](governance/EPIC_69_AEGIS_AWAY_FROM_HOME.md)) |
-| Epic 70 | **Anticipatory Intelligence, Outbox Resilience & Utility Learning** (Radar de Aegis) | `[Core / Stable]` ✅ Done ([EPIC 70](governance/EPIC_70_ANTICIPATORY_PROACTIVITY_AND_OUTBOX_RESILIENCE.md)) |
-| Epic 71 | **Hybrid Local/Cloud Inference, Deterministic Compaction & Smoke Eval Suite** | `[Core / Stable]` ✅ Done (`12/12`, `agent_eval_smoke`) |
-| Epic 72 | **Cognitive Router v3** — Multi-Account Isolation, Fast-TTFT Failover, Live Benchmarks, Universal Providers & CLI Harnesses | `[Core / Stable]` ✅ Done ([EPIC 72](governance/EPIC_72_COGNITIVE_ROUTER_V3.md) · [Spec](docs/architecture/router_v3.md)) |
-| Epic 52 | Voice Quality (Siren WebRTC stream stabilization & mic-mute feedback) | `[Experimental / R&D]` 🧪 Active R&D |
-| Epic 55 | Mobile App (Satellite and Cloud modes with Orion ID & Web integration) | `[Experimental / R&D]` 🧪 Active R&D |
-
----
-
-### Known Limitations & Active R&D Boundaries
-
-To maintain engineering honesty, we clearly distinguish between our battle-tested deterministic core and experimental R&D features:
-
-* **Core & Kernel Engine (`ank-server`, `ank-core`, `ank-http`)**: Fully stable, tested with unit/integration suites, and enforced Zero-Panic in production.
-* **Siren Voice Protocol (`Epic 52`)**: Real-time WebRTC audio streaming is functional but considered `[Experimental]`. Audio quality and latency depend heavily on client browser WebSockets/WebRTC codecs and local STT/TTS engine availability.
-* **Mobile Client (`Epic 55` / `app/`)**: The React Native Expo client supports Orion ID authentication and workspace web redirection, but native background sync remains `[Experimental]`.
-* **Maker Capability (`CORE-150`)**: Script sandbox execution operates in a restricted environment, but advanced multi-threading within custom WASM plugins is an evolving R&D module.
+| Capability | What It Does | Status |
+| :--- | :--- | :--- |
+| **Single-Binary Rust Kernel & Citadel Enclaves** | `ank-server` serves HTTP/WebSocket APIs, embedded React UI, and per-tenant SQLCipher encrypted storage with zero-panic CI lints. | `Stable` ✅ |
+| **Cognitive Router v3 & Hybrid Modes** | Multi-provider (`14+`) + local Ollama routing, per-account health isolation, Fast-TTFT failover, `LocalOnly`/`Hybrid`/`CloudOnly`, and live Router Inspector. | `Stable` ✅ |
+| **Multi-Agent Orchestration & Workspace** | Non-blocking Supervisor/Specialist workers, file ownership guard, integrated terminal, file browser, Git/PR tools, and read-only GitHub repo inspection. | `Stable` ✅ |
+| **Personal Memory & Proactive Engine** | Layered L1/L2/L3 (LanceDB) memory, semantic ledger/expenses, reminders calendar, `Chronos` consolidation, and Radar proactive action cards. | `Stable` ✅ |
+| **Real-World Channels & Remote Access** | WhatsApp (Baileys), Telegram bot, Google Calendar OAuth, Aegis Connect persistent WSS tunnels (Orion ID), and MCP tool client. | `Stable` ✅ |
+| **Local CLI Harnesses (Opt-In)** | Run `claude`, `opencode`, `freebuff`, `codex`, and `gemini` CLIs with 1-click install/login directly from Settings. | `Stable` ✅ |
+| **Siren Voice & Biometrics** | Real-time WebRTC voice streaming, VAD, and voice identity profiling (depends on client codecs and STT/TTS availability). | `Experimental` 🧪 |
+| **Mobile App (`app/`)** | React Native / Expo client with Orion ID auth and workspace access (native background sync still evolving). | `Experimental` 🧪 |
+| **JS/Wasm Plugin Sandbox** | Restricted execution sandbox for custom plugins; advanced multi-threading remains in active R&D. | `Experimental` 🧪 |
 
 ---
 
@@ -401,8 +370,6 @@ Aegis is open source and welcomes contributions.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) to get started. All contributions — code, docs, translations, bug reports — are valued.
 
-The project uses a ticket-driven workflow. Check [governance/TICKETS_MASTER.md](governance/TICKETS_MASTER.md) for open work.
-
 ---
 
 ## Supporting the Project
@@ -418,7 +385,7 @@ Sponsorships go directly toward development infrastructure: compute, API costs, 
 
 ---
 
-## Cognitive Router v3 & Live Quality Intelligence (`EPIC 72`)
+## Cognitive Router v3 & Live Quality Intelligence
 
 Aegis routes every turn using **account-isolated health tracking**, **proactive rate-limit header awareness**, **split Fast-TTFT timeouts**, and **two-layer quality scoring** (versioned benchmark feed + local Bayesian empirical outcomes), cutting wasted retries and keeping free/low-cost multi-provider setups fast and resilient.
 

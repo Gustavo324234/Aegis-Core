@@ -20,9 +20,9 @@ La mayoría de los asistentes de IA open-source son wrappers frágiles en Python
 
 | Pilar Central | Qué Resuelve en Producción | Ingeniería Real |
 | :--- | :--- | :--- |
-| **🧠 Cognitive Router v3 (`EPIC 72`)** | Las APIs gratuitas/baratas dan `429`, `402` o se cuelgan — y normalmente una cuenta caída bloquea a las demás. | **14+ proveedores OpenAI-compat** (Gemini, Groq, Cerebras, SambaNova, GitHub Models, Mistral, DeepSeek, OpenRouter, Anthropic, OpenAI, xAI, Ollama, Ollama Cloud) + **CLI harnesses locales opt-in** (`claude`, `opencode`, `freebuff`, `codex`, `gemini`). `KeyHealthMatrix` por cuenta, headers `x-ratelimit-*` proactivos, ventana TPM de 60s, failover multi-iteración con Fast-TTFT (`8s`) y benchmarks + calibración Bayesiana. |
-| **⚖️ Inferencia Híbrida Local / Cloud (`EPIC 71`)** | Privacidad local cuando estás offline o con datos sensibles, y potencia cloud cuando hace falta. | Modos explícitos `LocalOnly`, `Hybrid` y `CloudOnly` persistidos punta a punta, bandas *Free-First Inteligente* (Banda 0 gratis → Banda 1 ultra-económica → Banda 2 frontier/CLI), compactación determinística y guardas anti-bucle. |
-| **🛡️ Kernel Rust Zero-Panic y Privacidad Citadel** | Claves, finanzas, repos y mensajes no pueden guardarse en texto plano ni caer por un panic. | Binario nativo único (`ank-server`) con `clippy::unwrap_used` prohibido en CI, enclaves SQLCipher por tenant, rutas MCP protegidas por auth/owner (`SEC-01`), claves TLS en `chmod 600` y redacción centralizada de secretos. |
+| **🧠 Cognitive Router v3** | Las APIs gratuitas/baratas dan `429`, `402` o se cuelgan — y normalmente una cuenta caída bloquea a las demás. | **14+ proveedores OpenAI-compat** (Gemini, Groq, Cerebras, SambaNova, GitHub Models, Mistral, DeepSeek, OpenRouter, Anthropic, OpenAI, xAI, Ollama, Ollama Cloud) + **CLI harnesses locales opt-in** (`claude`, `opencode`, `freebuff`, `codex`, `gemini`). `KeyHealthMatrix` por cuenta, headers `x-ratelimit-*` proactivos, ventana TPM de 60s, failover multi-iteración con Fast-TTFT (`8s`) y benchmarks + calibración Bayesiana. |
+| **⚖️ Inferencia Híbrida Local / Cloud** | Privacidad local cuando estás offline o con datos sensibles, y potencia cloud cuando hace falta. | Modos explícitos `LocalOnly`, `Hybrid` y `CloudOnly` persistidos punta a punta, bandas *Free-First Inteligente* (Banda 0 gratis → Banda 1 ultra-económica → Banda 2 frontier/CLI), compactación determinística y guardas anti-bucle. |
+| **🛡️ Kernel Rust Zero-Panic y Privacidad Citadel** | Claves, finanzas, repos y mensajes no pueden guardarse en texto plano ni caer por un panic. | Binario nativo único (`ank-server`) con `clippy::unwrap_used` prohibido en CI, enclaves SQLCipher por tenant, rutas MCP protegidas por auth/owner, claves TLS en `chmod 600` y redacción centralizada de secretos. |
 | **⚡ Orquestación Multi-Agente No Bloqueante** | Un loop de chat único se congela al programar, auditar repositorios o correr comandos. | Supervisores y especialistas jerárquicos (`read_file`, `write_file`, `execute_command`, `git`, `web_search`) con `FileOwnershipRegistry` (evita conflictos de escritura paralela) y atribución `Co-Authored-By: Aegis OS`. |
 | **📚 Memoria Infinita y Motor Proactivo 24/7** | Los hilos descartables olvidan preferencias, proyectos y compromisos. | Memoria en capas L1/L2/L3 (LanceDB), libro personal semántico, daemon nocturno `Chronos` y tarjetas proactivas de acción (Radar de Aegis). |
 | **🌐 Omnicanal y Extensible** | Un asistente encerrado en una pestaña no se usa todos los días. | UI React embebida + **Router v3 Inspector**, relay WSS Aegis Connect + app móvil, WhatsApp (Baileys) y Telegram nativo, Voz Siren, navegador Chromium CDP integrado, cliente MCP y SDK de plugins Wasm. |
@@ -46,7 +46,7 @@ python tools/agent_sandbox/sandbox.py --test
 
 En Windows también podés ejecutar directamente **`run_sandbox.bat`**. Mirá [tools/agent_sandbox/README.md](tools/agent_sandbox/README.md) para ver todos los comandos interactivos (`/memoria`, `/gastos`, `/chronos`, `/jobs`).
 
-> **Nota de backup:** `python tools/agent_sandbox/memory_backup.py backup` crea un backup versionado con verificación SHA-256 de la memoria del sandbox (`--include-tenant-db` agrega un snapshot cifrado SQLCipher de la TenantDB; nunca subas backups a git). Ver [Memoria: backup y restore](tools/agent_sandbox/README.md#-memory-backup--restore-core-430).
+> **Nota de backup:** `python tools/agent_sandbox/memory_backup.py backup` crea un backup versionado con verificación SHA-256 de la memoria del sandbox (`--include-tenant-db` agrega un snapshot cifrado SQLCipher de la TenantDB; nunca subas backups a git). Ver [tools/agent_sandbox/README.md](tools/agent_sandbox/README.md).
 
 ---
 
@@ -322,58 +322,27 @@ aegis-core/
 ├── app/             Cliente mobile — React Native / Expo (modos Satélite y Cloud)
 ├── installer/       Deployment — install.sh, install.ps1, aegis CLI, servicio systemd
 ├── docs/            ARCHITECTURE_MAP.md, architecture/router_v3.md, guías y benchmarks
-├── governance/      Tickets (TICKETS_MASTER.md), epics activos, docs de arquitectura
 ├── run_sandbox.bat  Lanzador sandbox Windows (server web de prueba + CLI interactiva)
 └── distro/          Flake de distribución Linux inmutable (NixOS)
 ```
 
 ---
 
-## Hitos Completados y Roadmap Activo
+## Qué puede hacer Aegis OS hoy
 
-Creemos en la honestidad de ingeniería absoluta. El núcleo cognitivo, la arquitectura de binario único y el protocolo Citadel están completamente validados y listos para producción. Las extensiones de última generación (como la transmisión de voz WebRTC en tiempo real y el cliente móvil) se mantienen actualmente como capas de investigación y desarrollo experimentales activas para no comprometer la estabilidad del sistema.
+Diferenciamos claramente entre el núcleo determinístico probado y las extensiones experimentales en evolución:
 
-| Epic / Componente Central | Descripción | Madurez / Estado |
-|---|---|---|
-| Epic 32 | Unificación — binario único Rust | `[Core / Estable]` ✅ Listo |
-| Epic 42 | Realignment — auth, OAuth, router de modelos | `[Core / Estable]` ✅ Listo |
-| Epic 43 | Orquestación Jerárquica Multi-Agente | `[Core / Estable]` ✅ Listo |
-| Epic 44 | Developer Workspace (terminal, explorador de archivos, Git, PR manager) | `[Core / Estable]` ✅ Listo |
-| Epic 45 | Arquitectura de Agentes Cognitivos | `[Core / Estable]` ✅ Listo |
-| Epic 47 | Protocolo de Agente v2 (Paradigma Tool Use reemplaza parsing de texto) | `[Core / Estable]` ✅ Listo |
-| Epic 48 | Observabilidad de Shell (Widgets del Dashboard en tiempo real y pestaña Sistema) | `[Core / Estable]` ✅ Listo |
-| Epic 49 | Bucle Cognitivo (Loop ReAct multi-agente y capas de memoria semántica) | `[Core / Estable]` ✅ Listo |
-| Epic 50 | Inbox de Agente (Intercambios directos Usuario-Supervisor en hilos) | `[Core / Estable]` ✅ Listo |
-| Epic 51 | Inteligencia de Modelos (Ollama Cloud, scoring de contexto CMR v2) | `[Core / Estable]` ✅ Listo |
-| Epic 53 | Estabilización (loop real de agentes LLM, panel de observabilidad, correcciones SRE) | `[Core / Estable]` ✅ Listo |
-| Epic 54 | Aegis Connect (Túneles WebSocket persistentes mapeados a Orion ID) | `[Core / Estable]` ✅ Listo |
-| CORE-150 | Scripting en Sandbox (Maker Capability - sandbox JS autónomo) | `[Core / Estable]` ✅ Listo |
-| CORE-151 | Integración de contexto de proyecto (VCM y seguimiento de Git) | `[Core / Estable]` ✅ Listo |
-| Epic 46 | Lanzamiento Público (docs, comunidad, salud open source) | `[Core / Estable]` ✅ Listo |
-| Epic 58 | **Experiencia de Asistente Personal, UX Zero-Friction y Onboarding de Comunidad** | `[Core / Estable]` ✅ Listo ([EPIC 58](governance/EPIC_58_PERSONAL_ASSISTANT_UX_AND_COMMUNITY.md)) |
-| Epic 59 | **Delegación SDK Antigravity, Puente IDE Bidireccional e Identidad/Voz** | `[Core / Estable]` ✅ Listo ([EPIC 59](governance/EPIC_59_ANTIGRAVITY_SDK_AND_VOICE_IDENTITY.md)) |
-| Epic 60 | **Canales Reales (WhatsApp y Google Calendar), UX de Chat y Resiliencia ReAct** | `[Core / Estable]` ✅ Listo ([EPIC 60](governance/EPIC_60_REAL_WORLD_CHANNELS_OAUTH_AND_RESILIENCE.md)) |
-| Epic 61 | **Promoción de Sandbox, Hardening de Seguridad y Maduración SRE** | `[Core / Estable]` ✅ Listo ([EPIC 61](governance/EPIC_61_SANDBOX_PROMOTION_AND_SRE.md)) |
-| Epic 62 | **Eficiencia Cognitiva (-60%–75% Tokens), CMR v4 y Matriz de Modelos 2026** | `[Core / Estable]` ✅ Listo ([EPIC 62](governance/EPIC_62_COGNITIVE_EFFICIENCY_AND_MODELS_2026.md)) |
-| Epic 63 | **Biometría Vocal Multi-Voz (56-dim), VAD Natural y Asistente Nativo Android/PC** | `[Core / Estable]` ✅ Listo ([EPIC 63](governance/EPIC_63_VOICE_BIOMETRICS_WAKEWORD_AND_NATIVE_ASSISTANT.md)) |
-| Epic 68 | **Modularización Quirúrgica y Salud del Código** (sin techos legacy de tamaño de archivo) | `[Core / Estable]` ✅ Listo ([EPIC 68](governance/EPIC_68_MODULARIZATION_AND_CODE_HEALTH.md)) |
-| Epic 69 | **Aegis Fuera de Casa** (relay WSS público + `node_id` + app móvil offline-first) | `[Core / Estable]` ✅ Listo ([EPIC 69](governance/EPIC_69_AEGIS_AWAY_FROM_HOME.md)) |
-| Epic 70 | **Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad** (Radar de Aegis) | `[Core / Estable]` ✅ Listo ([EPIC 70](governance/EPIC_70_ANTICIPATORY_PROACTIVITY_AND_OUTBOX_RESILIENCE.md)) |
-| Epic 71 | **Inferencia Híbrida Local/Cloud, Compactación Determinística y Smoke Eval Suite** | `[Core / Estable]` ✅ Listo (`12/12`, `agent_eval_smoke`) |
-| Epic 72 | **Cognitive Router v3** — Aislamiento Multi-Cuenta, Failover Fast-TTFT, Benchmarks Vivos, Proveedores Universales y CLI Harnesses | `[Core / Estable]` ✅ Listo ([EPIC 72](governance/EPIC_72_COGNITIVE_ROUTER_V3.md) · [Spec](docs/architecture/router_v3.md)) |
-| Epic 52 | Calidad de Voz (estabilización de stream Siren WebRTC y feedback de silenciar mic) | `[Experimental / I+D]` 🧪 I+D Activo |
-| Epic 55 | App Móvil (modos Satélite y Cloud con integración Orion ID y Web) | `[Experimental / I+D]` 🧪 I+D Activo |
-
----
-
-### Limitaciones Conocidas y Alcance de I+D
-
-Para mantener una total honestidad de ingeniería, diferenciamos claramente entre el núcleo determinístico probado en batalla y las funcionalidades experimentales en fase de I+D:
-
-* **Núcleo y Motor del Kernel (`ank-server`, `ank-core`, `ank-http`)**: Completamente estable, verificado mediante suites de pruebas unitarias/integración, con garantía de Zero-Panic en producción.
-* **Protocolo de Voz Siren (`Epic 52`)**: El streaming de audio WebRTC en tiempo real es funcional pero se considera `[Experimental]`. La calidad del audio y la latencia dependen de los códecs del navegador del cliente y la disponibilidad del motor local STT/TTS.
-* **Cliente Móvil (`Epic 55` / `app/`)**: La app en React Native Expo soporta autenticación mediante Orion ID y redirección web del workspace, pero la sincronización nativa en segundo plano se mantiene como `[Experimental]`.
-* **Sandbox Maker Capability (`CORE-150`)**: La ejecución de scripts en sandbox opera en un entorno restringido, pero el soporte multihilo avanzado en plugins WASM es un módulo activo de I+D.
+| Capacidad | Qué hace | Estado |
+| :--- | :--- | :--- |
+| **Kernel Rust Zero-Panic y Enclaves Citadel** | `ank-server` sirve APIs HTTP/WebSocket, UI React embebida y almacenamiento cifrado SQLCipher por tenant con política zero-panic en CI. | `Estable` ✅ |
+| **Cognitive Router v3 y Modos Híbridos** | Enrutamiento multi-proveedor (`14+`) + Ollama local, salud aislada por cuenta, failover Fast-TTFT, `LocalOnly`/`Hybrid`/`CloudOnly` y Router Inspector en vivo. | `Estable` ✅ |
+| **Orquestación Multi-Agente y Workspace** | Supervisores/especialistas no bloqueantes, control de propiedad de archivos, terminal, explorador, Git/PRs e inspección de repos GitHub en solo lectura. | `Estable` ✅ |
+| **Memoria Personal y Motor Proactivo** | Memoria en capas L1/L2/L3 (LanceDB), gastos/ledger semántico, calendario de recordatorios, consolidación `Chronos` y tarjetas de acción del Radar. | `Estable` ✅ |
+| **Canales Reales y Acceso Remoto** | WhatsApp (Baileys), Telegram, Google Calendar OAuth, túneles WSS persistentes Aegis Connect (Orion ID) y cliente MCP. | `Estable` ✅ |
+| **CLI Harnesses Locales (Opt-In)** | Ejecuta `claude`, `opencode`, `freebuff`, `codex` y `gemini` CLI con instalación y conexión de cuenta desde Ajustes. | `Estable` ✅ |
+| **Voz Siren y Biometría** | Streaming de voz WebRTC, VAD e identidad vocal (depende de códecs del navegador y motor STT/TTS). | `Experimental` 🧪 |
+| **App Móvil (`app/`)** | Cliente React Native / Expo con Orion ID y acceso al workspace (sincronización nativa en segundo plano en evolución). | `Experimental` 🧪 |
+| **Sandbox de Plugins JS/Wasm** | Ejecución restringida de plugins personalizados; multihilo avanzado en I+D activa. | `Experimental` 🧪 |
 
 ---
 
@@ -390,8 +359,6 @@ Aegis es open source y da la bienvenida a contribuciones.
 
 Leé [CONTRIBUTING.md](CONTRIBUTING.md) para empezar. Se valoran contribuciones de código, documentación, traducciones y reportes de bugs.
 
-El proyecto usa un flujo basado en tickets. Revisá [governance/TICKETS_MASTER.md](governance/TICKETS_MASTER.md) para trabajo abierto.
-
 ---
 
 ## Apoyar el Proyecto
@@ -407,7 +374,7 @@ Los sponsoreos van directamente a la infraestructura de desarrollo: cómputo, co
 
 ---
 
-## Cognitive Router v3 e Inteligencia de Calidad en Vivo (`EPIC 72`)
+## Cognitive Router v3 e Inteligencia de Calidad en Vivo
 
 Aegis enruta cada turno con **aislamiento de salud por cuenta**, **detección proactiva de headers de rate-limit**, **timeouts separados Fast-TTFT** y **calidad en 2 capas** (feed versionado de benchmarks + calibración Bayesiana empírica local), logrando velocidad y estabilidad incluso mezclando cuentas gratuitas y económicas.
 
