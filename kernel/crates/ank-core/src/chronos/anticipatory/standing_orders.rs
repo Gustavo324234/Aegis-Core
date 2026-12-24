@@ -158,12 +158,23 @@ pub fn action_for_opportunity(
                     params,
                 ));
             }
+            let raw_desc = entity_str("description");
+            let description = if !raw_desc.is_empty() {
+                raw_desc
+            } else {
+                let raw_summary = entity_str("summary");
+                if !raw_summary.is_empty() {
+                    raw_summary
+                } else {
+                    "Recordatorio de seguimiento".to_string()
+                }
+            };
             Some((
                 ReversibleLocalAction::CreateReminder,
                 "create_reminder",
                 json!({
                     "remind_at": confirm_at,
-                    "description": "Seguimiento anticipatorio",
+                    "description": description,
                 }),
             ))
         }
@@ -400,10 +411,11 @@ pub fn execute_reversible_action(
                 .ok_or_else(|| anyhow::anyhow!("create_reminder requires remind_at"))?;
             let description = params
                 .get("description")
+                .or_else(|| params.get("summary"))
                 .and_then(|v| v.as_str())
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or("Seguimiento anticipatorio");
+                .unwrap_or("Recordatorio de seguimiento");
             let recurrence = params.get("recurrence").and_then(|v| v.as_str());
             let reminder_id =
                 db.add_reminder_with_recurrence(remind_at, description, recurrence)?;

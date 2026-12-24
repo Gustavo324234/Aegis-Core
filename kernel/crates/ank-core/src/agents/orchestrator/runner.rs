@@ -236,7 +236,8 @@ impl AgentOrchestrator {
                         .collect::<Vec<_>>()
                         .join("\n");
 
-                    // QA-V3-12: Prefer user-enabled local CLI harnesses before Antigravity SDK or CMR.
+                    // QA-V3-12: Prefer user-enabled local CLI harnesses with specialization,
+                    // least-in-flight balancing, and CLI-to-CLI failover before Antigravity SDK or CMR.
                     let mut agy_completed: Option<(String, String)> = None;
                     let effective_task = if child_reports_text.is_empty() {
                         task_description.clone()
@@ -246,18 +247,27 @@ impl AgentOrchestrator {
                             child_reports_text, task_description
                         )
                     };
-                    if let Some(harness_spec) =
-                        crate::chal::drivers::cli_harness::pick_enabled_harness_for_task(task_type)
-                    {
+                    let cli_system_prompt = format!(
+                        "{system_prompt}\n\n[OUTPUT FORMAT]\nRespond directly with the final answer in the user's language using clean Markdown. Do not include English narration or preambles like 'I'll start by reading...'."
+                    );
+                    let candidate_harnesses =
+                        crate::chal::drivers::cli_harness::ordered_enabled_harnesses_for_task(
+                            task_type,
+                        );
+                    for harness_spec in candidate_harnesses {
                         use crate::chal::InferenceDriver;
                         use futures_util::StreamExt;
+                        let _flight_guard =
+                            crate::chal::drivers::cli_harness::acquire_harness_flight(
+                                &harness_spec.id,
+                            );
                         let driver = crate::chal::drivers::cli_harness::CliHarnessDriver::new(
                             harness_spec.clone(),
                         );
                         let msgs = vec![
                             crate::chal::ChatMessage {
                                 role: crate::chal::ChatRole::System,
-                                content: Some(system_prompt.clone()),
+                                content: Some(cli_system_prompt.clone()),
                                 ..Default::default()
                             },
                             crate::chal::ChatMessage {
@@ -288,22 +298,23 @@ impl AgentOrchestrator {
                                 );
                                 agy_completed =
                                     Some((out, format!("cli-harness:{}", harness_spec.id)));
+                                break;
                             }
                             Ok(Ok(_)) => {
                                 warn!(
-                                    "[{}][QA-V3-12] CLI Harness '{}' devolvió salida vacía, haciendo fallback...",
+                                    "[{}][QA-V3-12] CLI Harness '{}' devolvió salida vacía, probando siguiente harness...",
                                     role_label, harness_spec.id
                                 );
                             }
                             Ok(Err(e)) => {
                                 warn!(
-                                    "[{}][QA-V3-12] CLI Harness '{}' falló ({}), haciendo fallback...",
+                                    "[{}][QA-V3-12] CLI Harness '{}' falló ({}), probando siguiente harness...",
                                     role_label, harness_spec.id, e
                                 );
                             }
                             Err(_) => {
                                 warn!(
-                                    "[{}][QA-V3-12] CLI Harness '{}' superó el timeout (300s), haciendo fallback...",
+                                    "[{}][QA-V3-12] CLI Harness '{}' superó el timeout (300s), probando siguiente harness...",
                                     role_label, harness_spec.id
                                 );
                             }

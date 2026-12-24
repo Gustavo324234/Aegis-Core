@@ -9,10 +9,11 @@ use crate::chal::{
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::{OnceLock, RwLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock, RwLock};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
@@ -140,6 +141,50 @@ pub fn set_harness_enabled(id: &str, enabled: bool) -> Result<bool, String> {
     Ok(enabled)
 }
 
+fn in_flight_map() -> &'static RwLock<HashMap<String, Arc<AtomicUsize>>> {
+    static MAP: OnceLock<RwLock<HashMap<String, Arc<AtomicUsize>>>> = OnceLock::new();
+    MAP.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn counter_for_harness(id: &str) -> Arc<AtomicUsize> {
+    if let Ok(read) = in_flight_map().read() {
+        if let Some(counter) = read.get(id) {
+            return Arc::clone(counter);
+        }
+    }
+    if let Ok(mut write) = in_flight_map().write() {
+        return Arc::clone(
+            write
+                .entry(id.to_string())
+                .or_insert_with(|| Arc::new(AtomicUsize::new(0))),
+        );
+    }
+    Arc::new(AtomicUsize::new(0))
+}
+
+/// Returns the current number of active subagent runs dispatched to `id`.
+pub fn harness_in_flight(id: &str) -> usize {
+    counter_for_harness(id).load(Ordering::Acquire)
+}
+
+/// RAII guard tracking an active execution slot on a CLI harness.
+pub struct HarnessFlightGuard {
+    counter: Arc<AtomicUsize>,
+}
+
+impl Drop for HarnessFlightGuard {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Acquires an active execution slot for `id`, released automatically on drop.
+pub fn acquire_harness_flight(id: &str) -> HarnessFlightGuard {
+    let counter = counter_for_harness(id);
+    counter.fetch_add(1, Ordering::AcqRel);
+    HarnessFlightGuard { counter }
+}
+
 fn task_tag(task: crate::pcb::TaskType) -> &'static str {
     match task {
         crate::pcb::TaskType::Code => "code",
@@ -149,14 +194,49 @@ fn task_tag(task: crate::pcb::TaskType) -> &'static str {
     }
 }
 
-/// Returns the first user-enabled, installed CLI harness matching `task`.
-pub fn pick_enabled_harness_for_task(task: crate::pcb::TaskType) -> Option<CliHarnessSpec> {
+fn task_priority_rank(task: crate::pcb::TaskType, harness_id: &str) -> usize {
+    let order: &[&str] = match task {
+        crate::pcb::TaskType::Code => &["codex", "claude", "opencode", "freebuff", "gemini"],
+        crate::pcb::TaskType::Planning => &["claude", "gemini", "codex", "opencode", "freebuff"],
+        crate::pcb::TaskType::Analysis => &["gemini", "claude", "opencode", "codex", "freebuff"],
+        _ => &["gemini", "opencode", "claude", "codex", "freebuff"],
+    };
+    order
+        .iter()
+        .position(|id| *id == harness_id)
+        .unwrap_or(order.len())
+}
+
+fn rank_harnesses_for_task<F>(
+    specs: Vec<CliHarnessSpec>,
+    task: crate::pcb::TaskType,
+    in_flight_fn: F,
+) -> Vec<CliHarnessSpec>
+where
+    F: Fn(&str) -> usize,
+{
     let tag = task_tag(task);
-    load_bundled_harness_specs().into_iter().find(|spec| {
-        is_harness_enabled(&spec.id)
-            && is_binary_in_path(&spec.binary)
-            && (spec.tasks.is_empty() || spec.tasks.iter().any(|t| t == tag))
-    })
+    let mut matching: Vec<CliHarnessSpec> = specs
+        .into_iter()
+        .filter(|spec| spec.tasks.is_empty() || spec.tasks.iter().any(|t| t == tag))
+        .collect();
+    matching.sort_by_key(|spec| (in_flight_fn(&spec.id), task_priority_rank(task, &spec.id)));
+    matching
+}
+
+/// Returns all user-enabled, installed CLI harnesses matching `task`, ordered by
+/// `(in_flight ASC, task_priority ASC)` for parallel dispatch and CLI-to-CLI failover.
+pub fn ordered_enabled_harnesses_for_task(task: crate::pcb::TaskType) -> Vec<CliHarnessSpec> {
+    let enabled_installed: Vec<CliHarnessSpec> = load_bundled_harness_specs()
+        .into_iter()
+        .filter(|spec| is_harness_enabled(&spec.id) && is_binary_in_path(&spec.binary))
+        .collect();
+    rank_harnesses_for_task(enabled_installed, task, harness_in_flight)
+}
+
+/// Returns the best user-enabled, installed CLI harness matching `task`.
+pub fn pick_enabled_harness_for_task(task: crate::pcb::TaskType) -> Option<CliHarnessSpec> {
+    ordered_enabled_harnesses_for_task(task).into_iter().next()
 }
 
 /// Loads the bundled declarative CLI harness definitions cleanly (panic-free).
@@ -839,5 +919,76 @@ mod tests {
             out.push_str(&chunk.expect("chunk ok"));
         }
         assert!(out.contains("router-v3-ok"), "got: {out}");
+    }
+
+    #[test]
+    fn rank_harnesses_specializes_by_task_and_balances_in_flight() {
+        let specs = load_bundled_harness_specs();
+        let code_ids: Vec<String> =
+            rank_harnesses_for_task(specs.clone(), crate::pcb::TaskType::Code, |_| 0)
+                .into_iter()
+                .map(|s| s.id)
+                .collect();
+        assert_eq!(
+            &code_ids[..3],
+            &[
+                "codex".to_string(),
+                "claude".to_string(),
+                "opencode".to_string()
+            ]
+        );
+
+        let planning_ids: Vec<String> =
+            rank_harnesses_for_task(specs.clone(), crate::pcb::TaskType::Planning, |_| 0)
+                .into_iter()
+                .map(|s| s.id)
+                .collect();
+        assert_eq!(
+            &planning_ids[..3],
+            &[
+                "claude".to_string(),
+                "gemini".to_string(),
+                "codex".to_string()
+            ]
+        );
+
+        let analysis_ids: Vec<String> =
+            rank_harnesses_for_task(specs.clone(), crate::pcb::TaskType::Analysis, |_| 0)
+                .into_iter()
+                .map(|s| s.id)
+                .collect();
+        assert_eq!(
+            &analysis_ids[..3],
+            &[
+                "gemini".to_string(),
+                "claude".to_string(),
+                "opencode".to_string()
+            ]
+        );
+
+        let balanced_ids: Vec<String> =
+            rank_harnesses_for_task(specs, crate::pcb::TaskType::Code, |id| {
+                if id == "codex" {
+                    1
+                } else {
+                    0
+                }
+            })
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(balanced_ids[0], "claude");
+        assert_eq!(balanced_ids.last().map(String::as_str), Some("codex"));
+    }
+
+    #[test]
+    fn acquire_harness_flight_increments_and_drops() {
+        let test_id = "unit-test-flight-guard";
+        let baseline = harness_in_flight(test_id);
+        {
+            let _guard = acquire_harness_flight(test_id);
+            assert_eq!(harness_in_flight(test_id), baseline + 1);
+        }
+        assert_eq!(harness_in_flight(test_id), baseline);
     }
 }

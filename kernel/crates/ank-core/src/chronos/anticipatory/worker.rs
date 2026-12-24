@@ -191,10 +191,20 @@ impl AnticipatoryPrepWorker {
                 let remind_at = (now_local + chrono::Duration::hours(2))
                     .format("%Y-%m-%d %H:%M")
                     .to_string();
+                let raw_desc = payload
+                    .get("summary")
+                    .or_else(|| payload.get("title"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let description = match raw_desc {
+                    Some(text) => text.chars().take(120).collect::<String>(),
+                    None => human_kind_label(kind).to_string(),
+                };
                 steps.push(json!({
                     "action": "create_reminder",
                     "remind_at": remind_at,
-                    "description": format!("Seguimiento anticipatorio: {}", kind),
+                    "description": description,
                 }));
                 if !person.is_empty() {
                     steps.push(json!({
@@ -348,6 +358,18 @@ impl AnticipatoryPrepWorker {
     }
 }
 
+fn human_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "reminder_reschedule" => "Reprogramar recordatorios pendientes",
+        "create_reminder" => "Crear recordatorio sugerido",
+        "whatsapp_inbound" => "Revisar mensaje de WhatsApp",
+        "open_loop_followup" => "Dar seguimiento a compromiso pendiente",
+        "calendar_rearrange" => "Reacomodar evento de agenda",
+        "payment_reconciliation" => "Conciliar pago o factura",
+        _ => "Recordatorio de seguimiento",
+    }
+}
+
 fn json_bounds(raw: &str) -> Option<(usize, usize)> {
     let start = raw.find('{')?;
     let end = raw.rfind('}')?;
@@ -355,5 +377,31 @@ fn json_bounds(raw: &str) -> Option<(usize, usize)> {
         Some((start, end))
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_deterministic_uses_human_spanish_label_instead_of_raw_kind() {
+        let db = TenantDB::open("t_worker_human_label", "key_worker_human_label_123")
+            .expect("open test db");
+        let plan = AnticipatoryPrepWorker::plan_deterministic(
+            &db,
+            "reminder_reschedule",
+            &json!({}),
+            Local::now(),
+        )
+        .expect("plan ok");
+        let desc = plan.composite_plan["steps"][0]["description"]
+            .as_str()
+            .unwrap_or("");
+        assert!(
+            !desc.contains("reminder_reschedule"),
+            "description must not expose raw kind: {desc}"
+        );
+        assert_eq!(desc, "Reprogramar recordatorios pendientes");
     }
 }
