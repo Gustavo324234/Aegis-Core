@@ -208,7 +208,10 @@ pub fn extract_auth_url_and_code(text: &str) -> (Option<String>, Option<String>)
     });
     let device_code = text.split_whitespace().find_map(|token| {
         let trimmed = token.trim_matches(|c: char| {
-            matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | ',' | ';' | ':' | '.')
+            matches!(
+                c,
+                '"' | '\'' | '<' | '>' | '(' | ')' | ',' | ';' | ':' | '.'
+            )
         });
         let bytes = trimmed.as_bytes();
         if bytes.len() == 9
@@ -228,24 +231,10 @@ pub fn extract_auth_url_and_code(text: &str) -> (Option<String>, Option<String>)
     (auth_url, device_code)
 }
 
-#[cfg(windows)]
-fn resolves_to_batch_shim(binary: &str) -> bool {
-    let Some(path_var) = std::env::var_os("PATH") else {
-        return false;
-    };
-    for dir in std::env::split_paths(&path_var) {
-        if dir.join(format!("{binary}.cmd")).is_file()
-            || dir.join(format!("{binary}.bat")).is_file()
-        {
-            return true;
-        }
-    }
-    false
-}
-
-/// Starts the official login command for an allow-listed installed CLI harness,
-/// captures any OAuth URL / device code emitted within ~6s, and leaves the
-/// process alive in the background for up to 180s while the user finishes login.
+/// Starts the official login command for an allow-listed installed CLI harness.
+/// On Windows, opens a dedicated interactive console window so TTY-based CLIs
+/// (`freebuff`, `gemini`, `codex`, `claude`, `opencode`) can prompt and launch
+/// the browser directly without requiring the user to type any command.
 pub async fn start_cli_harness_login(id: &str) -> Result<CliHarnessLoginResult, String> {
     let spec = load_bundled_harness_specs()
         .into_iter()
@@ -257,98 +246,115 @@ pub async fn start_cli_harness_login(id: &str) -> Result<CliHarnessLoginResult, 
     }
 
     #[cfg(windows)]
-    let mut cmd = if resolves_to_batch_shim(&spec.binary) {
-        let mut c = Command::new("cmd");
-        c.arg("/C").arg(&spec.binary).args(&spec.login_args);
-        c
-    } else {
-        let mut c = Command::new(&spec.binary);
-        c.args(&spec.login_args);
-        c
-    };
+    {
+        let title = format!("Aegis Login - {}", spec.display_name);
+        let mut cmd = Command::new("cmd");
+        cmd.arg("/C")
+            .arg("start")
+            .arg(&title)
+            .arg("cmd")
+            .arg("/K")
+            .arg(&spec.binary)
+            .args(&spec.login_args);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed to open login window for '{}': {e}", spec.binary))?;
+        Ok(CliHarnessLoginResult {
+            id: spec.id,
+            binary: spec.binary,
+            auth_url: None,
+            device_code: None,
+            message: format!(
+                "Se abrió la ventana de acceso para {}. Completá el login ahí o en tu navegador y luego cerrala.",
+                spec.display_name
+            ),
+            output: String::new(),
+        })
+    }
+
     #[cfg(not(windows))]
-    let mut cmd = {
-        let mut c = Command::new(&spec.binary);
-        c.args(&spec.login_args);
-        c
-    };
+    {
+        let mut cmd = Command::new(&spec.binary);
+        cmd.args(&spec.login_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
 
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed to spawn '{}' login: {e}", spec.binary))?;
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to spawn '{}' login: {e}", spec.binary))?;
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-
-    if let Some(out) = stdout {
-        let tx_out = tx.clone();
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(out).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let _ = tx_out.send(line);
-            }
-        });
-    }
-    if let Some(err) = stderr {
-        let tx_err = tx.clone();
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(err).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let _ = tx_err.send(line);
-            }
-        });
-    }
-    drop(tx);
-
-    let mut collected = String::new();
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(6);
-    while tokio::time::Instant::now() < deadline {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        match tokio::time::timeout(remaining, rx.recv()).await {
-            Ok(Some(line)) => {
-                collected.push_str(&line);
-                collected.push('\n');
-                let (url, _) = extract_auth_url_and_code(&collected);
-                if url.is_some() {
-                    break;
+        if let Some(out) = stdout {
+            let tx_out = tx.clone();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(out).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let _ = tx_out.send(line);
                 }
-            }
-            Ok(None) | Err(_) => break,
+            });
         }
+        if let Some(err) = stderr {
+            let tx_err = tx.clone();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(err).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let _ = tx_err.send(line);
+                }
+            });
+        }
+        drop(tx);
+
+        let mut collected = String::new();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(6);
+        while tokio::time::Instant::now() < deadline {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            match tokio::time::timeout(remaining, rx.recv()).await {
+                Ok(Some(line)) => {
+                    collected.push_str(&line);
+                    collected.push('\n');
+                    let (url, _) = extract_auth_url_and_code(&collected);
+                    if url.is_some() {
+                        break;
+                    }
+                }
+                Ok(None) | Err(_) => break,
+            }
+        }
+
+        // Keep the login process alive for up to 3 minutes so the browser callback completes.
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(180), child.wait()).await;
+            let _ = child.kill().await;
+        });
+
+        let (auth_url, device_code) = extract_auth_url_and_code(&collected);
+        let message = if auth_url.is_some() {
+            format!(
+                "Abrí el enlace para iniciar sesión en {}.",
+                spec.display_name
+            )
+        } else {
+            format!(
+                "Proceso de login iniciado para {}. Si se abrió tu navegador, completá el acceso ahí.",
+                spec.display_name
+            )
+        };
+
+        Ok(CliHarnessLoginResult {
+            id: spec.id,
+            binary: spec.binary,
+            auth_url,
+            device_code,
+            message,
+            output: tail_chars(&collected, 600),
+        })
     }
-
-    // Keep the login process alive for up to 3 minutes so the browser callback completes.
-    tokio::spawn(async move {
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(180), child.wait()).await;
-        let _ = child.kill().await;
-    });
-
-    let (auth_url, device_code) = extract_auth_url_and_code(&collected);
-    let message = if auth_url.is_some() {
-        format!(
-            "Abrí el enlace para iniciar sesión en {}.",
-            spec.display_name
-        )
-    } else {
-        format!(
-            "Proceso de login iniciado para {}. Si se abrió tu navegador, completá el acceso ahí.",
-            spec.display_name
-        )
-    };
-
-    Ok(CliHarnessLoginResult {
-        id: spec.id,
-        binary: spec.binary,
-        auth_url,
-        device_code,
-        message,
-        output: tail_chars(&collected, 600),
-    })
 }
 
 fn tail_chars(text: &str, max_chars: usize) -> String {
