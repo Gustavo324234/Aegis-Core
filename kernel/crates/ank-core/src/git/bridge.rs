@@ -49,29 +49,74 @@ impl GitHubBridge {
             .default_headers(headers)
             .build()?;
 
+        let bot_name = std::env::var("AEGIS_GIT_BOT_NAME")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "Aegis OS".to_string());
+        let bot_email = std::env::var("AEGIS_GIT_BOT_EMAIL")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "aegis-os@users.noreply.github.com".to_string());
+
         Ok(Self {
             project_root: PathBuf::from(root),
             github_token: token.clone(),
             repo_owner: owner.to_string(),
             repo_name: name.to_string(),
-            bot_name: "Aegis OS".to_string(),
-            bot_email: "bot@aegis-os.dev".to_string(),
+            bot_name,
+            bot_email,
             http,
         })
+    }
+
+    /// Returns `true` for protected default branches (`main`, `master`).
+    pub fn is_protected_branch(branch: &str) -> bool {
+        matches!(
+            branch.trim().to_ascii_lowercase().as_str(),
+            "main" | "master"
+        )
     }
 
     // ── Git local ─────────────────────────────────────────────────────────
 
     pub async fn create_branch(&self, branch_name: &str, from: &str) -> anyhow::Result<()> {
-        self.git(&["checkout", from]).await?;
-        self.git(&["checkout", "-b", branch_name]).await?;
+        if Self::is_protected_branch(branch_name) {
+            anyhow::bail!(
+                "Refusing to create or reset protected branch '{}'.",
+                branch_name
+            );
+        }
+        let _ = self.git(&["fetch", "origin", from]).await;
+        let origin_ref = format!("origin/{}", from);
+        if self
+            .git(&["checkout", "-b", branch_name, &origin_ref])
+            .await
+            .is_err()
+        {
+            self.git(&["checkout", from]).await?;
+            self.git(&["checkout", "-b", branch_name]).await?;
+        }
         Ok(())
     }
 
     pub async fn commit(&self, files: &[&str], message: &str) -> anyhow::Result<String> {
-        let mut add_args = vec!["add"];
-        add_args.extend_from_slice(files);
-        self.git(&add_args).await?;
+        let branch = self.current_branch().await?;
+        if Self::is_protected_branch(&branch) {
+            anyhow::bail!(
+                "Refusing to commit directly to protected branch '{}'. Create a feature branch first.",
+                branch
+            );
+        }
+
+        if files.is_empty() || files == ["."] {
+            self.git(&["add", "-A"]).await?;
+        } else {
+            let mut add_args = vec!["add"];
+            add_args.extend_from_slice(files);
+            self.git(&add_args).await?;
+        }
 
         let commit_message = if message.contains("Co-Authored-By:") {
             message.to_string()
@@ -106,6 +151,12 @@ impl GitHubBridge {
     }
 
     pub async fn push(&self, branch_name: &str) -> anyhow::Result<()> {
+        if Self::is_protected_branch(branch_name) {
+            anyhow::bail!(
+                "Refusing to push directly to protected branch '{}'. Push a feature branch and open a PR.",
+                branch_name
+            );
+        }
         // Token en URL — redactar en cualquier log que sea necesario
         let remote_url = format!(
             "https://***@github.com/{}/{}",
@@ -123,6 +174,14 @@ impl GitHubBridge {
 
     pub async fn status(&self) -> anyhow::Result<String> {
         self.git_output(&["status", "--short"]).await
+    }
+
+    pub async fn diff_stat(&self) -> anyhow::Result<String> {
+        self.git_output(&["diff", "--stat"]).await
+    }
+
+    pub async fn diff_cached_stat(&self) -> anyhow::Result<String> {
+        self.git_output(&["diff", "--cached", "--stat"]).await
     }
 
     pub async fn list_commits(
@@ -334,7 +393,7 @@ impl GitHubBridge {
 
     async fn git_with_url_push(&self, remote_url: &str, branch: &str) -> anyhow::Result<()> {
         let status = tokio::process::Command::new("git")
-            .args(["push", remote_url, branch])
+            .args(["push", "-u", remote_url, branch])
             .current_dir(&self.project_root)
             .status()
             .await?;
@@ -387,4 +446,20 @@ pub enum CiState {
     Success,
     Failure,
     Cancelled,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protected_branch_guard_blocks_main_and_master() {
+        assert!(GitHubBridge::is_protected_branch("main"));
+        assert!(GitHubBridge::is_protected_branch("MAIN"));
+        assert!(GitHubBridge::is_protected_branch(" master "));
+        assert!(!GitHubBridge::is_protected_branch(
+            "feat/agent-coding-pr-workflow"
+        ));
+        assert!(!GitHubBridge::is_protected_branch("aegis/fix-clippy-123"));
+    }
 }

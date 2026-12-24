@@ -57,7 +57,7 @@ impl CognitiveHAL {
         // `users/default/workspace` — so a specialist's `git clone` and every
         // read_file/list_files ran against the wrong (shared "default")
         // workspace, breaking the clone-and-verify flow and tenant isolation.
-        let agent_tenant_id: Option<String> = {
+        let (agent_tenant_id, agent_session_key): (Option<String>, Option<String>) = {
             let orch = self.agent_orchestrator.read().await.clone();
             match orch {
                 Some(o) => o
@@ -65,9 +65,16 @@ impl CognitiveHAL {
                     .read()
                     .await
                     .get(&agent_id)
-                    .map(|n| n.tenant_id.clone())
-                    .filter(|t| !t.is_empty()),
-                None => None,
+                    .map(|n| {
+                        let tid = (!n.tenant_id.is_empty()).then(|| n.tenant_id.clone());
+                        let sk = n
+                            .session_key
+                            .clone()
+                            .filter(|s| !s.trim().is_empty() && s != "default");
+                        (tid, sk)
+                    })
+                    .unwrap_or((None, None)),
+                None => (None, None),
             }
         };
 
@@ -626,6 +633,7 @@ impl CognitiveHAL {
             // CORE-FIX: carry the real tenant so workspace-scoped tools resolve
             // to users/<tenant>/workspace instead of users/default.
             mock_pcb.tenant_id = agent_tenant_id.clone();
+            mock_pcb.session_key = agent_session_key.clone();
 
             for tc in &tool_calls {
                 let result = self

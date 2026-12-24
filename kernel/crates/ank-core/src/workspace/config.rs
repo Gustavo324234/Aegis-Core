@@ -17,9 +17,24 @@ impl WorkspaceConfig {
     /// Carga toda la configuración del workspace como struct tipado.
     /// Los campos faltantes retornan sus valores por defecto.
     pub fn load_all(db: &TenantDB) -> anyhow::Result<WorkspaceSettings> {
-        let github_token = db.workspace_config_get("github_token")?;
-        let project_root = db.workspace_config_get("project_root")?;
-        let github_repo = db.workspace_config_get("github_repo")?;
+        let env_non_empty = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let github_token = db
+            .workspace_config_get("github_token")?
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| env_non_empty("AEGIS_GITHUB_TOKEN"));
+        let project_root = db
+            .workspace_config_get("project_root")?
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| env_non_empty("AEGIS_PROJECT_ROOT"));
+        let github_repo = db
+            .workspace_config_get("github_repo")?
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| env_non_empty("AEGIS_GITHUB_REPO"));
         let orion_id_token = db.workspace_config_get("orion_id_token")?;
 
         let terminal_allowlist = db

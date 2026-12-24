@@ -9,6 +9,8 @@
     - "login"
   args:
     - "-p"
+    - "--permission-mode"
+    - "acceptEdits"
   enabled: false
   tasks:
     - code
@@ -48,6 +50,7 @@
     - "login"
   args:
     - "exec"
+    - "--full-auto"
   enabled: false
   tasks:
     - code
@@ -58,6 +61,7 @@
   install_package: "@google/gemini-cli"
   login_args: []
   args:
+    - "-y"
     - "-p"
   enabled: false
   tasks:

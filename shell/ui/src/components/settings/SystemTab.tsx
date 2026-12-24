@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore } from '../../store/useAegisStore';
 import { useTranslation } from '../../i18n';
 import TrainingPanel from '../TrainingPanel';
+import { WorkspaceGitHubCard } from './WorkspaceGitHubCard';
 
 interface ChatMessage {
     timestamp: string;
@@ -265,7 +266,7 @@ export const SystemTab: React.FC<{ tenantId: string; sessionKey: string }> = ({ 
             lastRoutingInfo: s.lastRoutingInfo,
         })),
     );
-    const [subSection, setSubSection] = useState<'logs' | 'training'>('logs');
+    const [subSection, setSubSection] = useState<'logs' | 'workspace' | 'training'>('logs');
 
     return (
         <div className="space-y-5">
@@ -306,6 +307,17 @@ export const SystemTab: React.FC<{ tenantId: string; sessionKey: string }> = ({ 
                 </button>
                 <button
                     type="button"
+                    onClick={() => setSubSection('workspace')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono transition-colors ${
+                        subSection === 'workspace'
+                            ? 'bg-aegis-cyan/20 text-aegis-cyan border border-aegis-cyan/30'
+                            : 'text-white/50 hover:text-white'
+                    }`}
+                >
+                    Workspace y GitHub
+                </button>
+                <button
+                    type="button"
                     onClick={() => setSubSection('training')}
                     className={`px-3 py-1.5 rounded-lg text-xs font-mono transition-colors ${
                         subSection === 'training'
@@ -319,6 +331,8 @@ export const SystemTab: React.FC<{ tenantId: string; sessionKey: string }> = ({ 
 
             {subSection === 'logs' ? (
                 <LogsTab tenantId={tenantId} sessionKey={sessionKey} />
+            ) : subSection === 'workspace' ? (
+                <WorkspaceGitHubCard tenantId={tenantId} sessionKey={sessionKey} />
             ) : (
                 <TrainingPanel tenantId={tenantId} sessionKey={sessionKey} />
             )}

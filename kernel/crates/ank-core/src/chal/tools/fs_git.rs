@@ -561,6 +561,338 @@ impl CognitiveHAL {
                 }
             }
 
+            "manage_git_pr" => {
+                let action = args
+                    .get("action")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                let tenant_id = pcb.tenant_id.as_deref().unwrap_or("default");
+                let Some(session_key) = Self::valid_pcb_session_key(pcb) else {
+                    return serde_json::json!({
+                        "error": "missing_session_key",
+                        "message": "No hay clave de sesión válida para abrir el enclave del tenant."
+                    })
+                    .to_string();
+                };
+                let settings = match crate::enclave::TenantDB::open(tenant_id, session_key)
+                    .and_then(|db| crate::workspace::config::WorkspaceConfig::load_all(&db))
+                {
+                    Ok(s) => s,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "error": "workspace_config_load_failed",
+                            "detail": e.to_string(),
+                        })
+                        .to_string();
+                    }
+                };
+                let project_root = match settings.project_root.as_deref().map(str::trim) {
+                    Some(r) if !r.is_empty() && std::path::Path::new(r).is_dir() => r.to_string(),
+                    _ => {
+                        return serde_json::json!({
+                            "error": "project_root_not_configured",
+                            "message": "Configurá project_root en Ajustes -> Sistema -> Workspace y GitHub."
+                        })
+                        .to_string();
+                    }
+                };
+
+                let local_git_out = |git_args: Vec<String>| {
+                    let root = project_root.clone();
+                    async move {
+                        let out = tokio::process::Command::new("git")
+                            .args(&git_args)
+                            .current_dir(&root)
+                            .output()
+                            .await?;
+                        if !out.status.success() {
+                            let err = String::from_utf8_lossy(&out.stderr);
+                            anyhow::bail!("git failed: {}", err.trim());
+                        }
+                        Ok::<String, anyhow::Error>(
+                            String::from_utf8_lossy(&out.stdout).to_string(),
+                        )
+                    }
+                };
+
+                let needs_github = matches!(action, "push" | "create_pr" | "pr_checks");
+                if needs_github {
+                    let bridge = match crate::git::bridge::GitHubBridge::new(&settings) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            return serde_json::json!({
+                                "error": "github_not_configured",
+                                "message": "Configurá github_token y github_repo en Ajustes -> Sistema -> Workspace y GitHub.",
+                                "detail": e.to_string(),
+                            })
+                            .to_string();
+                        }
+                    };
+                    return match action {
+                        "push" => {
+                            let branch = match args.get("branch_name").and_then(|v| v.as_str()) {
+                                Some(b) if !b.trim().is_empty() => b.trim().to_string(),
+                                _ => match bridge.current_branch().await {
+                                    Ok(b) => b,
+                                    Err(e) => {
+                                        return serde_json::json!({ "error": e.to_string() })
+                                            .to_string();
+                                    }
+                                },
+                            };
+                            match bridge.push(&branch).await {
+                                Ok(()) => serde_json::json!({
+                                    "status": "pushed",
+                                    "branch": branch,
+                                    "repo": format!("{}/{}", bridge.repo_owner, bridge.repo_name),
+                                })
+                                .to_string(),
+                                Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+                            }
+                        }
+                        "create_pr" => {
+                            let title = args
+                                .get("title")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .trim();
+                            let body = args
+                                .get("body")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .trim();
+                            let base = args
+                                .get("base_branch")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("main");
+                            let head = match args.get("branch_name").and_then(|v| v.as_str()) {
+                                Some(b) if !b.trim().is_empty() => b.trim().to_string(),
+                                _ => match bridge.current_branch().await {
+                                    Ok(b) => b,
+                                    Err(e) => {
+                                        return serde_json::json!({ "error": e.to_string() })
+                                            .to_string();
+                                    }
+                                },
+                            };
+                            if title.is_empty() {
+                                return serde_json::json!({ "error": "missing_title" }).to_string();
+                            }
+                            if crate::git::bridge::GitHubBridge::is_protected_branch(&head) {
+                                return serde_json::json!({
+                                    "error": "protected_branch",
+                                    "message": "No se puede abrir un PR desde main/master. Creá una rama primero."
+                                })
+                                .to_string();
+                            }
+                            match bridge.create_pr(title, body, &head, base).await {
+                                Ok(pr) => serde_json::json!({
+                                    "status": "pr_created",
+                                    "pr_number": pr.number,
+                                    "pr_url": pr.url,
+                                    "title": pr.title,
+                                    "head": pr.head,
+                                    "base": pr.base,
+                                })
+                                .to_string(),
+                                Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+                            }
+                        }
+                        "pr_checks" => {
+                            let pr_number = match args.get("pr_number").and_then(|v| v.as_u64()) {
+                                Some(n) => n,
+                                None => {
+                                    return serde_json::json!({ "error": "missing_pr_number" })
+                                        .to_string();
+                                }
+                            };
+                            match bridge.get_pr_checks(pr_number).await {
+                                Ok(checks) => serde_json::json!({
+                                    "pr_number": pr_number,
+                                    "checks": checks,
+                                })
+                                .to_string(),
+                                Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+                            }
+                        }
+                        _ => serde_json::json!({ "error": "unsupported_action" }).to_string(),
+                    };
+                }
+
+                match action {
+                    "status" => {
+                        let branch = local_git_out(vec![
+                            "rev-parse".into(),
+                            "--abbrev-ref".into(),
+                            "HEAD".into(),
+                        ])
+                        .await
+                        .unwrap_or_default();
+                        match local_git_out(vec!["status".into(), "--short".into()]).await {
+                            Ok(st) => serde_json::json!({
+                                "branch": branch.trim(),
+                                "project_root": project_root,
+                                "status": st.trim(),
+                            })
+                            .to_string(),
+                            Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+                        }
+                    }
+                    "diff_stat" => {
+                        let unstaged = local_git_out(vec!["diff".into(), "--stat".into()])
+                            .await
+                            .unwrap_or_default();
+                        let cached =
+                            local_git_out(vec!["diff".into(), "--cached".into(), "--stat".into()])
+                                .await
+                                .unwrap_or_default();
+                        serde_json::json!({
+                            "project_root": project_root,
+                            "diff_stat": unstaged.trim(),
+                            "diff_cached_stat": cached.trim(),
+                        })
+                        .to_string()
+                    }
+                    "create_branch" => {
+                        let branch_name = match args.get("branch_name").and_then(|v| v.as_str()) {
+                            Some(b) if !b.trim().is_empty() => b.trim().to_string(),
+                            _ => {
+                                return serde_json::json!({ "error": "missing_branch_name" })
+                                    .to_string()
+                            }
+                        };
+                        if crate::git::bridge::GitHubBridge::is_protected_branch(&branch_name) {
+                            return serde_json::json!({
+                                "error": "protected_branch",
+                                "message": "No se puede crear ni pisar main/master."
+                            })
+                            .to_string();
+                        }
+                        let base = args
+                            .get("base_branch")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("main");
+                        let _ =
+                            local_git_out(vec!["fetch".into(), "origin".into(), base.into()]).await;
+                        let origin_ref = format!("origin/{base}");
+                        let res = if local_git_out(vec![
+                            "checkout".into(),
+                            "-b".into(),
+                            branch_name.clone(),
+                            origin_ref,
+                        ])
+                        .await
+                        .is_ok()
+                        {
+                            Ok(())
+                        } else {
+                            let _ = local_git_out(vec!["checkout".into(), base.into()]).await;
+                            local_git_out(vec!["checkout".into(), "-b".into(), branch_name.clone()])
+                                .await
+                                .map(|_| ())
+                        };
+                        match res {
+                            Ok(()) => serde_json::json!({
+                                "status": "branch_created",
+                                "branch": branch_name,
+                                "base": base,
+                            })
+                            .to_string(),
+                            Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+                        }
+                    }
+                    "commit" => {
+                        let branch = local_git_out(vec![
+                            "rev-parse".into(),
+                            "--abbrev-ref".into(),
+                            "HEAD".into(),
+                        ])
+                        .await
+                        .unwrap_or_default();
+                        let branch = branch.trim().to_string();
+                        if crate::git::bridge::GitHubBridge::is_protected_branch(&branch) {
+                            return serde_json::json!({
+                                "error": "protected_branch",
+                                "message": "No se puede commitear directo en main/master. Creá una rama primero."
+                            })
+                            .to_string();
+                        }
+                        let message = args
+                            .get("message")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .trim();
+                        if message.is_empty() {
+                            return serde_json::json!({ "error": "missing_commit_message" })
+                                .to_string();
+                        }
+                        let files: Vec<String> = args
+                            .get("files")
+                            .and_then(|v| v.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                                    .filter(|s| !s.is_empty())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let mut add_args = vec!["add".to_string()];
+                        if files.is_empty() {
+                            add_args.push("-A".to_string());
+                        } else {
+                            add_args.extend(files);
+                        }
+                        if let Err(e) = local_git_out(add_args).await {
+                            return serde_json::json!({ "error": e.to_string() }).to_string();
+                        }
+                        let bot_name = std::env::var("AEGIS_GIT_BOT_NAME")
+                            .ok()
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| "Aegis OS".to_string());
+                        let bot_email = std::env::var("AEGIS_GIT_BOT_EMAIL")
+                            .ok()
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| "aegis-os@users.noreply.github.com".to_string());
+                        let commit_msg = if message.contains("Co-Authored-By:") {
+                            message.to_string()
+                        } else {
+                            format!("{message}\n\nCo-Authored-By: {bot_name} <{bot_email}>")
+                        };
+                        match local_git_out(vec![
+                            "-c".into(),
+                            format!("user.name={bot_name}"),
+                            "-c".into(),
+                            format!("user.email={bot_email}"),
+                            "commit".into(),
+                            "-m".into(),
+                            commit_msg,
+                        ])
+                        .await
+                        {
+                            Ok(_) => {
+                                let sha = local_git_out(vec!["rev-parse".into(), "HEAD".into()])
+                                    .await
+                                    .unwrap_or_default();
+                                serde_json::json!({
+                                    "status": "committed",
+                                    "branch": branch,
+                                    "commit_sha": sha.trim(),
+                                })
+                                .to_string()
+                            }
+                            Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+                        }
+                    }
+                    _ => serde_json::json!({ "error": format!("unknown_action: {action}") })
+                        .to_string(),
+                }
+            }
+
             // CORE-375: Herramientas personales instantáneas del Chat Agent
             _ => format!("{{\"error\":\"Unknown tool: {}\"}}", name),
         }

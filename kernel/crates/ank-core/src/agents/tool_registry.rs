@@ -191,6 +191,7 @@ impl ToolRegistry {
                     Self::write_file(),
                     Self::list_files(),
                     Self::execute_command(),
+                    Self::manage_git_pr(),
                     Self::web_search(),
                     Self::inspect_github_repo(),
                 ]
