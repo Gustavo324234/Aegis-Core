@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Plus, Trash2, RefreshCw, Key, Download, Upload } from 'lucide-react';
+import { Plus, Trash2, RefreshCw, Key, Download, Upload, ExternalLink } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from '../../i18n';
+import { PROVIDER_PRESETS, ProviderType } from '../../constants/enginePresets';
 
 interface KeyInfo {
     key_id: string;
@@ -376,7 +377,7 @@ const GlobalKeyManager: React.FC<{ tenantId: string; sessionKey: string }> = ({ 
                         exit={{ opacity: 0, height: 0, marginTop: 0 }}
                         className="overflow-hidden"
                     >
-                        <div className="w-full bg-white/5 border border-white/10 rounded-2xl p-6 shadow-2xl">
+                        <div className="w-full bg-[#0c121b] border border-white/15 rounded-2xl p-6 shadow-2xl">
                             <h4 className="text-sm font-mono font-bold tracking-widest uppercase text-white mb-6">Agregar API Key Global</h4>
                             <form onSubmit={handleAdd} className="space-y-4">
                                 <div>
@@ -393,7 +394,20 @@ const GlobalKeyManager: React.FC<{ tenantId: string; sessionKey: string }> = ({ 
                                 </div>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div>
-                                        <label className="block text-xs font-mono text-white/40 uppercase tracking-widest mb-1">API Key *</label>
+                                        <div className="flex items-center justify-between gap-2 mb-1">
+                                            <label className="block text-xs font-mono text-white/40 uppercase tracking-widest">API Key *</label>
+                                            {PROVIDER_PRESETS[provider as ProviderType]?.keyLink && (
+                                                <a
+                                                    href={PROVIDER_PRESETS[provider as ProviderType].keyLink ?? undefined}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-aegis-cyan/30 bg-aegis-cyan/10 text-[10px] font-mono text-aegis-cyan hover:bg-aegis-cyan/20 transition-colors shrink-0"
+                                                >
+                                                    Conseguir API Key
+                                                    <ExternalLink className="w-3 h-3" />
+                                                </a>
+                                            )}
+                                        </div>
                                         <input
                                             type="password"
                                             value={apiKey}
@@ -449,12 +463,12 @@ const GlobalKeyManager: React.FC<{ tenantId: string; sessionKey: string }> = ({ 
 
             <AnimatePresence>
                 {passwordPromptType && (
-                    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+                    <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-50 p-4">
                         <motion.div
                             initial={{ scale: 0.95, opacity: 0 }}
                             animate={{ scale: 1, opacity: 1 }}
                             exit={{ scale: 0.95, opacity: 0 }}
-                            className="bg-zinc-900 border border-white/10 rounded-2xl p-6 max-w-md w-full shadow-2xl font-mono text-xs"
+                            className="bg-[#0c121b] border border-white/15 rounded-2xl p-6 max-w-md w-full shadow-2xl font-mono text-xs"
                         >
                             <h4 className="text-sm font-bold tracking-widest uppercase text-white mb-4">
                                 {passwordPromptType === 'export' ? 'Exportar Llaves' : 'Importar Llaves'}

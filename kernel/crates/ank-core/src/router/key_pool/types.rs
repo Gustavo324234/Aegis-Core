@@ -92,7 +92,14 @@ pub(crate) fn can_route_via_openrouter(provider: &str, model_id: &str) -> bool {
     }
     if matches!(
         provider,
-        "ollama" | "ollama_cloud" | "groq" | "gemini" | "cerebras" | "sambanova" | "github_models"
+        "ollama"
+            | "ollama_cloud"
+            | "groq"
+            | "gemini"
+            | "mistral"
+            | "cerebras"
+            | "sambanova"
+            | "github_models"
     ) {
         return false;
     }

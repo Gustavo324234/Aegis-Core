@@ -250,6 +250,15 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         "revisa el codigo",
         "compila",
         "compilá",
+        "qué pasó",
+        "que paso",
+        "reporte",
+        "informe",
+        "cómo va",
+        "como va",
+        "terminó",
+        "termino",
+        "resultado",
     ];
     if CognitiveHAL::is_technical_request(prompt)
         || CognitiveHAL::has_technical_context(prompt, history)

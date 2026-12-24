@@ -248,24 +248,52 @@ const MusicPlayer: React.FC = () => {
                 return;
             }
 
+            if (spotifyPlayerRef.current && !spotifyDeviceIdRef.current) {
+                setSpotifySdkFailed(true);
+                setPlayerReady(true);
+                return;
+            }
+
+            const sdkFallbackTimer = window.setTimeout(() => {
+                if (!spotifyDeviceIdRef.current) {
+                    setSpotifySdkFailed(true);
+                    setPlayerReady(true);
+                }
+            }, 7000);
+
             const initSpotifySdk = () => {
                 if (!window.Spotify?.Player) {
                     setSpotifySdkFailed(true);
                     return;
                 }
-                if (spotifyPlayerRef.current) return;
+                if (spotifyPlayerRef.current) {
+                    if (!spotifyDeviceIdRef.current) {
+                        setSpotifySdkFailed(true);
+                        setPlayerReady(true);
+                    }
+                    return;
+                }
 
                 const spPlayer = new window.Spotify.Player({
                     name: 'Aegis OS Web Player',
                     getOAuthToken: (cb) => {
                         void fetchSpotifyToken().then((tok) => {
-                            if (tok) cb(tok);
+                            if (tok) {
+                                cb(tok);
+                            } else {
+                                spPlayer.disconnect();
+                                spotifyPlayerRef.current = null;
+                                setSpotifySdkFailed(true);
+                                setPlayerReady(true);
+                            }
                         });
                     },
                     volume: useMusicStore.getState().volume / 100,
                 });
 
                 spPlayer.addListener('ready', ({ device_id }: { device_id: string }) => {
+                    window.clearTimeout(sdkFallbackTimer);
+                    setSpotifySdkFailed(false);
                     spotifyDeviceIdRef.current = device_id;
                     const activeTrack = useMusicStore.getState().currentTrack;
                     if (activeTrack?.provider === 'spotify') {
@@ -336,7 +364,9 @@ const MusicPlayer: React.FC = () => {
                     document.head.appendChild(sdkTag);
                 }
             }
-            return;
+            return () => {
+                window.clearTimeout(sdkFallbackTimer);
+            };
         }
 
         const videoId = currentTrack.videoId;

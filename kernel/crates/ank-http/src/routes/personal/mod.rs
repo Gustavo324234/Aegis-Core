@@ -77,6 +77,7 @@ pub fn router() -> Router<AppState> {
             "/proactive/radar",
             get(proactive_standing_orders::get_anticipatory_radar),
         )
+        .route("/proactive/scan", post(proactive::scan_proactive_radar))
         .route(
             "/proactive/anticipatory-settings",
             get(proactive_standing_orders::get_anticipatory_settings)

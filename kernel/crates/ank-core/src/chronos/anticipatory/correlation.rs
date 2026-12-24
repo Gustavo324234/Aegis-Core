@@ -233,6 +233,7 @@ fn consolidated_kind(signals: &[&SignalRecord]) -> String {
     if has_any(&[
         "reminder_overdue",
         "reminder_due",
+        "reminder_upcoming",
         "create_reminder",
         "reminder_reschedule",
     ]) {

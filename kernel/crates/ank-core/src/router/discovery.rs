@@ -266,9 +266,13 @@ async fn fetch_openai_compatible(
                 .as_u64()
                 .or_else(|| m["context_window"].as_u64())
                 .map(|v| v as u32);
-            let supports_tools = m["supported_parameters"]
-                .as_array()
-                .map(|arr| arr.iter().any(|v| v.as_str() == Some("tools")));
+            let supports_tools = if id.to_ascii_lowercase().starts_with("allam") {
+                Some(false)
+            } else {
+                m["supported_parameters"]
+                    .as_array()
+                    .map(|arr| arr.iter().any(|v| v.as_str() == Some("tools")))
+            };
             Some(DiscoveredModel {
                 model_id: id,
                 display_name,

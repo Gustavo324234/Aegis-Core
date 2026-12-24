@@ -400,10 +400,21 @@ impl CloudProxyDriver {
                 .client
                 .post(&self.api_url)
                 .header("Authorization", format!("Bearer {}", self.api_key))
-                .timeout(std::time::Duration::from_secs(self.ttft_timeout_secs))
                 .json(&request_body);
 
-            match request.send().await {
+            let ttft_secs = self.ttft_timeout_secs.max(10);
+            let send_result =
+                match tokio::time::timeout(Duration::from_secs(ttft_secs), request.send()).await {
+                    Ok(res) => res,
+                    Err(_) => {
+                        return Err(SystemError::HardwareFailure(format!(
+                            "TTFT headers timeout after {}s for {}",
+                            ttft_secs, self.model_id
+                        )));
+                    }
+                };
+
+            match send_result {
                 Ok(response) => {
                     if response.status().is_success() {
                         return Ok(response);

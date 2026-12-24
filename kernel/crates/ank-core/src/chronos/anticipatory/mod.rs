@@ -258,6 +258,49 @@ fn create_opportunities_from_signals(
     }
     let _expired = db.expire_overdue_opportunities(now)?;
     let open_loop_signals = open_loops::scan_due_open_loops(db, now)?;
+    // QA-V3-11: ingest upcoming local reminders (next 48h) so Radar shows real local signals.
+    if let Ok(reminders) = db.get_reminders(25) {
+        for r in reminders {
+            let status = r.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            if status != "pending" {
+                continue;
+            }
+            let Some(rid) = r.get("id").and_then(|v| v.as_i64()) else {
+                continue;
+            };
+            let remind_at = r.get("remind_at").and_then(|v| v.as_str()).unwrap_or("");
+            let desc = r.get("description").and_then(|v| v.as_str()).unwrap_or("");
+            let is_within_48h = chrono::DateTime::parse_from_rfc3339(remind_at)
+                .map(|dt| dt.with_timezone(&Utc) <= now + chrono::Duration::hours(48))
+                .or_else(|_| {
+                    chrono::NaiveDateTime::parse_from_str(remind_at, "%Y-%m-%d %H:%M:%S")
+                        .or_else(|_| {
+                            chrono::NaiveDateTime::parse_from_str(remind_at, "%Y-%m-%d %H:%M")
+                        })
+                        .map(|ndt| ndt.and_utc() <= now + chrono::Duration::hours(48))
+                })
+                .unwrap_or(false);
+            if !is_within_48h {
+                continue;
+            }
+            let signal = NewProactiveSignal {
+                source_sensor: "chronos_local_reminders".to_string(),
+                signal_kind: "reminder_upcoming".to_string(),
+                signal_ref: format!("reminder:{rid}"),
+                entities: json!({
+                    "reminder_id": rid,
+                    "description": desc,
+                    "remind_at": remind_at,
+                }),
+                summary_sandboxed: format!("Recordatorio próximo: {desc} ({remind_at})"),
+                urgency_hint: "normal".to_string(),
+                trusted_level0: true,
+                dedup_key: sha256_hex(&format!("local_reminder:{rid}:{remind_at}")),
+                observed_at: Some(format_db_datetime(now)),
+            };
+            let _ = db.record_proactive_signal(&signal);
+        }
+    }
     let raw_signals = db.list_unprocessed_signals(cfg.max_signals_scanned)?;
     let signals_scanned = raw_signals.len();
     let records: Vec<SignalRecord> = raw_signals

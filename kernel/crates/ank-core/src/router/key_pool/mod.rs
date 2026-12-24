@@ -511,4 +511,103 @@ mod tests {
         assert_eq!(key.key_id, "alice-key");
         assert!(pool.list_global_keys().await.is_empty());
     }
+
+    struct MemoryPersistor {
+        pcbs: tokio::sync::Mutex<std::collections::HashMap<String, PCB>>,
+    }
+
+    #[async_trait::async_trait]
+    impl StatePersistor for MemoryPersistor {
+        async fn save_pcb(&self, pcb: &PCB) -> Result<()> {
+            self.pcbs.lock().await.insert(pcb.pid.clone(), pcb.clone());
+            Ok(())
+        }
+        async fn delete_pcb(&self, pid: &str) -> Result<()> {
+            self.pcbs.lock().await.remove(pid);
+            Ok(())
+        }
+        async fn load_all_pcbs(&self) -> Result<Vec<PCB>> {
+            Ok(self.pcbs.lock().await.values().cloned().collect())
+        }
+        async fn flush(&self) -> Result<()> {
+            Ok(())
+        }
+        async fn get_voice_profile(&self, _tenant_id: &str) -> Result<Option<VoiceProfile>> {
+            Ok(None)
+        }
+        async fn update_voice_profile(&self, _profile: VoiceProfile) -> Result<()> {
+            Ok(())
+        }
+        async fn save_voice_fingerprint(
+            &self,
+            _tenant_id: &str,
+            _fingerprint: &[f32],
+            _threshold: f32,
+        ) -> Result<()> {
+            Ok(())
+        }
+        async fn get_voice_fingerprint(&self, _tenant_id: &str) -> Result<Option<(Vec<f32>, f32)>> {
+            Ok(None)
+        }
+        async fn delete_voice_fingerprint(&self, _tenant_id: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn test_add_global_key_deduplicates_persisted_rows() -> anyhow::Result<()> {
+        let store = Arc::new(MemoryPersistor {
+            pcbs: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+        });
+        let pool = KeyPool::new(store.clone());
+
+        pool.add_global_key(ApiKeyEntry {
+            key_id: "id-first".to_string(),
+            provider: "openrouter".to_string(),
+            api_key: "sk-or-same".to_string(),
+            api_url: Some("https://openrouter.ai/api/v1".to_string()),
+            label: Some("Env (openrouter) #1".to_string()),
+            is_active: true,
+            rate_limited_until: None,
+            active_models: None,
+            is_free_tier: true,
+        })
+        .await?;
+
+        pool.add_global_key(ApiKeyEntry {
+            key_id: "id-second".to_string(),
+            provider: "openrouter".to_string(),
+            api_key: "sk-or-same".to_string(),
+            api_url: Some("https://openrouter.ai/api/v1".to_string()),
+            label: Some("Env (openrouter) #1 updated".to_string()),
+            is_active: true,
+            rate_limited_until: None,
+            active_models: None,
+            is_free_tier: true,
+        })
+        .await?;
+
+        let keys = pool.list_global_keys().await;
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].key_id, "id-first");
+        assert_eq!(store.pcbs.lock().await.len(), 1);
+
+        // Simulate legacy duplicate rows already saved in SQLite and ensure load() prunes them.
+        let mut dup_pcb = store
+            .pcbs
+            .lock()
+            .await
+            .get("keypool:global:id-first")
+            .cloned()
+            .expect("persisted row exists");
+        dup_pcb.pid = "keypool:global:id-legacy-dup".to_string();
+        store.save_pcb(&dup_pcb).await?;
+        assert_eq!(store.pcbs.lock().await.len(), 2);
+
+        let reloaded = KeyPool::new(store.clone());
+        reloaded.load().await?;
+        assert_eq!(reloaded.list_global_keys().await.len(), 1);
+        assert_eq!(store.pcbs.lock().await.len(), 1);
+        Ok(())
+    }
 }

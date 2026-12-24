@@ -94,6 +94,14 @@ pub(super) fn is_permanent_model_failure(err: &SystemError) -> bool {
             return true;
         }
     }
+    // Invalid model IDs or unsupported tool-calling models (e.g. OpenRouter 400
+    // "mistral/... is not a valid model ID", Groq allam-2-7b "`tool calling` is not supported")
+    if lower.contains("not a valid model")
+        || lower.contains("tool calling` is not supported")
+        || lower.contains("tool calling is not supported")
+    {
+        return true;
+    }
     // Deprecated/removed model IDs (e.g. Google AI Studio 404 "no longer available to new users")
     lower.contains("404")
         && (lower.contains("not found")
@@ -502,5 +510,20 @@ mod summarise_tests {
     fn permanent_failure_ignores_plain_500() {
         let e = SystemError::HardwareFailure("API Error 500 Internal Server Error".into());
         assert!(!is_permanent_model_failure(&e));
+    }
+
+    #[test]
+    fn permanent_failure_detects_invalid_model_and_unsupported_tools() {
+        let invalid = SystemError::HardwareFailure(
+            "Cloud API Error 400 Bad Request: {\"error\":{\"message\":\"mistral/mistral-small-latest is not a valid model ID\",\"code\":400}}"
+                .into(),
+        );
+        assert!(is_permanent_model_failure(&invalid));
+
+        let no_tools = SystemError::HardwareFailure(
+            "Cloud API Error 400 Bad Request: {\"error\":{\"message\":\"`tool calling` is not supported with this model\"}}"
+                .into(),
+        );
+        assert!(is_permanent_model_failure(&no_tools));
     }
 }

@@ -236,17 +236,82 @@ impl AgentOrchestrator {
                         .collect::<Vec<_>>()
                         .join("\n");
 
-                    // CORE-384: Si AntigravityRunner está activo, delegar el turno al SDK oficial `google-antigravity`
+                    // QA-V3-12: Prefer user-enabled local CLI harnesses before Antigravity SDK or CMR.
                     let mut agy_completed: Option<(String, String)> = None;
-                    if agy_runner.is_enabled() {
-                        let effective_task = if child_reports_text.is_empty() {
-                            task_description.clone()
-                        } else {
-                            format!(
-                                "[REPORTES DE SUBAGENTES]\n{}\n\n[TAREA]\n{}",
-                                child_reports_text, task_description
-                            )
-                        };
+                    let effective_task = if child_reports_text.is_empty() {
+                        task_description.clone()
+                    } else {
+                        format!(
+                            "[REPORTES DE SUBAGENTES]\n{}\n\n[TAREA]\n{}",
+                            child_reports_text, task_description
+                        )
+                    };
+                    if let Some(harness_spec) =
+                        crate::chal::drivers::cli_harness::pick_enabled_harness_for_task(task_type)
+                    {
+                        use crate::chal::InferenceDriver;
+                        use futures_util::StreamExt;
+                        let driver = crate::chal::drivers::cli_harness::CliHarnessDriver::new(
+                            harness_spec.clone(),
+                        );
+                        let msgs = vec![
+                            crate::chal::ChatMessage {
+                                role: crate::chal::ChatRole::System,
+                                content: Some(system_prompt.clone()),
+                                ..Default::default()
+                            },
+                            crate::chal::ChatMessage {
+                                role: crate::chal::ChatRole::User,
+                                content: Some(effective_task.clone()),
+                                ..Default::default()
+                            },
+                        ];
+                        let run_res =
+                            tokio::time::timeout(std::time::Duration::from_secs(300), async {
+                                let mut stream = driver.generate_stream(msgs, None, None).await?;
+                                let mut acc = String::new();
+                                while let Some(chunk) = stream.next().await {
+                                    if let Ok(text) = chunk {
+                                        acc.push_str(&text);
+                                    }
+                                }
+                                Ok::<String, crate::chal::SystemError>(acc)
+                            })
+                            .await;
+                        match run_res {
+                            Ok(Ok(out)) if !out.trim().is_empty() => {
+                                info!(
+                                    "[{}][QA-V3-12] Completado vía CLI Harness '{}' ({} chars)",
+                                    role_label,
+                                    harness_spec.id,
+                                    out.len()
+                                );
+                                agy_completed =
+                                    Some((out, format!("cli-harness:{}", harness_spec.id)));
+                            }
+                            Ok(Ok(_)) => {
+                                warn!(
+                                    "[{}][QA-V3-12] CLI Harness '{}' devolvió salida vacía, haciendo fallback...",
+                                    role_label, harness_spec.id
+                                );
+                            }
+                            Ok(Err(e)) => {
+                                warn!(
+                                    "[{}][QA-V3-12] CLI Harness '{}' falló ({}), haciendo fallback...",
+                                    role_label, harness_spec.id, e
+                                );
+                            }
+                            Err(_) => {
+                                warn!(
+                                    "[{}][QA-V3-12] CLI Harness '{}' superó el timeout (300s), haciendo fallback...",
+                                    role_label, harness_spec.id
+                                );
+                            }
+                        }
+                    }
+
+                    // CORE-384: Si AntigravityRunner está activo y no resolvió un CLI harness, delegar al SDK
+                    if agy_completed.is_none() && agy_runner.is_enabled() {
                         let orch_opt = hal.agent_orchestrator.read().await.clone();
                         match agy_runner
                             .dispatch_turn(

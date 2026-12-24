@@ -9,7 +9,10 @@ use crate::chal::{
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::{OnceLock, RwLock};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
@@ -21,11 +24,34 @@ pub struct CliHarnessSpec {
     pub display_name: String,
     pub binary: String,
     #[serde(default)]
+    pub install_package: Option<String>,
+    #[serde(default)]
+    pub login_args: Vec<String>,
+    #[serde(default)]
     pub args: Vec<String>,
+    #[serde(default)]
+    pub windows_args: Option<Vec<String>>,
+    #[serde(default)]
+    pub unix_args: Option<Vec<String>>,
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
     pub tasks: Vec<String>,
+}
+
+impl CliHarnessSpec {
+    /// Returns OS-specific CLI argument overrides when configured, falling back to `args`.
+    pub fn effective_args(&self) -> &[String] {
+        #[cfg(windows)]
+        if let Some(ref wa) = self.windows_args {
+            return wa.as_slice();
+        }
+        #[cfg(not(windows))]
+        if let Some(ref ua) = self.unix_args {
+            return ua.as_slice();
+        }
+        self.args.as_slice()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,9 +59,104 @@ pub struct CliHarnessStatus {
     pub id: String,
     pub display_name: String,
     pub binary: String,
+    pub install_package: Option<String>,
     pub installed: bool,
     pub enabled: bool,
     pub tasks: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CliHarnessInstallResult {
+    pub id: String,
+    pub binary: String,
+    pub package: String,
+    pub installed: bool,
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CliHarnessLoginResult {
+    pub id: String,
+    pub binary: String,
+    pub auth_url: Option<String>,
+    pub device_code: Option<String>,
+    pub message: String,
+    pub output: String,
+}
+
+fn enabled_store_path() -> PathBuf {
+    let base = std::env::var("AEGIS_DATA_DIR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("cli_harnesses_enabled.json")
+}
+
+fn enabled_cache() -> &'static RwLock<HashSet<String>> {
+    static CACHE: OnceLock<RwLock<HashSet<String>>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        let loaded = std::fs::read_to_string(enabled_store_path())
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+            .map(|list| list.into_iter().collect::<HashSet<_>>())
+            .unwrap_or_default();
+        RwLock::new(loaded)
+    })
+}
+
+pub fn is_harness_enabled(id: &str) -> bool {
+    enabled_cache()
+        .read()
+        .map(|set| set.contains(id))
+        .unwrap_or(false)
+}
+
+pub fn set_harness_enabled(id: &str, enabled: bool) -> Result<bool, String> {
+    let valid = load_bundled_harness_specs().iter().any(|s| s.id == id);
+    if !valid {
+        return Err(format!("Unknown CLI harness id: {id}"));
+    }
+    let snapshot: Vec<String> = {
+        let mut guard = enabled_cache()
+            .write()
+            .map_err(|_| "CLI harness state lock poisoned".to_string())?;
+        if enabled {
+            guard.insert(id.to_string());
+        } else {
+            guard.remove(id);
+        }
+        let mut v: Vec<String> = guard.iter().cloned().collect();
+        v.sort();
+        v
+    };
+    let path = enabled_store_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let json = serde_json::to_string_pretty(&snapshot)
+        .map_err(|e| format!("Failed to serialize harness state: {e}"))?;
+    std::fs::write(&path, json).map_err(|e| format!("Failed to persist harness state: {e}"))?;
+    Ok(enabled)
+}
+
+fn task_tag(task: crate::pcb::TaskType) -> &'static str {
+    match task {
+        crate::pcb::TaskType::Code => "code",
+        crate::pcb::TaskType::Analysis => "analysis",
+        crate::pcb::TaskType::Planning => "planning",
+        _ => "chat",
+    }
+}
+
+/// Returns the first user-enabled, installed CLI harness matching `task`.
+pub fn pick_enabled_harness_for_task(task: crate::pcb::TaskType) -> Option<CliHarnessSpec> {
+    let tag = task_tag(task);
+    load_bundled_harness_specs().into_iter().find(|spec| {
+        is_harness_enabled(&spec.id)
+            && is_binary_in_path(&spec.binary)
+            && (spec.tasks.is_empty() || spec.tasks.iter().any(|t| t == tag))
+    })
 }
 
 /// Loads the bundled declarative CLI harness definitions cleanly (panic-free).
@@ -43,12 +164,9 @@ pub fn load_bundled_harness_specs() -> Vec<CliHarnessSpec> {
     serde_yaml::from_str(BUNDLED_HARNESSES_YAML).unwrap_or_default()
 }
 
-/// Checks whether `binary` resolves to an executable file on `PATH` without
-/// spawning a shell process.
-pub fn is_binary_in_path(binary: &str) -> bool {
-    let Some(path_var) = std::env::var_os("PATH") else {
-        return false;
-    };
+/// Resolves `binary` to an executable file on `PATH` without spawning a shell.
+pub fn resolve_binary_path(binary: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
     #[cfg(windows)]
     let exts: Vec<String> = std::env::var("PATHEXT")
         .unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".to_string())
@@ -58,23 +176,50 @@ pub fn is_binary_in_path(binary: &str) -> bool {
         .collect();
 
     for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(binary);
-        if candidate.is_file() {
-            return true;
-        }
         #[cfg(windows)]
         {
             if std::path::Path::new(binary).extension().is_none() {
                 for ext in &exts {
                     let with_ext = dir.join(format!("{binary}{ext}"));
                     if with_ext.is_file() {
-                        return true;
+                        return Some(with_ext);
                     }
+                }
+            } else {
+                let candidate = dir.join(binary);
+                if candidate.is_file() {
+                    return Some(candidate);
                 }
             }
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let candidate = dir.join(binary);
+            let is_exec = candidate.is_file()
+                && candidate
+                    .metadata()
+                    .map(|m| m.permissions().mode() & 0o111 != 0)
+                    .unwrap_or(false);
+            if is_exec {
+                return Some(candidate);
+            }
+        }
+        #[cfg(not(any(windows, unix)))]
+        {
+            let candidate = dir.join(binary);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
     }
-    false
+    None
+}
+
+/// Checks whether `binary` resolves to an executable file on `PATH` without
+/// spawning a shell process.
+pub fn is_binary_in_path(binary: &str) -> bool {
+    resolve_binary_path(binary).is_some()
 }
 
 /// Detects installation status of all bundled CLI harnesses.
@@ -83,13 +228,336 @@ pub fn detect_installed_harnesses() -> Vec<CliHarnessStatus> {
         .into_iter()
         .map(|spec| CliHarnessStatus {
             installed: is_binary_in_path(&spec.binary),
+            enabled: is_harness_enabled(&spec.id),
             id: spec.id,
             display_name: spec.display_name,
             binary: spec.binary,
-            enabled: spec.enabled,
+            install_package: spec.install_package,
             tasks: spec.tasks,
         })
         .collect()
+}
+
+/// Extracts the first `https://` URL and optional device code (`XXXX-XXXX`) from CLI output.
+pub fn extract_auth_url_and_code(text: &str) -> (Option<String>, Option<String>) {
+    let auth_url = text.split_whitespace().find_map(|token| {
+        let trimmed = token
+            .trim_matches(|c: char| matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | ',' | ';'));
+        if trimmed.starts_with("https://") && trimmed.len() > 10 {
+            Some(trimmed.to_string())
+        } else {
+            None
+        }
+    });
+    let device_code = text.split_whitespace().find_map(|token| {
+        let trimmed = token.trim_matches(|c: char| {
+            matches!(
+                c,
+                '"' | '\'' | '<' | '>' | '(' | ')' | ',' | ';' | ':' | '.'
+            )
+        });
+        let bytes = trimmed.as_bytes();
+        if bytes.len() == 9
+            && bytes[4] == b'-'
+            && bytes[..4]
+                .iter()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            && bytes[5..]
+                .iter()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        {
+            Some(trimmed.to_string())
+        } else {
+            None
+        }
+    });
+    (auth_url, device_code)
+}
+
+/// Starts the official login command for an allow-listed installed CLI harness.
+/// On Windows, opens a dedicated interactive console window so TTY-based CLIs
+/// (`freebuff`, `gemini`, `codex`, `claude`, `opencode`) can prompt and launch
+/// the browser directly without requiring the user to type any command.
+pub async fn start_cli_harness_login(id: &str) -> Result<CliHarnessLoginResult, String> {
+    let spec = load_bundled_harness_specs()
+        .into_iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| format!("Unknown CLI harness id: {id}"))?;
+
+    if !is_binary_in_path(&spec.binary) {
+        return Err(format!("CLI harness '{}' is not installed", spec.binary));
+    }
+
+    #[cfg(windows)]
+    {
+        let title = format!("Aegis Login - {}", spec.display_name);
+        let mut cmd = Command::new("cmd");
+        cmd.arg("/C")
+            .arg("start")
+            .arg(&title)
+            .arg("cmd")
+            .arg("/K")
+            .arg(&spec.binary)
+            .args(&spec.login_args);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed to open login window for '{}': {e}", spec.binary))?;
+        Ok(CliHarnessLoginResult {
+            id: spec.id,
+            binary: spec.binary,
+            auth_url: None,
+            device_code: None,
+            message: format!(
+                "Se abrió la ventana de acceso para {}. Completá el login ahí o en tu navegador y luego cerrala.",
+                spec.display_name
+            ),
+            output: String::new(),
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut escaped_parts = Vec::with_capacity(1 + spec.login_args.len());
+        escaped_parts.push(format!("'{}'", spec.binary.replace('\'', "'\\''")));
+        for arg in &spec.login_args {
+            escaped_parts.push(format!("'{}'", arg.replace('\'', "'\\''")));
+        }
+        let script = format!(
+            "tell application \"Terminal\" to do script \"{}\"",
+            escaped_parts.join(" ")
+        );
+        let launched = Command::new("osascript")
+            .arg("-e")
+            .arg(&script)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        if launched.is_ok() {
+            return Ok(CliHarnessLoginResult {
+                id: spec.id,
+                binary: spec.binary,
+                auth_url: None,
+                device_code: None,
+                message: format!(
+                    "Se abrió Terminal para iniciar sesión en {}. Completá el acceso y luego cerrala.",
+                    spec.display_name
+                ),
+                output: String::new(),
+            });
+        }
+        start_piped_login(&spec).await
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let has_gui =
+            std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
+        if has_gui {
+            let candidates: &[(&str, &str)] = &[
+                ("x-terminal-emulator", "-e"),
+                ("gnome-terminal", "--"),
+                ("konsole", "-e"),
+                ("xfce4-terminal", "-e"),
+                ("alacritty", "-e"),
+                ("kitty", "--"),
+                ("xterm", "-e"),
+            ];
+            for (term, flag) in candidates {
+                if let Some(term_path) = resolve_binary_path(term) {
+                    let mut cmd = Command::new(term_path);
+                    cmd.arg(flag).arg(&spec.binary).args(&spec.login_args);
+                    let launched = cmd
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn();
+                    if launched.is_ok() {
+                        return Ok(CliHarnessLoginResult {
+                            id: spec.id,
+                            binary: spec.binary,
+                            auth_url: None,
+                            device_code: None,
+                            message: format!(
+                                "Se abrió una terminal para iniciar sesión en {}. Completá el acceso y luego cerrala.",
+                                spec.display_name
+                            ),
+                            output: String::new(),
+                        });
+                    }
+                }
+            }
+        }
+        start_piped_login(&spec).await
+    }
+
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    {
+        start_piped_login(&spec).await
+    }
+}
+
+#[cfg(not(windows))]
+async fn start_piped_login(spec: &CliHarnessSpec) -> Result<CliHarnessLoginResult, String> {
+    let executable =
+        resolve_binary_path(&spec.binary).unwrap_or_else(|| PathBuf::from(&spec.binary));
+    let mut cmd = Command::new(executable);
+    cmd.args(&spec.login_args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to spawn '{}' login: {e}", spec.binary))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+
+    if let Some(out) = stdout {
+        let tx_out = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(out).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = tx_out.send(line);
+            }
+        });
+    }
+    if let Some(err) = stderr {
+        let tx_err = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(err).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = tx_err.send(line);
+            }
+        });
+    }
+    drop(tx);
+
+    let mut collected = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(6);
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, rx.recv()).await {
+            Ok(Some(line)) => {
+                collected.push_str(&line);
+                collected.push('\n');
+                let (url, _) = extract_auth_url_and_code(&collected);
+                if url.is_some() {
+                    break;
+                }
+            }
+            Ok(None) | Err(_) => break,
+        }
+    }
+
+    // Keep the login process alive for up to 3 minutes so the browser callback completes.
+    tokio::spawn(async move {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(180), child.wait()).await;
+        let _ = child.kill().await;
+    });
+
+    let (auth_url, device_code) = extract_auth_url_and_code(&collected);
+    let message = if auth_url.is_some() {
+        format!(
+            "Abrí el enlace para iniciar sesión en {}.",
+            spec.display_name
+        )
+    } else {
+        format!(
+            "Proceso de login iniciado para {}. Si se abrió tu navegador, completá el acceso ahí.",
+            spec.display_name
+        )
+    };
+
+    Ok(CliHarnessLoginResult {
+        id: spec.id.clone(),
+        binary: spec.binary.clone(),
+        auth_url,
+        device_code,
+        message,
+        output: tail_chars(&collected, 600),
+    })
+}
+
+fn tail_chars(text: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_chars {
+        text.trim().to_string()
+    } else {
+        chars[chars.len() - max_chars..]
+            .iter()
+            .collect::<String>()
+            .trim()
+            .to_string()
+    }
+}
+
+/// Installs an allow-listed bundled CLI harness globally via npm without spawning a shell.
+pub async fn install_cli_harness(id: &str) -> Result<CliHarnessInstallResult, String> {
+    let spec = load_bundled_harness_specs()
+        .into_iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| format!("Unknown CLI harness id: {id}"))?;
+
+    let package = spec
+        .install_package
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("CLI harness '{id}' has no configured install_package"))?
+        .to_string();
+
+    let npm_bin = resolve_binary_path("npm").unwrap_or_else(|| {
+        #[cfg(windows)]
+        {
+            PathBuf::from("npm.cmd")
+        }
+        #[cfg(not(windows))]
+        {
+            PathBuf::from("npm")
+        }
+    });
+    let npm_label = npm_bin.display().to_string();
+
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(180),
+        Command::new(&npm_bin)
+            .args(["install", "-g", &package])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output(),
+    )
+    .await
+    .map_err(|_| format!("Timed out installing {package} after 180s"))?
+    .map_err(|e| format!("Failed to spawn {npm_label}: {e}"))?;
+
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let tail = tail_chars(&combined, 1000);
+
+    if !output.status.success() {
+        return Err(format!(
+            "npm install -g {package} failed (exit {:?}): {tail}",
+            output.status.code()
+        ));
+    }
+
+    let installed = is_binary_in_path(&spec.binary);
+    Ok(CliHarnessInstallResult {
+        id: spec.id,
+        binary: spec.binary,
+        package,
+        installed,
+        output: tail,
+    })
 }
 
 /// Opt-in `InferenceDriver` that streams stdout lines from a configured CLI harness.
@@ -121,13 +589,35 @@ impl InferenceDriver for CliHarnessDriver {
         _grammar: Option<Grammar>,
         _tools: Option<Vec<serde_json::Value>>,
     ) -> GenerateStreamResult {
-        let prompt = Self::build_prompt(&messages);
-        let mut cmd = Command::new(&self.spec.binary);
-        cmd.args(&self.spec.args)
+        let raw_prompt = Self::build_prompt(&messages);
+        let executable = resolve_binary_path(&self.spec.binary)
+            .unwrap_or_else(|| PathBuf::from(&self.spec.binary));
+        #[cfg(windows)]
+        let prompt = {
+            let is_batch = executable
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+                .unwrap_or(false);
+            if is_batch {
+                raw_prompt
+                    .replace("\r\n", " ")
+                    .replace(['\n', '\r'], " ")
+                    .chars()
+                    .take(6000)
+                    .collect()
+            } else {
+                raw_prompt
+            }
+        };
+        #[cfg(not(windows))]
+        let prompt = raw_prompt;
+        let mut cmd = Command::new(&executable);
+        cmd.args(self.spec.effective_args())
             .arg(prompt)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
 
         let mut child = cmd.spawn().map_err(|e| {
             SystemError::HardwareFailure(format!(
@@ -141,14 +631,45 @@ impl InferenceDriver for CliHarnessDriver {
                 self.spec.binary
             ))
         })?;
+        let stderr_handle = child.stderr.take().map(|err| {
+            tokio::spawn(async move {
+                let mut acc = String::new();
+                let mut lines = BufReader::new(err).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if acc.len() < 4000 {
+                        acc.push_str(&line);
+                        acc.push('\n');
+                    }
+                }
+                acc
+            })
+        });
+        let harness_id = self.spec.id.clone();
 
         let lines = BufReader::new(stdout).lines();
-        let stream =
-            futures_util::stream::unfold((lines, child), |(mut lines, mut child)| async move {
+        let stream = futures_util::stream::unfold(
+            (lines, child, stderr_handle, harness_id, 0usize),
+            |(mut lines, mut child, stderr_handle, harness_id, emitted)| async move {
                 match lines.next_line().await {
-                    Ok(Some(line)) => Some((Ok(format!("{line}\n")), (lines, child))),
+                    Ok(Some(line)) => Some((
+                        Ok(format!("{line}\n")),
+                        (lines, child, stderr_handle, harness_id, emitted + 1),
+                    )),
                     Ok(None) => {
-                        let _ = child.wait().await;
+                        let status = child.wait().await;
+                        let stderr_text = match stderr_handle {
+                            Some(h) => h.await.unwrap_or_default(),
+                            None => String::new(),
+                        };
+                        let failed = status.as_ref().map(|s| !s.success()).unwrap_or(false);
+                        if emitted == 0 && (failed || !stderr_text.trim().is_empty()) {
+                            tracing::warn!(
+                                harness = %harness_id,
+                                exit = ?status.ok().and_then(|s| s.code()),
+                                stderr = %tail_chars(&stderr_text, 600),
+                                "CLI harness finished with no stdout"
+                            );
+                        }
                         None
                     }
                     Err(e) => {
@@ -157,11 +678,12 @@ impl InferenceDriver for CliHarnessDriver {
                             Err(ExecutionError::Interrupted(format!(
                                 "CLI harness stdout error: {e}"
                             ))),
-                            (lines, child),
+                            (lines, child, stderr_handle, harness_id, emitted),
                         ))
                     }
                 }
-            });
+            },
+        );
 
         Ok(Box::pin(stream))
     }
@@ -197,7 +719,74 @@ mod tests {
         for id in ["claude", "opencode", "freebuff", "codex", "gemini"] {
             let spec = specs.iter().find(|s| s.id == id).expect("harness present");
             assert!(!spec.enabled, "harness {id} must be opt-in by default");
+            assert!(
+                spec.install_package
+                    .as_deref()
+                    .map(|p| !p.trim().is_empty())
+                    .unwrap_or(false),
+                "harness {id} must define install_package"
+            );
         }
+    }
+
+    #[tokio::test]
+    async fn install_cli_harness_rejects_unknown_id() {
+        let res = install_cli_harness("nonexistent").await;
+        assert!(res.is_err());
+        assert!(res
+            .unwrap_err()
+            .contains("Unknown CLI harness id: nonexistent"));
+    }
+
+    #[test]
+    fn extract_auth_url_and_code_parses_oauth_output() {
+        let sample = "Open https://auth.openai.com/codex/device?code=123 and enter ABCD-9876.";
+        let (url, code) = extract_auth_url_and_code(sample);
+        assert_eq!(
+            url.as_deref(),
+            Some("https://auth.openai.com/codex/device?code=123")
+        );
+        assert_eq!(code.as_deref(), Some("ABCD-9876"));
+    }
+
+    #[test]
+    fn set_harness_enabled_rejects_unknown_id() {
+        assert!(set_harness_enabled("unknown-cli", true).is_err());
+    }
+
+    #[test]
+    fn resolve_binary_path_finds_system_shell_and_rejects_missing() {
+        #[cfg(windows)]
+        {
+            let resolved = resolve_binary_path("cmd").expect("cmd resolved on Windows");
+            assert!(
+                resolved.extension().is_some(),
+                "Windows executable must include extension, got: {resolved:?}"
+            );
+        }
+        #[cfg(not(windows))]
+        assert!(resolve_binary_path("sh").is_some());
+        assert!(resolve_binary_path("definitely_nonexistent_binary_xyz").is_none());
+    }
+
+    #[test]
+    fn effective_args_prefers_os_override() {
+        let spec = CliHarnessSpec {
+            id: "test".to_string(),
+            display_name: "Test".to_string(),
+            binary: "tool".to_string(),
+            install_package: None,
+            login_args: vec![],
+            args: vec!["default".to_string()],
+            windows_args: Some(vec!["win-flag".to_string()]),
+            unix_args: Some(vec!["unix-flag".to_string()]),
+            enabled: false,
+            tasks: vec![],
+        };
+        #[cfg(windows)]
+        assert_eq!(spec.effective_args(), &["win-flag".to_string()]);
+        #[cfg(not(windows))]
+        assert_eq!(spec.effective_args(), &["unix-flag".to_string()]);
     }
 
     #[test]
@@ -213,7 +802,11 @@ mod tests {
             id: "test-echo".to_string(),
             display_name: "Test Echo".to_string(),
             binary: "cmd".to_string(),
+            install_package: None,
+            login_args: vec![],
             args: vec!["/C".to_string(), "echo".to_string()],
+            windows_args: None,
+            unix_args: None,
             enabled: true,
             tasks: vec!["code".to_string()],
         };
@@ -222,7 +815,11 @@ mod tests {
             id: "test-echo".to_string(),
             display_name: "Test Echo".to_string(),
             binary: "echo".to_string(),
+            install_package: None,
+            login_args: vec![],
             args: vec![],
+            windows_args: None,
+            unix_args: None,
             enabled: true,
             tasks: vec!["code".to_string()],
         };

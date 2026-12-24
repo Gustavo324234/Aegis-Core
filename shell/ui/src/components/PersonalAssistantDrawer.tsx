@@ -131,45 +131,11 @@ export const PersonalAssistantDrawer: React.FC<PersonalAssistantDrawerProps> = (
     const [summary, setSummary] = useState<PersonalSummaryData | null>(null);
     const [isConsolidating, setIsConsolidating] = useState(false);
     const [message, setMessage] = useState<string | null>(null);
-    const [agyInstruction, setAgyInstruction] = useState('');
-    const [agySending, setAgySending] = useState(false);
-    const [agyFeedback, setAgyFeedback] = useState<string | null>(null);
     const [editingFactId, setEditingFactId] = useState<number | string | null>(null);
     const [editingFactText, setEditingFactText] = useState('');
     const [editingFactCategory, setEditingFactCategory] = useState('general');
     const [savingFact, setSavingFact] = useState(false);
     const [factFilter, setFactFilter] = useState<'all' | 'people'>('all');
-
-    const handleSendToAntigravity = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!agyInstruction.trim() || agySending) return;
-        setAgySending(true);
-        setAgyFeedback(null);
-        try {
-            const res = await fetch('/api/antigravity/ide/outbox', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'x-citadel-tenant': tenantId || 'default',
-                    'x-citadel-key': sessionKey || '',
-                },
-                body: JSON.stringify({
-                    instruction: agyInstruction.trim(),
-                    dispatch_sdk: true,
-                }),
-            });
-            if (res.ok) {
-                setAgyInstruction('');
-                setAgyFeedback('Enviado a Google Antigravity (SDK + IDE). Te avisará por voz y chat al responder.');
-            } else {
-                setAgyFeedback('No se pudo enviar la instrucción a Antigravity.');
-            }
-        } catch {
-            setAgyFeedback('Error de red al contactar Antigravity Bridge.');
-        } finally {
-            setAgySending(false);
-        }
-    };
 
     const fetchSummary = useCallback(async () => {
         if (!tenantId || !sessionKey) return;
@@ -872,43 +838,6 @@ export const PersonalAssistantDrawer: React.FC<PersonalAssistantDrawerProps> = (
                             {/* TAB 3: SEGUNDO PLANO */}
                             {activeTab === 'background' && (
                                 <div className="space-y-6">
-                                    {/* Puente directo con Google Antigravity */}
-                                    <div className="p-4 rounded-2xl bg-gradient-to-br from-aegis-purple/15 to-aegis-cyan/10 border border-aegis-cyan/25 space-y-3">
-                                        <div className="flex items-center justify-between">
-                                            <span className="text-xs font-mono font-bold uppercase tracking-wider text-aegis-cyan flex items-center gap-1.5">
-                                                ⚡ Puente Google Antigravity
-                                            </span>
-                                            <span className="px-2 py-0.5 rounded-full text-[9px] font-mono bg-aegis-cyan/15 text-aegis-cyan border border-aegis-cyan/30">
-                                                SDK + IDE Hook
-                                            </span>
-                                        </div>
-                                        <p className="text-[11px] text-white/65 leading-relaxed">
-                                            Enviá una orden directa a Antigravity o hablá con tu asistente diciendo{' '}
-                                            <span className="text-white font-mono">"decile a Antigravity que..."</span>. Cuando termine, te leerá la respuesta en voz alta.
-                                        </p>
-                                        <form onSubmit={handleSendToAntigravity} className="flex gap-2">
-                                            <input
-                                                type="text"
-                                                value={agyInstruction}
-                                                onChange={(e) => setAgyInstruction(e.target.value)}
-                                                placeholder="Instrucción para Antigravity..."
-                                                className="flex-1 bg-black/50 border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-aegis-cyan/60"
-                                            />
-                                            <button
-                                                type="submit"
-                                                disabled={agySending || !agyInstruction.trim()}
-                                                className="px-3.5 py-2 rounded-xl bg-aegis-cyan/20 border border-aegis-cyan/40 text-xs font-mono font-bold text-aegis-cyan hover:bg-aegis-cyan/30 disabled:opacity-40 transition-all"
-                                            >
-                                                {agySending ? '...' : 'Enviar'}
-                                            </button>
-                                        </form>
-                                        {agyFeedback && (
-                                            <p className="text-[10px] font-mono text-emerald-300">
-                                                {agyFeedback}
-                                            </p>
-                                        )}
-                                    </div>
-
                                     <div className="space-y-3">
                                         <h3 className="text-xs font-mono uppercase tracking-wider text-white/60 flex items-center gap-2">
                                             <Activity className="w-3.5 h-3.5 text-aegis-purple" />
