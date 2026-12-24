@@ -157,10 +157,6 @@ pub fn resolve_binary_path(binary: &str) -> Option<PathBuf> {
         .collect();
 
     for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(binary);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
         #[cfg(windows)]
         {
             if std::path::Path::new(binary).extension().is_none() {
@@ -170,6 +166,18 @@ pub fn resolve_binary_path(binary: &str) -> Option<PathBuf> {
                         return Some(with_ext);
                     }
                 }
+            } else {
+                let candidate = dir.join(binary);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let candidate = dir.join(binary);
+            if candidate.is_file() {
+                return Some(candidate);
             }
         }
     }
@@ -591,7 +599,13 @@ mod tests {
     #[test]
     fn resolve_binary_path_finds_system_shell_and_rejects_missing() {
         #[cfg(windows)]
-        assert!(resolve_binary_path("cmd").is_some());
+        {
+            let resolved = resolve_binary_path("cmd").expect("cmd resolved on Windows");
+            assert!(
+                resolved.extension().is_some(),
+                "Windows executable must include extension, got: {resolved:?}"
+            );
+        }
         #[cfg(not(windows))]
         assert!(resolve_binary_path("sh").is_some());
         assert!(resolve_binary_path("definitely_nonexistent_binary_xyz").is_none());
