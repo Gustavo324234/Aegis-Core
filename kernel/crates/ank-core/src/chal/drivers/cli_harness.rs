@@ -589,25 +589,29 @@ impl InferenceDriver for CliHarnessDriver {
         _grammar: Option<Grammar>,
         _tools: Option<Vec<serde_json::Value>>,
     ) -> GenerateStreamResult {
-        let mut prompt = Self::build_prompt(&messages);
+        let raw_prompt = Self::build_prompt(&messages);
         let executable = resolve_binary_path(&self.spec.binary)
             .unwrap_or_else(|| PathBuf::from(&self.spec.binary));
         #[cfg(windows)]
-        {
+        let prompt = {
             let is_batch = executable
                 .extension()
                 .and_then(|e| e.to_str())
                 .map(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
                 .unwrap_or(false);
             if is_batch {
-                prompt = prompt
+                raw_prompt
                     .replace("\r\n", " ")
                     .replace(['\n', '\r'], " ")
                     .chars()
                     .take(6000)
-                    .collect();
+                    .collect()
+            } else {
+                raw_prompt
             }
-        }
+        };
+        #[cfg(not(windows))]
+        let prompt = raw_prompt;
         let mut cmd = Command::new(&executable);
         cmd.args(self.spec.effective_args())
             .arg(prompt)
