@@ -639,14 +639,28 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
                             const safeSummary = rawSummary
                                 .replace(/(?:TOOL_CALL|WARNING)\s*\{.*?\}(?=(?:TOOL_CALL|WARNING)\s*\{|$|[^\s{])/gs, '')
                                 .replace(/(?:TOOL_CALL|WARNING)\s*\{[^}]*\}/g, '')
-                                .replace(/\s{2,}/g, ' ')
+                                .replace(/[ \t]{2,}/g, ' ')
+                                .replace(/\n{3,}/g, '\n\n')
                                 .trim();
                             const isFailure = safeSummary.startsWith('❌');
-                            get().addSystemMessage(
-                                isFailure
-                                    ? `${payload.project_name}: ${safeSummary}`
-                                    : `✅ ${payload.project_name}: ${safeSummary || 'Tarea finalizada.'}`,
-                            );
+                            if (isFailure) {
+                                get().addSystemMessage(`${payload.project_name}: ${safeSummary}`);
+                            } else {
+                                const msgId = `subagent:${payload.agent_id ?? 'done'}:${Date.now()}`;
+                                const body = safeSummary || 'Tarea finalizada.';
+                                set((state) => ({
+                                    messages: [
+                                        ...state.messages,
+                                        {
+                                            id: msgId,
+                                            role: 'assistant',
+                                            content: `**📋 ${payload.project_name}**\n\n${body}`,
+                                            type: 'text',
+                                            timestamp: Date.now(),
+                                        },
+                                    ],
+                                }));
+                            }
                             break;
                         }
                         case 'spawned':

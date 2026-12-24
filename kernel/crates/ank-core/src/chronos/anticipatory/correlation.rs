@@ -20,7 +20,6 @@ pub const CRITICAL_SINGLE_SOURCE_KINDS: &[&str] = &[
 const GROUPABLE_SAME_KIND: &[&str] = &[
     "reminder_overdue",
     "reminder_due",
-    "create_reminder",
     "calendar_conflict",
     "calendar_conflict_imminent",
     "payment_detected",
@@ -191,12 +190,26 @@ fn amounts_similar(a: &SignalRecord, b: &SignalRecord) -> bool {
     }
 }
 
+fn is_whatsapp_signal(s: &SignalRecord) -> bool {
+    s.source_sensor.starts_with("whatsapp")
+}
+
+fn is_local_reminder_signal(s: &SignalRecord) -> bool {
+    s.source_sensor == "chronos_local_reminders" || s.signal_kind.starts_with("reminder_")
+}
+
 fn signals_should_group(a: &SignalRecord, b: &SignalRecord) -> bool {
     let time_close = match (a.observed_at, b.observed_at) {
         (Some(x), Some(y)) => (x - y).num_seconds().abs() <= CORRELATION_WINDOW_SECS,
         _ => true,
     };
     if !time_close {
+        return false;
+    }
+    // Never merge external WhatsApp signals with local reminders.
+    if (is_whatsapp_signal(a) && is_local_reminder_signal(b))
+        || (is_local_reminder_signal(a) && is_whatsapp_signal(b))
+    {
         return false;
     }
     let keys_a = entity_keys(a);
@@ -234,7 +247,6 @@ fn consolidated_kind(signals: &[&SignalRecord]) -> String {
         "reminder_overdue",
         "reminder_due",
         "reminder_upcoming",
-        "create_reminder",
         "reminder_reschedule",
     ]) {
         return "reminder_reschedule".to_string();
@@ -250,6 +262,8 @@ fn kind_label(kind: &str) -> &'static str {
         "calendar_rearrange" => "Reacomodo de agenda",
         "payment_reconciliation" => "Conciliación de pago",
         "reminder_reschedule" => "Reprogramar recordatorios",
+        "create_reminder" => "Nuevo recordatorio sugerido",
+        "whatsapp_inbound" => "Mensaje de WhatsApp",
         "open_loop_followup" => "Seguimiento de compromiso",
         _ => "Oportunidad anticipatoria",
     }
@@ -568,4 +582,57 @@ pub fn correlate(
         .into_iter()
         .map(|group| build_opportunity(tenant_id, &group, now))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_signal(
+        id: i64,
+        source_sensor: &str,
+        signal_kind: &str,
+        summary: &str,
+        now: DateTime<Utc>,
+    ) -> SignalRecord {
+        SignalRecord {
+            id,
+            source_sensor: source_sensor.to_string(),
+            signal_kind: signal_kind.to_string(),
+            signal_ref: format!("ref-{id}"),
+            entities: json!({"keywords": ["reunion"]}),
+            summary_sandboxed: summary.to_string(),
+            urgency_hint: "normal".to_string(),
+            trusted_level0: false,
+            observed_at: Some(now),
+        }
+    }
+
+    #[test]
+    fn whatsapp_and_local_reminder_signals_do_not_group() {
+        let now = Utc::now();
+        let wa = make_signal(
+            1,
+            "whatsapp_inbound",
+            "create_reminder",
+            "WhatsApp de Juan: reunion hoy",
+            now,
+        );
+        let rem = make_signal(
+            2,
+            "chronos_local_reminders",
+            "reminder_upcoming",
+            "Recordatorio: reunion",
+            now,
+        );
+        assert!(!signals_should_group(&wa, &rem));
+
+        let opps = correlate("tenant-a", &[wa, rem], now);
+        assert_eq!(opps.len(), 2);
+        let wa_opp = opps
+            .iter()
+            .find(|o| o.signal_ids.contains(&1))
+            .expect("wa opportunity");
+        assert_eq!(wa_opp.kind, "create_reminder");
+    }
 }

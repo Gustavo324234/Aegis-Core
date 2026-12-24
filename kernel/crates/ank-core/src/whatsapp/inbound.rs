@@ -1,5 +1,20 @@
 use super::*;
 
+/// Returns `true` for non-personal WhatsApp sources (channels/newsletters,
+/// broadcast feeds, or numeric-only 15+ digit group/channel IDs).
+pub(crate) fn is_non_personal_whatsapp_source(chat_jid: &str, sender_name: &str) -> bool {
+    let jid_lower = chat_jid.trim().to_ascii_lowercase();
+    if jid_lower == "status@broadcast"
+        || jid_lower.ends_with("@newsletter")
+        || jid_lower.ends_with("@broadcast")
+    {
+        return true;
+    }
+    let local_part = jid_lower.split('@').next().unwrap_or("");
+    let is_long_numeric_id = |s: &str| s.len() >= 15 && s.bytes().all(|b| b.is_ascii_digit());
+    is_long_numeric_id(local_part) || is_long_numeric_id(sender_name.trim())
+}
+
 /// Level 0 deterministic classifier & prompt-injection sandboxer for inbound WhatsApp messages.
 /// Never executes tools directly; only creates `pending` proactive proposals when actionable.
 pub fn classify_inbound_whatsapp(
@@ -25,8 +40,13 @@ pub fn classify_inbound_whatsapp(
         }
     }
 
+    if is_non_personal_whatsapp_source(chat_jid, sender_name) {
+        return Ok(InboundWhatsappOutcome::Ignored);
+    }
+
     let lower = text.to_lowercase();
-    if is_group {
+    let effective_is_group = is_group || chat_jid.trim().to_ascii_lowercase().ends_with("@g.us");
+    if effective_is_group {
         let priority_groups = db.get_kv("wa_priority_groups")?.unwrap_or_default();
         let is_priority_group = priority_groups
             .split(',')
@@ -132,4 +152,61 @@ pub fn classify_inbound_whatsapp(
         priority: priority.to_string(),
         summary: title,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_personal_whatsapp_sources_are_filtered() {
+        assert!(is_non_personal_whatsapp_source(
+            "120363174658337329@newsletter",
+            "Noticias"
+        ));
+        assert!(is_non_personal_whatsapp_source("status@broadcast", "User"));
+        assert!(is_non_personal_whatsapp_source(
+            "12345@broadcast",
+            "Canal Broadcast"
+        ));
+        assert!(is_non_personal_whatsapp_source(
+            "120363174658337329@g.us",
+            "Grupo"
+        ));
+        assert!(is_non_personal_whatsapp_source(
+            "contact@s.whatsapp.net",
+            "120363174658337329"
+        ));
+        assert!(!is_non_personal_whatsapp_source(
+            "5491122334455@s.whatsapp.net",
+            "Juan"
+        ));
+    }
+
+    #[test]
+    fn classify_inbound_ignores_newsletter_and_group_jids() {
+        let db = TenantDB::open("t_wa_inbound_filter", "key_wa_inbound_filter_123")
+            .expect("open test db");
+        let newsletter = classify_inbound_whatsapp(
+            &db,
+            false,
+            "120363174658337329@newsletter",
+            "120363174658337329",
+            "120363174658337329",
+            "Recordatorio hoy a las 18 hs: oferta imperdible?",
+        )
+        .expect("classify newsletter");
+        assert!(matches!(newsletter, InboundWhatsappOutcome::Ignored));
+
+        let group_jid = classify_inbound_whatsapp(
+            &db,
+            false,
+            "equipo@g.us",
+            "5491122334455",
+            "Maria",
+            "Nos vemos hoy a las 15 hs en la oficina?",
+        )
+        .expect("classify group jid");
+        assert!(matches!(group_jid, InboundWhatsappOutcome::Ignored));
+    }
 }
