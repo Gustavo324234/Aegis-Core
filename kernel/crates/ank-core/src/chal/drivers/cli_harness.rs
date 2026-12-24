@@ -30,9 +30,28 @@ pub struct CliHarnessSpec {
     #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
+    pub windows_args: Option<Vec<String>>,
+    #[serde(default)]
+    pub unix_args: Option<Vec<String>>,
+    #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
     pub tasks: Vec<String>,
+}
+
+impl CliHarnessSpec {
+    /// Returns OS-specific CLI argument overrides when configured, falling back to `args`.
+    pub fn effective_args(&self) -> &[String] {
+        #[cfg(windows)]
+        if let Some(ref wa) = self.windows_args {
+            return wa.as_slice();
+        }
+        #[cfg(not(windows))]
+        if let Some(ref ua) = self.unix_args {
+            return ua.as_slice();
+        }
+        self.args.as_slice()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -173,7 +192,20 @@ pub fn resolve_binary_path(binary: &str) -> Option<PathBuf> {
                 }
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let candidate = dir.join(binary);
+            let is_exec = candidate.is_file()
+                && candidate
+                    .metadata()
+                    .map(|m| m.permissions().mode() & 0o111 != 0)
+                    .unwrap_or(false);
+            if is_exec {
+                return Some(candidate);
+            }
+        }
+        #[cfg(not(any(windows, unix)))]
         {
             let candidate = dir.join(binary);
             if candidate.is_file() {
@@ -285,87 +317,170 @@ pub async fn start_cli_harness_login(id: &str) -> Result<CliHarnessLoginResult, 
         })
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        let mut cmd = Command::new(&spec.binary);
-        cmd.args(&spec.login_args)
+        let mut escaped_parts = Vec::with_capacity(1 + spec.login_args.len());
+        escaped_parts.push(format!("'{}'", spec.binary.replace('\'', "'\\''")));
+        for arg in &spec.login_args {
+            escaped_parts.push(format!("'{}'", arg.replace('\'', "'\\''")));
+        }
+        let script = format!(
+            "tell application \"Terminal\" to do script \"{}\"",
+            escaped_parts.join(" ")
+        );
+        let launched = Command::new("osascript")
+            .arg("-e")
+            .arg(&script)
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("Failed to spawn '{}' login: {e}", spec.binary))?;
-
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-
-        if let Some(out) = stdout {
-            let tx_out = tx.clone();
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(out).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    let _ = tx_out.send(line);
-                }
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        if launched.is_ok() {
+            return Ok(CliHarnessLoginResult {
+                id: spec.id,
+                binary: spec.binary,
+                auth_url: None,
+                device_code: None,
+                message: format!(
+                    "Se abrió Terminal para iniciar sesión en {}. Completá el acceso y luego cerrala.",
+                    spec.display_name
+                ),
+                output: String::new(),
             });
         }
-        if let Some(err) = stderr {
-            let tx_err = tx.clone();
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(err).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    let _ = tx_err.send(line);
-                }
-            });
-        }
-        drop(tx);
+        start_piped_login(&spec).await
+    }
 
-        let mut collected = String::new();
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(6);
-        while tokio::time::Instant::now() < deadline {
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            match tokio::time::timeout(remaining, rx.recv()).await {
-                Ok(Some(line)) => {
-                    collected.push_str(&line);
-                    collected.push('\n');
-                    let (url, _) = extract_auth_url_and_code(&collected);
-                    if url.is_some() {
-                        break;
+    #[cfg(target_os = "linux")]
+    {
+        let has_gui =
+            std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
+        if has_gui {
+            let candidates: &[(&str, &str)] = &[
+                ("x-terminal-emulator", "-e"),
+                ("gnome-terminal", "--"),
+                ("konsole", "-e"),
+                ("xfce4-terminal", "-e"),
+                ("alacritty", "-e"),
+                ("kitty", "--"),
+                ("xterm", "-e"),
+            ];
+            for (term, flag) in candidates {
+                if let Some(term_path) = resolve_binary_path(term) {
+                    let mut cmd = Command::new(term_path);
+                    cmd.arg(flag).arg(&spec.binary).args(&spec.login_args);
+                    let launched = cmd
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn();
+                    if launched.is_ok() {
+                        return Ok(CliHarnessLoginResult {
+                            id: spec.id,
+                            binary: spec.binary,
+                            auth_url: None,
+                            device_code: None,
+                            message: format!(
+                                "Se abrió una terminal para iniciar sesión en {}. Completá el acceso y luego cerrala.",
+                                spec.display_name
+                            ),
+                            output: String::new(),
+                        });
                     }
                 }
-                Ok(None) | Err(_) => break,
             }
         }
-
-        // Keep the login process alive for up to 3 minutes so the browser callback completes.
-        tokio::spawn(async move {
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(180), child.wait()).await;
-            let _ = child.kill().await;
-        });
-
-        let (auth_url, device_code) = extract_auth_url_and_code(&collected);
-        let message = if auth_url.is_some() {
-            format!(
-                "Abrí el enlace para iniciar sesión en {}.",
-                spec.display_name
-            )
-        } else {
-            format!(
-                "Proceso de login iniciado para {}. Si se abrió tu navegador, completá el acceso ahí.",
-                spec.display_name
-            )
-        };
-
-        Ok(CliHarnessLoginResult {
-            id: spec.id,
-            binary: spec.binary,
-            auth_url,
-            device_code,
-            message,
-            output: tail_chars(&collected, 600),
-        })
+        start_piped_login(&spec).await
     }
+
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    {
+        start_piped_login(&spec).await
+    }
+}
+
+#[cfg(not(windows))]
+async fn start_piped_login(spec: &CliHarnessSpec) -> Result<CliHarnessLoginResult, String> {
+    let executable =
+        resolve_binary_path(&spec.binary).unwrap_or_else(|| PathBuf::from(&spec.binary));
+    let mut cmd = Command::new(executable);
+    cmd.args(&spec.login_args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to spawn '{}' login: {e}", spec.binary))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+
+    if let Some(out) = stdout {
+        let tx_out = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(out).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = tx_out.send(line);
+            }
+        });
+    }
+    if let Some(err) = stderr {
+        let tx_err = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(err).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = tx_err.send(line);
+            }
+        });
+    }
+    drop(tx);
+
+    let mut collected = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(6);
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, rx.recv()).await {
+            Ok(Some(line)) => {
+                collected.push_str(&line);
+                collected.push('\n');
+                let (url, _) = extract_auth_url_and_code(&collected);
+                if url.is_some() {
+                    break;
+                }
+            }
+            Ok(None) | Err(_) => break,
+        }
+    }
+
+    // Keep the login process alive for up to 3 minutes so the browser callback completes.
+    tokio::spawn(async move {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(180), child.wait()).await;
+        let _ = child.kill().await;
+    });
+
+    let (auth_url, device_code) = extract_auth_url_and_code(&collected);
+    let message = if auth_url.is_some() {
+        format!(
+            "Abrí el enlace para iniciar sesión en {}.",
+            spec.display_name
+        )
+    } else {
+        format!(
+            "Proceso de login iniciado para {}. Si se abrió tu navegador, completá el acceso ahí.",
+            spec.display_name
+        )
+    };
+
+    Ok(CliHarnessLoginResult {
+        id: spec.id.clone(),
+        binary: spec.binary.clone(),
+        auth_url,
+        device_code,
+        message,
+        output: tail_chars(&collected, 600),
+    })
 }
 
 fn tail_chars(text: &str, max_chars: usize) -> String {
@@ -396,14 +511,21 @@ pub async fn install_cli_harness(id: &str) -> Result<CliHarnessInstallResult, St
         .ok_or_else(|| format!("CLI harness '{id}' has no configured install_package"))?
         .to_string();
 
-    #[cfg(windows)]
-    let npm_bin = "npm.cmd";
-    #[cfg(not(windows))]
-    let npm_bin = "npm";
+    let npm_bin = resolve_binary_path("npm").unwrap_or_else(|| {
+        #[cfg(windows)]
+        {
+            PathBuf::from("npm.cmd")
+        }
+        #[cfg(not(windows))]
+        {
+            PathBuf::from("npm")
+        }
+    });
+    let npm_label = npm_bin.display().to_string();
 
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(180),
-        Command::new(npm_bin)
+        Command::new(&npm_bin)
             .args(["install", "-g", &package])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -412,7 +534,7 @@ pub async fn install_cli_harness(id: &str) -> Result<CliHarnessInstallResult, St
     )
     .await
     .map_err(|_| format!("Timed out installing {package} after 180s"))?
-    .map_err(|e| format!("Failed to spawn {npm_bin}: {e}"))?;
+    .map_err(|e| format!("Failed to spawn {npm_label}: {e}"))?;
 
     let combined = format!(
         "{}\n{}",
@@ -487,11 +609,11 @@ impl InferenceDriver for CliHarnessDriver {
             }
         }
         let mut cmd = Command::new(&executable);
-        cmd.args(&self.spec.args)
+        cmd.args(self.spec.effective_args())
             .arg(prompt)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
 
         let mut child = cmd.spawn().map_err(|e| {
             SystemError::HardwareFailure(format!(
@@ -505,14 +627,45 @@ impl InferenceDriver for CliHarnessDriver {
                 self.spec.binary
             ))
         })?;
+        let stderr_handle = child.stderr.take().map(|err| {
+            tokio::spawn(async move {
+                let mut acc = String::new();
+                let mut lines = BufReader::new(err).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if acc.len() < 4000 {
+                        acc.push_str(&line);
+                        acc.push('\n');
+                    }
+                }
+                acc
+            })
+        });
+        let harness_id = self.spec.id.clone();
 
         let lines = BufReader::new(stdout).lines();
-        let stream =
-            futures_util::stream::unfold((lines, child), |(mut lines, mut child)| async move {
+        let stream = futures_util::stream::unfold(
+            (lines, child, stderr_handle, harness_id, 0usize),
+            |(mut lines, mut child, stderr_handle, harness_id, emitted)| async move {
                 match lines.next_line().await {
-                    Ok(Some(line)) => Some((Ok(format!("{line}\n")), (lines, child))),
+                    Ok(Some(line)) => Some((
+                        Ok(format!("{line}\n")),
+                        (lines, child, stderr_handle, harness_id, emitted + 1),
+                    )),
                     Ok(None) => {
-                        let _ = child.wait().await;
+                        let status = child.wait().await;
+                        let stderr_text = match stderr_handle {
+                            Some(h) => h.await.unwrap_or_default(),
+                            None => String::new(),
+                        };
+                        let failed = status.as_ref().map(|s| !s.success()).unwrap_or(false);
+                        if emitted == 0 && (failed || !stderr_text.trim().is_empty()) {
+                            tracing::warn!(
+                                harness = %harness_id,
+                                exit = ?status.ok().and_then(|s| s.code()),
+                                stderr = %tail_chars(&stderr_text, 600),
+                                "CLI harness finished with no stdout"
+                            );
+                        }
                         None
                     }
                     Err(e) => {
@@ -521,11 +674,12 @@ impl InferenceDriver for CliHarnessDriver {
                             Err(ExecutionError::Interrupted(format!(
                                 "CLI harness stdout error: {e}"
                             ))),
-                            (lines, child),
+                            (lines, child, stderr_handle, harness_id, emitted),
                         ))
                     }
                 }
-            });
+            },
+        );
 
         Ok(Box::pin(stream))
     }
@@ -612,6 +766,26 @@ mod tests {
     }
 
     #[test]
+    fn effective_args_prefers_os_override() {
+        let spec = CliHarnessSpec {
+            id: "test".to_string(),
+            display_name: "Test".to_string(),
+            binary: "tool".to_string(),
+            install_package: None,
+            login_args: vec![],
+            args: vec!["default".to_string()],
+            windows_args: Some(vec!["win-flag".to_string()]),
+            unix_args: Some(vec!["unix-flag".to_string()]),
+            enabled: false,
+            tasks: vec![],
+        };
+        #[cfg(windows)]
+        assert_eq!(spec.effective_args(), &["win-flag".to_string()]);
+        #[cfg(not(windows))]
+        assert_eq!(spec.effective_args(), &["unix-flag".to_string()]);
+    }
+
+    #[test]
     fn detect_installed_harnesses_reports_all_five_entries() {
         let statuses = detect_installed_harnesses();
         assert_eq!(statuses.len(), 5);
@@ -627,6 +801,8 @@ mod tests {
             install_package: None,
             login_args: vec![],
             args: vec!["/C".to_string(), "echo".to_string()],
+            windows_args: None,
+            unix_args: None,
             enabled: true,
             tasks: vec!["code".to_string()],
         };
@@ -638,6 +814,8 @@ mod tests {
             install_package: None,
             login_args: vec![],
             args: vec![],
+            windows_args: None,
+            unix_args: None,
             enabled: true,
             tasks: vec!["code".to_string()],
         };
