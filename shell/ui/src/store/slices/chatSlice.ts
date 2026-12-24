@@ -593,10 +593,6 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
                     const card = data as ProactiveProposal;
                     if (card && typeof card.id === 'number') {
                         get().pushProactiveCard(card);
-                        const prio = (card.priority || '').toLowerCase();
-                        if ((prio === 'high' || prio === 'critical') && get().voiceEnabled && card.title) {
-                            speakNaturalText(card.title);
-                        }
                     }
                     break;
                 }
@@ -612,9 +608,6 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
                         const timeTag = d.remind_at ? ` (${d.remind_at})` : '';
                         const nextTag = d.next_remind_at ? ` · próximo: ${d.next_remind_at}` : '';
                         get().addSystemMessage(`⏰ Recordatorio: ${d.description}${timeTag}${nextTag}`);
-                        if (get().voiceEnabled) {
-                            speakNaturalText(`Recordatorio: ${d.description}`);
-                        }
                         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
                             try {
                                 new Notification('Aegis — Recordatorio', { body: d.description });
@@ -639,26 +632,21 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
                                 timestamp: payload.timestamp,
                                 status: 'pending',
                             });
-                            if (get().voiceEnabled) {
-                                speakNaturalText(
-                                    `Pregunta de ${payload.project_name}: ${payload.question}`,
-                                );
-                            }
                             break;
                         case 'supervisor_completed': {
                             inbox.markAnswered(payload.agent_id);
-                            const safeSummary = typeof payload.summary === 'string' ? payload.summary : '';
-                            const isFailure = safeSummary.trim().startsWith('❌');
+                            const rawSummary = typeof payload.summary === 'string' ? payload.summary : '';
+                            const safeSummary = rawSummary
+                                .replace(/(?:TOOL_CALL|WARNING)\s*\{.*?\}(?=(?:TOOL_CALL|WARNING)\s*\{|$|[^\s{])/gs, '')
+                                .replace(/(?:TOOL_CALL|WARNING)\s*\{[^}]*\}/g, '')
+                                .replace(/\s{2,}/g, ' ')
+                                .trim();
+                            const isFailure = safeSummary.startsWith('❌');
                             get().addSystemMessage(
                                 isFailure
                                     ? `${payload.project_name}: ${safeSummary}`
-                                    : `✅ ${payload.project_name}: ${safeSummary}`,
+                                    : `✅ ${payload.project_name}: ${safeSummary || 'Tarea finalizada.'}`,
                             );
-                            if (get().voiceEnabled) {
-                                speakNaturalText(
-                                    `${payload.project_name}: ${safeSummary}`,
-                                );
-                            }
                             break;
                         }
                         case 'spawned':

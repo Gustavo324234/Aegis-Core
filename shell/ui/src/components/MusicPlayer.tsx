@@ -259,7 +259,7 @@ const MusicPlayer: React.FC = () => {
                     setSpotifySdkFailed(true);
                     setPlayerReady(true);
                 }
-            }, 4000);
+            }, 7000);
 
             const initSpotifySdk = () => {
                 if (!window.Spotify?.Player) {
@@ -292,6 +292,8 @@ const MusicPlayer: React.FC = () => {
                 });
 
                 spPlayer.addListener('ready', ({ device_id }: { device_id: string }) => {
+                    window.clearTimeout(sdkFallbackTimer);
+                    setSpotifySdkFailed(false);
                     spotifyDeviceIdRef.current = device_id;
                     const activeTrack = useMusicStore.getState().currentTrack;
                     if (activeTrack?.provider === 'spotify') {

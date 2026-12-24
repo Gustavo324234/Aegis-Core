@@ -145,12 +145,9 @@ pub fn load_bundled_harness_specs() -> Vec<CliHarnessSpec> {
     serde_yaml::from_str(BUNDLED_HARNESSES_YAML).unwrap_or_default()
 }
 
-/// Checks whether `binary` resolves to an executable file on `PATH` without
-/// spawning a shell process.
-pub fn is_binary_in_path(binary: &str) -> bool {
-    let Some(path_var) = std::env::var_os("PATH") else {
-        return false;
-    };
+/// Resolves `binary` to an executable file on `PATH` without spawning a shell.
+pub fn resolve_binary_path(binary: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
     #[cfg(windows)]
     let exts: Vec<String> = std::env::var("PATHEXT")
         .unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".to_string())
@@ -162,7 +159,7 @@ pub fn is_binary_in_path(binary: &str) -> bool {
     for dir in std::env::split_paths(&path_var) {
         let candidate = dir.join(binary);
         if candidate.is_file() {
-            return true;
+            return Some(candidate);
         }
         #[cfg(windows)]
         {
@@ -170,13 +167,19 @@ pub fn is_binary_in_path(binary: &str) -> bool {
                 for ext in &exts {
                     let with_ext = dir.join(format!("{binary}{ext}"));
                     if with_ext.is_file() {
-                        return true;
+                        return Some(with_ext);
                     }
                 }
             }
         }
     }
-    false
+    None
+}
+
+/// Checks whether `binary` resolves to an executable file on `PATH` without
+/// spawning a shell process.
+pub fn is_binary_in_path(binary: &str) -> bool {
+    resolve_binary_path(binary).is_some()
 }
 
 /// Detects installation status of all bundled CLI harnesses.
@@ -456,8 +459,26 @@ impl InferenceDriver for CliHarnessDriver {
         _grammar: Option<Grammar>,
         _tools: Option<Vec<serde_json::Value>>,
     ) -> GenerateStreamResult {
-        let prompt = Self::build_prompt(&messages);
-        let mut cmd = Command::new(&self.spec.binary);
+        let mut prompt = Self::build_prompt(&messages);
+        let executable = resolve_binary_path(&self.spec.binary)
+            .unwrap_or_else(|| PathBuf::from(&self.spec.binary));
+        #[cfg(windows)]
+        {
+            let is_batch = executable
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+                .unwrap_or(false);
+            if is_batch {
+                prompt = prompt
+                    .replace("\r\n", " ")
+                    .replace(['\n', '\r'], " ")
+                    .chars()
+                    .take(6000)
+                    .collect();
+            }
+        }
+        let mut cmd = Command::new(&executable);
         cmd.args(&self.spec.args)
             .arg(prompt)
             .stdin(Stdio::null())
@@ -565,6 +586,15 @@ mod tests {
     #[test]
     fn set_harness_enabled_rejects_unknown_id() {
         assert!(set_harness_enabled("unknown-cli", true).is_err());
+    }
+
+    #[test]
+    fn resolve_binary_path_finds_system_shell_and_rejects_missing() {
+        #[cfg(windows)]
+        assert!(resolve_binary_path("cmd").is_some());
+        #[cfg(not(windows))]
+        assert!(resolve_binary_path("sh").is_some());
+        assert!(resolve_binary_path("definitely_nonexistent_binary_xyz").is_none());
     }
 
     #[test]
