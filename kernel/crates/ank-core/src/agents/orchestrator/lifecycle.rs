@@ -180,6 +180,16 @@ impl AgentOrchestrator {
                     .spawn_agent(agent_role, project_id, caller_id, None, tt)
                     .await?;
 
+                // Inherit parent session_key in memory so subordinate agents can resolve
+                // tenant workspace config without persisting secrets to disk.
+                {
+                    let mut tree = self.tree.write().await;
+                    let parent_sk = tree.get(&caller_id).and_then(|n| n.session_key.clone());
+                    if let (Some(sk), Some(child)) = (parent_sk, tree.get_mut(&agent_id)) {
+                        child.session_key = Some(sk);
+                    }
+                }
+
                 // CORE-FIX: Disparar de inmediato el Dispatch con el scope al nuevo agente
                 // para que no quede congelado en rx.recv() esperando una tarea que nunca llega.
                 if !scope.trim().is_empty() {

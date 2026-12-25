@@ -13,6 +13,20 @@ impl CognitiveHAL {
     // --- CORE-275: Filesystem helpers ---
 
     pub(super) fn get_tenant_workspace(pcb: &PCB) -> std::path::PathBuf {
+        if let (Some(tenant_id), Some(session_key)) =
+            (pcb.tenant_id.as_deref(), Self::valid_pcb_session_key(pcb))
+        {
+            if let Ok(db) = crate::enclave::TenantDB::open(tenant_id, session_key) {
+                if let Ok(settings) = crate::workspace::config::WorkspaceConfig::load_all(&db) {
+                    if let Some(root) = settings.project_root {
+                        let p = std::path::PathBuf::from(root.trim());
+                        if p.is_dir() {
+                            return p;
+                        }
+                    }
+                }
+            }
+        }
         let data_dir = std::env::var("AEGIS_DATA_DIR").unwrap_or_else(|_| ".".to_string());
         let tenant = pcb.tenant_id.as_deref().unwrap_or("default");
         std::path::Path::new(&data_dir)
@@ -191,7 +205,8 @@ impl CognitiveHAL {
             | "read_file"
             | "write_file"
             | "list_files"
-            | "execute_command" => {
+            | "execute_command"
+            | "manage_git_pr" => {
                 self.exec_fs_git_tool(tc.function.name.as_str(), args, _pid, pcb)
                     .await
             }

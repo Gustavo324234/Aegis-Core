@@ -191,6 +191,7 @@ impl ToolRegistry {
                     Self::write_file(),
                     Self::list_files(),
                     Self::execute_command(),
+                    Self::manage_git_pr(),
                     Self::web_search(),
                     Self::inspect_github_repo(),
                 ]
@@ -438,8 +439,8 @@ mod tests {
             scope: "kernel modules".into(),
         };
         let tools = ToolRegistry::tools_for(&role, &ProviderKind::OpenAI);
-        // CORE-276 / CORE-436: supervisores tienen 12 tools (incluyendo ejecución directa e inspect_github_repo)
-        assert_eq!(tools.len(), 12);
+        // CORE-276 / CORE-436: supervisores tienen 13 tools (incluyendo ejecución directa, inspect_github_repo y manage_git_pr)
+        assert_eq!(tools.len(), 13);
         let names: Vec<&str> = tools
             .iter()
             .map(|t| t["function"]["name"].as_str().unwrap())
@@ -451,6 +452,7 @@ mod tests {
         assert!(names.contains(&"add_ledger_entry"));
         assert!(names.contains(&"approve_path"));
         assert!(names.contains(&"inspect_github_repo"));
+        assert!(names.contains(&"manage_git_pr"));
     }
 
     #[test]

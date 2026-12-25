@@ -142,6 +142,12 @@ pub struct AgentNode {
     /// true si el proveedor del agente no soporta tool use (CORE-237).
     /// En modo degradado el Orchestrator no inyecta herramientas y solo asigna tareas atómicas.
     pub is_degraded: bool,
+
+    /// In-memory tenant session key propagated from the spawning ChatAgent PCB
+    /// so subagents can open the tenant's SQLCipher enclave (`workspace_config`,
+    /// `project_root`, `github_token`). Never serialized to disk.
+    #[serde(skip)]
+    pub session_key: Option<String>,
 }
 
 impl AgentNode {
@@ -174,6 +180,7 @@ impl AgentNode {
             persisted_context_path: None, // se asigna por AgentPersistence
             is_restored: false,
             is_degraded: false,
+            session_key: None,
         }
     }
 

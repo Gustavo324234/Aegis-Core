@@ -73,17 +73,24 @@ impl AgentOrchestrator {
         cancel_token: tokio_util::sync::CancellationToken,
         agy_runner: Arc<crate::agents::antigravity_runner::AntigravityRunner>,
     ) {
-        let (role_label, task_type, model_preference, node_tenant_id) = {
+        let (role_label, task_type, model_preference, node_tenant_id, node_session_key) = {
             let t = tree.read().await;
             if let Some(n) = t.get(&agent_id) {
                 let label = sanitize_role_label(n.role.display_name(), 64);
-                (label, n.task_type, n.model_preference, n.tenant_id.clone())
+                (
+                    label,
+                    n.task_type,
+                    n.model_preference,
+                    n.tenant_id.clone(),
+                    n.session_key.clone(),
+                )
             } else {
                 (
                     "UNKNOWN".to_string(),
                     TaskType::Chat,
                     ModelPreference::HybridSmart,
                     String::new(),
+                    None,
                 )
             }
         };
@@ -236,6 +243,58 @@ impl AgentOrchestrator {
                         .collect::<Vec<_>>()
                         .join("\n");
 
+                    let workspace_settings = match (
+                        (!node_tenant_id.is_empty()).then_some(node_tenant_id.as_str()),
+                        node_session_key
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|k| !k.is_empty() && *k != "default"),
+                    ) {
+                        (Some(tid), Some(sk)) => crate::enclave::TenantDB::open(tid, sk)
+                            .and_then(|db| crate::workspace::config::WorkspaceConfig::load_all(&db))
+                            .ok(),
+                        _ => None,
+                    };
+                    let workspace_dir = workspace_settings
+                        .as_ref()
+                        .and_then(|s| s.project_root.as_deref())
+                        .map(str::trim)
+                        .filter(|r| !r.is_empty())
+                        .map(std::path::PathBuf::from)
+                        .filter(|p| p.is_dir());
+
+                    let system_prompt = if let Some(ref settings) = workspace_settings {
+                        if settings.project_root.is_some() || settings.github_repo.is_some() {
+                            let root_label = settings
+                                .project_root
+                                .as_deref()
+                                .unwrap_or("(not configured)");
+                            let repo_label = settings
+                                .github_repo
+                                .as_deref()
+                                .unwrap_or("(not configured)");
+                            let token_status = if settings.github_token.is_some() {
+                                "configured"
+                            } else {
+                                "not configured"
+                            };
+                            format!(
+                                "{system_prompt}\n\n[WORKSPACE & ENGINEERING WORKFLOW]\n\
+                                 - Project root: {root_label}\n\
+                                 - GitHub repo: {repo_label}\n\
+                                 - GitHub PR token: {token_status}\n\
+                                 - Read `docs/ARCHITECTURE_MAP.md` first if present.\n\
+                                 - Never commit or push directly to `main`/`master`; create a feature branch first.\n\
+                                 - Run relevant formatting, lint, and tests before finishing.\n\
+                                 - Use English Conventional Commits and concise English PR title/body with verification results."
+                            )
+                        } else {
+                            system_prompt
+                        }
+                    } else {
+                        system_prompt
+                    };
+
                     // QA-V3-12: Prefer user-enabled local CLI harnesses with specialization,
                     // least-in-flight balancing, and CLI-to-CLI failover before Antigravity SDK or CMR.
                     let mut agy_completed: Option<(String, String)> = None;
@@ -263,7 +322,8 @@ impl AgentOrchestrator {
                             );
                         let driver = crate::chal::drivers::cli_harness::CliHarnessDriver::new(
                             harness_spec.clone(),
-                        );
+                        )
+                        .with_working_dir(workspace_dir.clone());
                         let msgs = vec![
                             crate::chal::ChatMessage {
                                 role: crate::chal::ChatRole::System,
@@ -296,8 +356,27 @@ impl AgentOrchestrator {
                                     harness_spec.id,
                                     out.len()
                                 );
+                                let mut final_out = out;
+                                if task_type == TaskType::Code
+                                    && task_requests_pr(&task_description)
+                                {
+                                    if let (Some(ref settings), Some(ref dir)) =
+                                        (&workspace_settings, &workspace_dir)
+                                    {
+                                        if let Some(note) = Self::maybe_publish_cli_changes_as_pr(
+                                            settings,
+                                            dir,
+                                            &task_description,
+                                            &final_out,
+                                        )
+                                        .await
+                                        {
+                                            final_out.push_str(&note);
+                                        }
+                                    }
+                                }
                                 agy_completed =
-                                    Some((out, format!("cli-harness:{}", harness_spec.id)));
+                                    Some((final_out, format!("cli-harness:{}", harness_spec.id)));
                                 break;
                             }
                             Ok(Ok(_)) => {
@@ -712,4 +791,121 @@ impl AgentOrchestrator {
             }
         }
     }
+
+    async fn maybe_publish_cli_changes_as_pr(
+        settings: &crate::workspace::config::WorkspaceSettings,
+        workspace_dir: &std::path::Path,
+        task_description: &str,
+        cli_summary: &str,
+    ) -> Option<String> {
+        if settings.github_token.is_none() || settings.github_repo.is_none() {
+            return Some(
+                "\n\n---\nℹ️ Para abrir el PR automáticamente con el usuario de Aegis, configurá el **GitHub Token (PAT)** y **repositorio** en **Ajustes → Sistema → Workspace y GitHub**."
+                    .to_string(),
+            );
+        }
+        let bridge = crate::git::bridge::GitHubBridge::new(settings).ok()?;
+        let status = bridge.status().await.unwrap_or_default();
+        let mut branch = bridge.current_branch().await.ok()?;
+        let is_dirty = !status.trim().is_empty();
+
+        if !is_dirty && crate::git::bridge::GitHubBridge::is_protected_branch(&branch) {
+            return None;
+        }
+
+        let short_ts = chrono::Utc::now().format("%Y%m%d%H%M%S");
+        let slug: String = task_description
+            .to_ascii_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect::<String>()
+            .split('-')
+            .filter(|s| !s.is_empty())
+            .take(5)
+            .collect::<Vec<_>>()
+            .join("-");
+        let slug = if slug.is_empty() {
+            "agent-update".to_string()
+        } else {
+            slug
+        };
+
+        let commit_sha = if is_dirty {
+            if crate::git::bridge::GitHubBridge::is_protected_branch(&branch) {
+                let new_branch = format!("aegis/{slug}-{short_ts}");
+                let checkout = tokio::process::Command::new("git")
+                    .args(["checkout", "-b", &new_branch])
+                    .current_dir(workspace_dir)
+                    .status()
+                    .await
+                    .ok()?;
+                if !checkout.success() {
+                    return Some(
+                        "\n\n---\n⚠️ Aegis detectó cambios locales en `main`, pero no pudo crear la rama para publicarlos."
+                            .to_string(),
+                    );
+                }
+                branch = new_branch;
+            }
+            let msg = format!(
+                "feat: {}",
+                task_description.chars().take(65).collect::<String>()
+            );
+            match bridge.commit(&[], &msg).await {
+                Ok(sha) => sha,
+                Err(e) => {
+                    warn!("Auto-commit after CLI harness failed: {e}");
+                    return Some(format!(
+                        "\n\n---\n⚠️ Aegis no pudo commitear los cambios locales en `{branch}`: {e}"
+                    ));
+                }
+            }
+        } else {
+            bridge
+                .git_output(&["rev-parse", "HEAD"])
+                .await
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        };
+
+        if let Err(e) = bridge.push(&branch).await {
+            warn!("Auto-push after CLI harness failed: {e}");
+            return Some(format!(
+                "\n\n---\n⚠️ Cambios commiteados en `{branch}`, pero falló el push a GitHub: {e}"
+            ));
+        }
+
+        let title = format!(
+            "feat: {}",
+            task_description.chars().take(68).collect::<String>()
+        );
+        let summary_excerpt: String = cli_summary.chars().take(1800).collect();
+        let body = format!(
+            "## Summary\nAutomated change generated by Aegis OS agent on branch `{branch}`.\n\n## Agent Report\n{summary_excerpt}\n"
+        );
+        match bridge.create_pr(&title, &body, &branch, "main").await {
+            Ok(pr) => {
+                let short_sha: String = commit_sha.chars().take(7).collect();
+                Some(format!(
+                    "\n\n---\n✅ **Pull Request creado por Aegis:** [#{}]({}) (rama `{branch}`, commit `{short_sha}`)",
+                    pr.number, pr.url
+                ))
+            }
+            Err(e) => {
+                warn!("Auto-create PR after CLI harness failed: {e}");
+                Some(format!(
+                    "\n\n---\n⚠️ Rama `{branch}` pusheada a GitHub, pero falló la creación del PR: {e}"
+                ))
+            }
+        }
+    }
+}
+
+fn task_requests_pr(task_description: &str) -> bool {
+    let lower = task_description.to_lowercase();
+    lower.contains("pull request")
+        || lower
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w == "pr")
 }

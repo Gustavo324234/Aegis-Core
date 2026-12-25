@@ -52,7 +52,8 @@
 - `agents/` — `orchestrator.rs`, `ownership.rs` (parallel file ownership registry), `instructions.rs`
 - `enclave/` — `master.rs`, `TenantDB` (SQLCipher per-tenant encryption)
 - `whatsapp/manager.rs` — Node.js bridge lifecycle & logging (`<data_dir>/logs/whatsapp_bridge.log`)
-- `git/bridge.rs` — Git operations + `Co-Authored-By: Aegis OS` trailer
+- `git/bridge.rs` — Git operations + `Co-Authored-By: Aegis OS` trailer, protected-branch guards, and `manage_git_pr` agent tool
+- `components/settings/WorkspaceGitHubCard.tsx` — UI for configuring tenant `project_root`, `github_repo`, and encrypted `github_token`
 - `scheduler/` & `chronos/` — PCB scheduling, persistence, anticipatory daemon
 
 ### `ank-http/src/routes/` & `ank-server/`

@@ -165,6 +165,53 @@ impl ToolRegistry {
         }
     }
 
+    pub(crate) fn manage_git_pr() -> ToolDefinition {
+        ToolDefinition {
+            name: "manage_git_pr",
+            description: "Run safe Git and GitHub Pull Request operations on the configured project_root repository using Aegis's bot identity and GitHub token. Never commits or pushes directly to main/master.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["status", "diff_stat", "create_branch", "commit", "push", "create_pr", "pr_checks"],
+                        "description": "Git/PR action to execute."
+                    },
+                    "branch_name": {
+                        "type": "string",
+                        "description": "Feature branch name (for create_branch, push, or create_pr head)."
+                    },
+                    "base_branch": {
+                        "type": "string",
+                        "description": "Base branch (default: 'main', for create_branch or create_pr)."
+                    },
+                    "files": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Files to stage on commit. Omit or pass [] to stage all changes."
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "Commit message (Conventional Commits in English)."
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Pull request title in English (for create_pr)."
+                    },
+                    "body": {
+                        "type": "string",
+                        "description": "Pull request Markdown description with summary and verification (for create_pr)."
+                    },
+                    "pr_number": {
+                        "type": "integer",
+                        "description": "Pull request number (for pr_checks)."
+                    }
+                },
+                "required": ["action"]
+            }),
+        }
+    }
+
     pub(crate) fn manage_users() -> ToolDefinition {
         ToolDefinition {
             name: "manage_users",

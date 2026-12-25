@@ -88,6 +88,12 @@ impl CognitiveHAL {
                                 .await
                             {
                                 Ok(agent_id) => {
+                                    if let Some(sk) = pcb.session_key.clone() {
+                                        let mut tree = orchestrator.tree.write().await;
+                                        if let Some(node) = tree.get_mut(&agent_id) {
+                                            node.session_key = Some(sk);
+                                        }
+                                    }
                                     let task = if !scope.trim().is_empty() {
                                         scope.clone()
                                     } else {
@@ -515,6 +521,12 @@ impl CognitiveHAL {
                                 )
                                 .await
                             {
+                                if let Some(sk) = pcb.session_key.clone() {
+                                    let mut tree = orchestrator.tree.write().await;
+                                    if let Some(node) = tree.get_mut(&agent_id) {
+                                        node.session_key = Some(sk);
+                                    }
+                                }
                                 let _ = orchestrator
                                     .dispatch(agent_id, instruction.clone(), vec![])
                                     .await;

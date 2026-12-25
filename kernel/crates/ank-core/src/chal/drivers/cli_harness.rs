@@ -644,11 +644,20 @@ pub async fn install_cli_harness(id: &str) -> Result<CliHarnessInstallResult, St
 #[derive(Debug, Clone)]
 pub struct CliHarnessDriver {
     pub spec: CliHarnessSpec,
+    pub working_dir: Option<PathBuf>,
 }
 
 impl CliHarnessDriver {
     pub fn new(spec: CliHarnessSpec) -> Self {
-        Self { spec }
+        Self {
+            spec,
+            working_dir: None,
+        }
+    }
+
+    pub fn with_working_dir(mut self, dir: Option<PathBuf>) -> Self {
+        self.working_dir = dir;
+        self
     }
 
     fn build_prompt(messages: &[ChatMessage]) -> String {
@@ -693,6 +702,11 @@ impl InferenceDriver for CliHarnessDriver {
         #[cfg(not(windows))]
         let prompt = raw_prompt;
         let mut cmd = Command::new(&executable);
+        if let Some(ref dir) = self.working_dir {
+            if dir.is_dir() {
+                cmd.current_dir(dir);
+            }
+        }
         cmd.args(self.spec.effective_args())
             .arg(prompt)
             .stdin(Stdio::null())
