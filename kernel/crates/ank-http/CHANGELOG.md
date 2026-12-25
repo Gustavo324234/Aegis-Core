@@ -38,6 +38,18 @@
 
 
 
+## [0.1.108](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.107...ank-http-v0.1.108) (2026-12-25)
+
+
+### Features
+
+* **router:** Cognitive Router v3 — universal multi-account, fast-TTFT & live quality intelligence (EPIC 72) ([#457](https://github.com/Gustavo324234/Aegis-Core/issues/457)) ([e75b205](https://github.com/Gustavo324234/Aegis-Core/commit/e75b2058e04cbf0b14a03c4dd495245689a860b4))
+
+
+### Bug Fixes
+
+* **router:** CLI harness installer/login, key dedup, Radar signals and UI polish ([#460](https://github.com/Gustavo324234/Aegis-Core/issues/460)) ([b64b6bf](https://github.com/Gustavo324234/Aegis-Core/commit/b64b6bfd51b5ef7bb5273ee6f2cb2cbad75a986c))
+
 ## [0.1.107](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.106...ank-http-v0.1.107) (2026-12-22)
 
 

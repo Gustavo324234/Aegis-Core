@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.41.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.40.1...shell-ui-v1.41.0) (2026-12-25)
+
+
+### Features
+
+* enable end-to-end agent coding and GitHub PR workflow ([#462](https://github.com/Gustavo324234/Aegis-Core/issues/462)) ([2315a3c](https://github.com/Gustavo324234/Aegis-Core/commit/2315a3c2c12018432bea026458cb4ebaf193d7f8))
+* improve subagent UX, clean up Radar signals, and add CLI pool scheduler ([#461](https://github.com/Gustavo324234/Aegis-Core/issues/461)) ([dc75153](https://github.com/Gustavo324234/Aegis-Core/commit/dc75153896b313083a2ca829d274dc3aacfff0aa))
+* **router:** Cognitive Router v3 — universal multi-account, fast-TTFT & live quality intelligence (EPIC 72) ([#457](https://github.com/Gustavo324234/Aegis-Core/issues/457)) ([e75b205](https://github.com/Gustavo324234/Aegis-Core/commit/e75b2058e04cbf0b14a03c4dd495245689a860b4))
+
+
+### Bug Fixes
+
+* **router:** CLI harness installer/login, key dedup, Radar signals and UI polish ([#460](https://github.com/Gustavo324234/Aegis-Core/issues/460)) ([b64b6bf](https://github.com/Gustavo324234/Aegis-Core/commit/b64b6bfd51b5ef7bb5273ee6f2cb2cbad75a986c))
+
 ## [1.40.1](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.40.0...shell-ui-v1.40.1) (2026-12-22)
 
 
