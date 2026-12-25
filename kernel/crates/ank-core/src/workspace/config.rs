@@ -14,17 +14,11 @@ pub fn detect_git_repo_root(start: &Path) -> Option<PathBuf> {
 /// Parses a GitHub `owner/repo` slug from an HTTPS or SSH remote URL.
 pub fn parse_github_remote_url(raw_url: &str) -> Option<String> {
     let url = raw_url.trim();
-    let rest = if let Some(s) = url.strip_prefix("https://github.com/") {
-        s
-    } else if let Some(s) = url.strip_prefix("http://github.com/") {
-        s
-    } else if let Some(s) = url.strip_prefix("git@github.com:") {
-        s
-    } else if let Some(s) = url.strip_prefix("ssh://git@github.com/") {
-        s
-    } else {
-        return None;
-    };
+    let rest = url
+        .strip_prefix("https://github.com/")
+        .or_else(|| url.strip_prefix("http://github.com/"))
+        .or_else(|| url.strip_prefix("git@github.com:"))
+        .or_else(|| url.strip_prefix("ssh://git@github.com/"))?;
     let rest = rest.trim_end_matches('/').trim_end_matches(".git");
     let mut parts = rest.split('/').filter(|p| !p.is_empty());
     let owner = parts.next()?.trim();
