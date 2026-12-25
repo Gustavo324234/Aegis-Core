@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.99](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.98...ank-core-v0.1.99) (2026-12-25)
+
+
+### Features
+
+* **git:** use Aegis OS Co-Authored-By attribution and zero-token local push/PR fallback ([#463](https://github.com/Gustavo324234/Aegis-Core/issues/463)) ([d46b33f](https://github.com/Gustavo324234/Aegis-Core/commit/d46b33f35e95f3331263c9c5093dba9289c09299))
+
 ## [0.1.98](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.97...ank-core-v0.1.98) (2026-12-25)
 
 
