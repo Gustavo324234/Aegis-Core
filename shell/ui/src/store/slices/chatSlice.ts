@@ -25,6 +25,66 @@ import {
 export type ChatSlice = Pick<AegisState, 'proactiveProposals' | 'queuedOutbox' | 'fetchProactiveCards' | 'pushProactiveCard' | 'removeProactiveCard' | 'loadChatHistory' | 'loadOlderHistory' | 'clearChatView' | 'setCleanOnOpen' | 'connect' | 'disconnect' | 'sendMessage' | 'retryPendingMessage' | 'dismissPendingRetry' | 'appendToken' | 'setStatus' | 'clearHistory' | 'clearAgentTraces' | 'addSystemMessage'>;
 
 const CONTEXT_PREFIX_RE = /^(?:\[CONTEXT:[^\]\n]*\]\s*)+/i;
+const INTERNAL_TOKEN_MARKER_RE = /(?:__)?(?:TOOL_CALL|WARNING)(?:__)?\s*\{/g;
+
+function stripInternalProtocolTokens(raw: string): string {
+    let result = '';
+    let cursor = 0;
+    INTERNAL_TOKEN_MARKER_RE.lastIndex = 0;
+
+    let match: RegExpExecArray | null;
+    while ((match = INTERNAL_TOKEN_MARKER_RE.exec(raw)) !== null) {
+        const start = match.index;
+        if (start < cursor) continue;
+
+        result += raw.slice(cursor, start);
+
+        const openBrace = start + match[0].length - 1;
+        let depth = 0;
+        let inString = false;
+        let escaped = false;
+        let end = -1;
+
+        for (let i = openBrace; i < raw.length; i += 1) {
+            const ch = raw[i];
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (ch === '\\') {
+                    escaped = true;
+                } else if (ch === '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (ch === '"') {
+                inString = true;
+            } else if (ch === '{') {
+                depth += 1;
+            } else if (ch === '}') {
+                depth -= 1;
+                if (depth === 0) {
+                    end = i + 1;
+                    break;
+                }
+            }
+        }
+
+        if (end === -1) {
+            cursor = raw.length;
+            break;
+        }
+
+        cursor = end;
+        INTERNAL_TOKEN_MARKER_RE.lastIndex = cursor;
+    }
+
+    result += raw.slice(cursor);
+    return result
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
 
 function sanitizeHistoricalMessages<T extends { content: string }>(messages: T[]): T[] {
     return messages.map((m) => ({
@@ -636,12 +696,7 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
                         case 'supervisor_completed': {
                             inbox.markAnswered(payload.agent_id);
                             const rawSummary = typeof payload.summary === 'string' ? payload.summary : '';
-                            const safeSummary = rawSummary
-                                .replace(/(?:TOOL_CALL|WARNING)\s*\{.*?\}(?=(?:TOOL_CALL|WARNING)\s*\{|$|[^\s{])/gs, '')
-                                .replace(/(?:TOOL_CALL|WARNING)\s*\{[^}]*\}/g, '')
-                                .replace(/[ \t]{2,}/g, ' ')
-                                .replace(/\n{3,}/g, '\n\n')
-                                .trim();
+                            const safeSummary = stripInternalProtocolTokens(rawSummary);
                             const isFailure = safeSummary.startsWith('❌');
                             if (isFailure) {
                                 get().addSystemMessage(`${payload.project_name}: ${safeSummary}`);

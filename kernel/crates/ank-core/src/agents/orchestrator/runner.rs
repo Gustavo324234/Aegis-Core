@@ -306,9 +306,6 @@ impl AgentOrchestrator {
                             child_reports_text, task_description
                         )
                     };
-                    let cli_system_prompt = format!(
-                        "{system_prompt}\n\n[OUTPUT FORMAT]\nRespond directly with the final answer in the user's language using clean Markdown. Do not include English narration or preambles like 'I'll start by reading...'."
-                    );
                     let candidate_harnesses =
                         crate::chal::drivers::cli_harness::ordered_enabled_harnesses_for_task(
                             task_type,
@@ -370,6 +367,34 @@ impl AgentOrchestrator {
                         .as_ref()
                         .map(|wt| wt.path().to_path_buf())
                         .or_else(|| workspace_dir.clone());
+                    let cli_system_prompt = {
+                        let base_prompt = if let (Some(ref orig), Some(ref eff)) =
+                            (&workspace_dir, &effective_cli_dir)
+                        {
+                            system_prompt.replace(
+                                &format!("Project root: {}", orig.display()),
+                                &format!("Project root: {}", eff.display()),
+                            )
+                        } else {
+                            system_prompt.clone()
+                        };
+                        let wt_notice = match _worktree_guard.as_ref() {
+                            Some(wt) => format!(
+                                "\n\n[ISOLATED WORKTREE]\nYou are running inside an isolated Git worktree at `{}` on branch `{}`. Edit files ONLY inside this current working directory. Do NOT `cd` to another checkout and do NOT switch to `main`/`master`.",
+                                wt.path().display(),
+                                wt.branch()
+                            ),
+                            None => String::new(),
+                        };
+                        format!(
+                            "{base_prompt}{wt_notice}\n\n[OUTPUT FORMAT]\nRespond directly with the final answer in the user's language using clean Markdown. Do not include English narration or preambles like 'I'll start by reading...'."
+                        )
+                    };
+                    let cli_timeout_secs = if task_type == TaskType::Code {
+                        600u64
+                    } else {
+                        300u64
+                    };
                     for harness_spec in candidate_harnesses {
                         use crate::chal::InferenceDriver;
                         use futures_util::StreamExt;
@@ -380,7 +405,8 @@ impl AgentOrchestrator {
                         let driver = crate::chal::drivers::cli_harness::CliHarnessDriver::new(
                             harness_spec.clone(),
                         )
-                        .with_working_dir(effective_cli_dir.clone());
+                        .with_working_dir(effective_cli_dir.clone())
+                        .with_primary_workspace_dir(workspace_dir.clone());
                         let msgs = vec![
                             crate::chal::ChatMessage {
                                 role: crate::chal::ChatRole::System,
@@ -393,8 +419,9 @@ impl AgentOrchestrator {
                                 ..Default::default()
                             },
                         ];
-                        let run_res =
-                            tokio::time::timeout(std::time::Duration::from_secs(300), async {
+                        let run_res = tokio::time::timeout(
+                            std::time::Duration::from_secs(cli_timeout_secs),
+                            async {
                                 let mut stream = driver.generate_stream(msgs, None, None).await?;
                                 let mut acc = String::new();
                                 while let Some(chunk) = stream.next().await {
@@ -403,8 +430,9 @@ impl AgentOrchestrator {
                                     }
                                 }
                                 Ok::<String, crate::chal::SystemError>(acc)
-                            })
-                            .await;
+                            },
+                        )
+                        .await;
                         match run_res {
                             Ok(Ok(out)) if !out.trim().is_empty() => {
                                 info!(
@@ -450,7 +478,7 @@ impl AgentOrchestrator {
                             }
                             Err(_) => {
                                 warn!(
-                                    "[{}][QA-V3-12] CLI Harness '{}' superó el timeout (300s), probando siguiente harness...",
+                                    "[{}][QA-V3-12] CLI Harness '{}' superó el timeout ({cli_timeout_secs}s), probando siguiente harness...",
                                     role_label, harness_spec.id
                                 );
                             }
@@ -573,6 +601,11 @@ impl AgentOrchestrator {
                         let collect_task = tokio::spawn(async move {
                             let mut full = String::new();
                             while let Some(Ok(token)) = text_rx.recv().await {
+                                if token.starts_with("__TOOL_CALL__")
+                                    || token.starts_with("__WARNING__")
+                                {
+                                    continue;
+                                }
                                 full.push_str(&token);
                             }
                             full
@@ -596,6 +629,7 @@ impl AgentOrchestrator {
                     // orchestrator.handle_tool_call(Report{...}), que setea el state
                     // (Complete/Failed) y el last_report en el nodo. NO sobrescribir.
                     // Solo asumimos Complete en el happy path (LLM terminó sin tool report).
+                    let sanitized_response = sanitize_agent_report(&response);
                     let (final_state, terminal_report) = {
                         let mut t = tree.write().await;
                         if let Some(n) = t.get_mut(&agent_id) {
@@ -604,12 +638,18 @@ impl AgentOrchestrator {
                             if !already_terminal {
                                 n.set_state(AgentState::Complete);
                             }
-                            if n.last_report.is_none() && !response.is_empty() {
-                                n.set_last_report(response.clone());
+                            if n.last_report.is_none() && !sanitized_response.is_empty() {
+                                n.set_last_report(sanitized_response.clone());
                             }
-                            (n.state.clone(), n.last_report.clone().unwrap_or_default())
+                            (
+                                n.state.clone(),
+                                n.last_report
+                                    .as_deref()
+                                    .map(sanitize_agent_report)
+                                    .unwrap_or_default(),
+                            )
                         } else {
-                            (AgentState::Complete, response.clone())
+                            (AgentState::Complete, sanitized_response.clone())
                         }
                     };
 
@@ -863,8 +903,24 @@ impl AgentOrchestrator {
             .trim()
             .to_string();
         let is_dirty = !status.trim().is_empty();
+        let ahead_count = match run_git_stdout(
+            workspace_dir,
+            &["rev-list", "--count", "origin/main..HEAD"],
+        )
+        .await
+        {
+            Some(s) => s.trim().parse::<u64>().unwrap_or(0),
+            None => run_git_stdout(workspace_dir, &["rev-list", "--count", "main..HEAD"])
+                .await
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0),
+        };
+        let has_commits_ahead = ahead_count > 0;
 
-        if !is_dirty && crate::git::bridge::GitHubBridge::is_protected_branch(&branch) {
+        if !is_dirty
+            && (!has_commits_ahead
+                || crate::git::bridge::GitHubBridge::is_protected_branch(&branch))
+        {
             return None;
         }
 
@@ -1010,4 +1066,120 @@ async fn run_git_stdout(workspace_dir: &std::path::Path, args: &[&str]) -> Optio
         return None;
     }
     Some(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// Strips internal protocol markers (`__TOOL_CALL__{...}`, `__WARNING__{...}`,
+/// or underscore-less variants) including nested JSON objects before persisting
+/// or showing an agent report to users.
+pub(crate) fn sanitize_agent_report(raw: &str) -> String {
+    const MARKERS: &[&str] = &["__TOOL_CALL__", "__WARNING__", "TOOL_CALL", "WARNING"];
+    let mut out = String::with_capacity(raw.len());
+    let mut idx = 0;
+
+    while idx < raw.len() {
+        let slice = &raw[idx..];
+        let matched = MARKERS.iter().find_map(|marker| {
+            let after_marker = slice.strip_prefix(marker)?;
+            let trimmed_ws = after_marker.trim_start();
+            if trimmed_ws.starts_with('{') {
+                let ws_len = after_marker.len() - trimmed_ws.len();
+                Some(marker.len() + ws_len)
+            } else {
+                None
+            }
+        });
+
+        if let Some(brace_offset) = matched {
+            let brace_start = idx + brace_offset;
+            let bytes = raw.as_bytes();
+            let mut depth = 0usize;
+            let mut in_string = false;
+            let mut escaped = false;
+            let mut end = None;
+            let mut pos = brace_start;
+            while pos < bytes.len() {
+                let b = bytes[pos];
+                if in_string {
+                    if escaped {
+                        escaped = false;
+                    } else if b == b'\\' {
+                        escaped = true;
+                    } else if b == b'"' {
+                        in_string = false;
+                    }
+                } else if b == b'"' {
+                    in_string = true;
+                } else if b == b'{' {
+                    depth += 1;
+                } else if b == b'}' {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        end = Some(pos + 1);
+                        break;
+                    }
+                }
+                pos += 1;
+            }
+            match end {
+                Some(next_idx) => {
+                    idx = next_idx;
+                    continue;
+                }
+                None => break,
+            }
+        }
+
+        if let Some(ch) = slice.chars().next() {
+            out.push(ch);
+            idx += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+
+    let mut collapsed = String::with_capacity(out.len());
+    let mut prev_blank_lines = 0usize;
+    for line in out.lines() {
+        let line_clean = line
+            .split([' ', '\t'])
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if line_clean.is_empty() {
+            prev_blank_lines += 1;
+            if prev_blank_lines <= 1 && !collapsed.is_empty() {
+                collapsed.push('\n');
+            }
+        } else {
+            prev_blank_lines = 0;
+            if !collapsed.is_empty() {
+                collapsed.push('\n');
+            }
+            collapsed.push_str(&line_clean);
+        }
+    }
+    collapsed.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_agent_report;
+
+    #[test]
+    fn sanitize_agent_report_strips_nested_protocol_tokens_and_preserves_markdown() {
+        let raw = concat!(
+            "__TOOL_CALL__{\"arguments\":{\"path\":\"a/b.rs\",\"nested\":{\"k\":\"v}\"}},\"id\":\"1\",\"name\":\"read_file\"}",
+            "TOOL_CALL{\"arguments\":{\"offset\":1},\"id\":\"2\",\"name\":\"list_files\"}",
+            "## Resumen\n\nSe agregó el test unitario.\n",
+            "__WARNING__{\"category\":\"agent_loop_guard\",\"reason\":\"empty_final_reply\"}",
+            "No pude generar una respuesta final válida."
+        );
+        let cleaned = sanitize_agent_report(raw);
+        assert!(!cleaned.contains("TOOL_CALL"));
+        assert!(!cleaned.contains("WARNING"));
+        assert!(!cleaned.contains("empty_final_reply"));
+        assert!(cleaned.contains("## Resumen"));
+        assert!(cleaned.contains("Se agregó el test unitario."));
+        assert!(cleaned.contains("No pude generar una respuesta final válida."));
+    }
 }

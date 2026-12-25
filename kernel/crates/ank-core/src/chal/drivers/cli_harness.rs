@@ -13,7 +13,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
@@ -207,6 +208,73 @@ fn task_priority_rank(task: crate::pcb::TaskType, harness_id: &str) -> usize {
         .unwrap_or(order.len())
 }
 
+const PERMANENT_FAILURE_COOLDOWN: Duration = Duration::from_secs(15 * 60);
+
+fn harness_cooldown_map() -> &'static Mutex<HashMap<String, Instant>> {
+    static MAP: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn is_permanent_cli_failure_stderr(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    [
+        "unexpected argument",
+        "too many arguments",
+        "no longer supported",
+        "not logged in",
+        "login required",
+        "please login",
+        "authentication failed",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+fn record_harness_permanent_failure(id: &str) {
+    if let Ok(mut map) = harness_cooldown_map().lock() {
+        map.insert(id.to_string(), Instant::now() + PERMANENT_FAILURE_COOLDOWN);
+    }
+}
+
+fn is_harness_in_cooldown(id: &str) -> bool {
+    let Ok(mut map) = harness_cooldown_map().lock() else {
+        return false;
+    };
+    let Some(&until) = map.get(id) else {
+        return false;
+    };
+    if Instant::now() < until {
+        true
+    } else {
+        map.remove(id);
+        false
+    }
+}
+
+/// RAII guard that kills the entire spawned process tree on Windows if the
+/// stream is dropped before the child process exits cleanly.
+struct ChildProcessTreeGuard {
+    pid: Option<u32>,
+    completed: bool,
+}
+
+impl Drop for ChildProcessTreeGuard {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        #[cfg(windows)]
+        if let Some(pid) = self.pid {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &pid.to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
+
 fn rank_harnesses_for_task<F>(
     specs: Vec<CliHarnessSpec>,
     task: crate::pcb::TaskType,
@@ -218,7 +286,7 @@ where
     let tag = task_tag(task);
     let mut matching: Vec<CliHarnessSpec> = specs
         .into_iter()
-        .filter(|spec| spec.tasks.is_empty() || spec.tasks.iter().any(|t| t == tag))
+        .filter(|spec| spec.tasks.iter().any(|t| t == tag))
         .collect();
     matching.sort_by_key(|spec| (in_flight_fn(&spec.id), task_priority_rank(task, &spec.id)));
     matching
@@ -229,7 +297,11 @@ where
 pub fn ordered_enabled_harnesses_for_task(task: crate::pcb::TaskType) -> Vec<CliHarnessSpec> {
     let enabled_installed: Vec<CliHarnessSpec> = load_bundled_harness_specs()
         .into_iter()
-        .filter(|spec| is_harness_enabled(&spec.id) && is_binary_in_path(&spec.binary))
+        .filter(|spec| {
+            is_harness_enabled(&spec.id)
+                && !is_harness_in_cooldown(&spec.id)
+                && is_binary_in_path(&spec.binary)
+        })
         .collect();
     rank_harnesses_for_task(enabled_installed, task, harness_in_flight)
 }
@@ -645,6 +717,7 @@ pub async fn install_cli_harness(id: &str) -> Result<CliHarnessInstallResult, St
 pub struct CliHarnessDriver {
     pub spec: CliHarnessSpec,
     pub working_dir: Option<PathBuf>,
+    pub primary_workspace_dir: Option<PathBuf>,
 }
 
 impl CliHarnessDriver {
@@ -652,11 +725,17 @@ impl CliHarnessDriver {
         Self {
             spec,
             working_dir: None,
+            primary_workspace_dir: None,
         }
     }
 
     pub fn with_working_dir(mut self, dir: Option<PathBuf>) -> Self {
         self.working_dir = dir;
+        self
+    }
+
+    pub fn with_primary_workspace_dir(mut self, dir: Option<PathBuf>) -> Self {
+        self.primary_workspace_dir = dir;
         self
     }
 
@@ -706,12 +785,20 @@ impl InferenceDriver for CliHarnessDriver {
             if dir.is_dir() {
                 cmd.current_dir(dir);
             }
+            if let Some(ref primary) = self.primary_workspace_dir {
+                if primary.join("Cargo.toml").is_file()
+                    && std::env::var_os("CARGO_TARGET_DIR").is_none()
+                {
+                    cmd.env("CARGO_TARGET_DIR", primary.join("target"));
+                }
+            }
         }
         cmd.args(self.spec.effective_args())
             .arg(prompt)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
 
         let mut child = cmd.spawn().map_err(|e| {
             SystemError::HardwareFailure(format!(
@@ -719,6 +806,10 @@ impl InferenceDriver for CliHarnessDriver {
                 self.spec.binary, e
             ))
         })?;
+        let tree_guard = ChildProcessTreeGuard {
+            pid: child.id(),
+            completed: false,
+        };
         let stdout = child.stdout.take().ok_or_else(|| {
             SystemError::HardwareFailure(format!(
                 "CLI harness '{}' did not expose stdout",
@@ -742,27 +833,47 @@ impl InferenceDriver for CliHarnessDriver {
 
         let lines = BufReader::new(stdout).lines();
         let stream = futures_util::stream::unfold(
-            (lines, child, stderr_handle, harness_id, 0usize),
-            |(mut lines, mut child, stderr_handle, harness_id, emitted)| async move {
+            (lines, child, stderr_handle, harness_id, 0usize, tree_guard),
+            |(mut lines, mut child, stderr_handle, harness_id, emitted, mut tree_guard)| async move {
                 match lines.next_line().await {
                     Ok(Some(line)) => Some((
                         Ok(format!("{line}\n")),
-                        (lines, child, stderr_handle, harness_id, emitted + 1),
+                        (
+                            lines,
+                            child,
+                            stderr_handle,
+                            harness_id,
+                            emitted + 1,
+                            tree_guard,
+                        ),
                     )),
                     Ok(None) => {
                         let status = child.wait().await;
+                        tree_guard.completed = true;
                         let stderr_text = match stderr_handle {
                             Some(h) => h.await.unwrap_or_default(),
                             None => String::new(),
                         };
                         let failed = status.as_ref().map(|s| !s.success()).unwrap_or(false);
                         if emitted == 0 && (failed || !stderr_text.trim().is_empty()) {
-                            tracing::warn!(
-                                harness = %harness_id,
-                                exit = ?status.ok().and_then(|s| s.code()),
-                                stderr = %tail_chars(&stderr_text, 600),
-                                "CLI harness finished with no stdout"
-                            );
+                            let tail = tail_chars(&stderr_text, 600);
+                            if failed && is_permanent_cli_failure_stderr(&stderr_text) {
+                                record_harness_permanent_failure(&harness_id);
+                                tracing::warn!(
+                                    harness = %harness_id,
+                                    cooldown_secs = PERMANENT_FAILURE_COOLDOWN.as_secs(),
+                                    exit = ?status.ok().and_then(|s| s.code()),
+                                    stderr = %tail,
+                                    "CLI harness entered cooldown after permanent failure"
+                                );
+                            } else {
+                                tracing::warn!(
+                                    harness = %harness_id,
+                                    exit = ?status.ok().and_then(|s| s.code()),
+                                    stderr = %tail,
+                                    "CLI harness finished with no stdout"
+                                );
+                            }
                         }
                         None
                     }
@@ -772,7 +883,7 @@ impl InferenceDriver for CliHarnessDriver {
                             Err(ExecutionError::Interrupted(format!(
                                 "CLI harness stdout error: {e}"
                             ))),
-                            (lines, child, stderr_handle, harness_id, emitted),
+                            (lines, child, stderr_handle, harness_id, emitted, tree_guard),
                         ))
                     }
                 }
@@ -993,6 +1104,36 @@ mod tests {
             .collect();
         assert_eq!(balanced_ids[0], "claude");
         assert_eq!(balanced_ids.last().map(String::as_str), Some("codex"));
+    }
+
+    #[test]
+    fn empty_tasks_harness_is_excluded_from_ranking() {
+        let specs = load_bundled_harness_specs();
+        let code_ids: Vec<String> =
+            rank_harnesses_for_task(specs, crate::pcb::TaskType::Code, |_| 0)
+                .into_iter()
+                .map(|s| s.id)
+                .collect();
+        assert!(!code_ids.iter().any(|id| id == "freebuff"));
+    }
+
+    #[test]
+    fn detects_permanent_cli_failures_from_stderr() {
+        assert!(is_permanent_cli_failure_stderr(
+            "error: unexpected argument '--full-auto' found"
+        ));
+        assert!(is_permanent_cli_failure_stderr(
+            "error: too many arguments. Expected 1 argument but got 2."
+        ));
+        assert!(is_permanent_cli_failure_stderr(
+            "This client is no longer supported for Gemini Code Assist for individuals."
+        ));
+        assert!(is_permanent_cli_failure_stderr(
+            "Authentication failed: please login"
+        ));
+        assert!(!is_permanent_cli_failure_stderr(
+            "temporary network timeout, please retry"
+        ));
     }
 
     #[test]
