@@ -1,14 +1,39 @@
 use crate::workspace::config::WorkspaceSettings;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Official Git co-author name used so Aegis OS appears in GitHub Contributors
+/// alongside the developer without requiring collaborator permissions.
+pub const DEFAULT_AEGIS_CO_AUTHOR_NAME: &str = "Aegis OS";
+/// Official Git co-author email linked to the Aegis OS GitHub account.
+pub const DEFAULT_AEGIS_CO_AUTHOR_EMAIL: &str = "aegisos@orioncrea.com";
+
+/// Appends the `Co-Authored-By: Aegis OS <aegisos@orioncrea.com>` trailer
+/// (overridable via `AEGIS_CO_AUTHOR_NAME` / `AEGIS_CO_AUTHOR_EMAIL`) unless
+/// the message already contains a `Co-Authored-By:` line.
+pub fn format_commit_message_with_coauthor(message: &str) -> String {
+    let trimmed = message.trim_end();
+    if trimmed.contains("Co-Authored-By:") {
+        return trimmed.to_string();
+    }
+    let co_name = std::env::var("AEGIS_CO_AUTHOR_NAME")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| DEFAULT_AEGIS_CO_AUTHOR_NAME.to_string());
+    let co_email = std::env::var("AEGIS_CO_AUTHOR_EMAIL")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| DEFAULT_AEGIS_CO_AUTHOR_EMAIL.to_string());
+    format!("{trimmed}\n\nCo-Authored-By: {co_name} <{co_email}>")
+}
 
 pub struct GitHubBridge {
     project_root: PathBuf,
     github_token: String,
     pub repo_owner: String,
     pub repo_name: String,
-    bot_name: String,
-    bot_email: String,
     pub http: reqwest::Client,
 }
 
@@ -49,24 +74,11 @@ impl GitHubBridge {
             .default_headers(headers)
             .build()?;
 
-        let bot_name = std::env::var("AEGIS_GIT_BOT_NAME")
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "Aegis OS".to_string());
-        let bot_email = std::env::var("AEGIS_GIT_BOT_EMAIL")
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "aegis-os@users.noreply.github.com".to_string());
-
         Ok(Self {
             project_root: PathBuf::from(root),
             github_token: token.clone(),
             repo_owner: owner.to_string(),
             repo_name: name.to_string(),
-            bot_name,
-            bot_email,
             http,
         })
     }
@@ -102,7 +114,21 @@ impl GitHubBridge {
     }
 
     pub async fn commit(&self, files: &[&str], message: &str) -> anyhow::Result<String> {
-        let branch = self.current_branch().await?;
+        Self::commit_local(&self.project_root, files, message).await
+    }
+
+    /// Commits staged/selected changes on a non-protected branch using the
+    /// developer's local git author (when configured) plus the official
+    /// `Co-Authored-By: Aegis OS <aegisos@orioncrea.com>` trailer.
+    pub async fn commit_local(
+        project_root: &Path,
+        files: &[&str],
+        message: &str,
+    ) -> anyhow::Result<String> {
+        let branch = Self::git_output_in(project_root, &["rev-parse", "--abbrev-ref", "HEAD"])
+            .await?
+            .trim()
+            .to_string();
         if Self::is_protected_branch(&branch) {
             anyhow::bail!(
                 "Refusing to commit directly to protected branch '{}'. Create a feature branch first.",
@@ -111,43 +137,109 @@ impl GitHubBridge {
         }
 
         if files.is_empty() || files == ["."] {
-            self.git(&["add", "-A"]).await?;
+            Self::git_in(project_root, &["add", "-A"]).await?;
         } else {
             let mut add_args = vec!["add"];
             add_args.extend_from_slice(files);
-            self.git(&add_args).await?;
+            Self::git_in(project_root, &add_args).await?;
         }
 
-        let commit_message = if message.contains("Co-Authored-By:") {
-            message.to_string()
+        let commit_message = format_commit_message_with_coauthor(message);
+        let local_email = Self::git_output_in(project_root, &["config", "user.email"])
+            .await
+            .unwrap_or_default();
+        if !local_email.trim().is_empty() {
+            Self::git_in(project_root, &["commit", "-m", &commit_message]).await?;
         } else {
-            let co_name =
-                std::env::var("AEGIS_CO_AUTHOR_NAME").unwrap_or_else(|_| "Aegis OS".to_string());
-            let co_email = std::env::var("AEGIS_CO_AUTHOR_EMAIL")
-                .unwrap_or_else(|_| "aegis-os@users.noreply.github.com".to_string());
-            format!(
-                "{}\n\nCo-Authored-By: {} <{}>",
-                message.trim_end(),
-                co_name,
-                co_email
+            let bot_name = std::env::var("AEGIS_GIT_BOT_NAME")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| DEFAULT_AEGIS_CO_AUTHOR_NAME.to_string());
+            let bot_email = std::env::var("AEGIS_GIT_BOT_EMAIL")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| DEFAULT_AEGIS_CO_AUTHOR_EMAIL.to_string());
+            let user_name_cfg = format!("user.name={bot_name}");
+            let user_email_cfg = format!("user.email={bot_email}");
+            Self::git_in(
+                project_root,
+                &[
+                    "-c",
+                    &user_name_cfg,
+                    "-c",
+                    &user_email_cfg,
+                    "commit",
+                    "-m",
+                    &commit_message,
+                ],
             )
-        };
+            .await?;
+        }
 
-        let user_name_cfg = format!("user.name={}", self.bot_name);
-        let user_email_cfg = format!("user.email={}", self.bot_email);
-        self.git(&[
-            "-c",
-            &user_name_cfg,
-            "-c",
-            &user_email_cfg,
-            "commit",
-            "-m",
-            &commit_message,
-        ])
-        .await?;
-
-        let sha = self.git_output(&["rev-parse", "HEAD"]).await?;
+        let sha = Self::git_output_in(project_root, &["rev-parse", "HEAD"]).await?;
         Ok(sha.trim().to_string())
+    }
+
+    /// Pushes a feature branch to `origin` using the user's local Git
+    /// credentials (Credential Manager / SSH), without requiring a PAT.
+    pub async fn push_local_origin(project_root: &Path, branch_name: &str) -> anyhow::Result<()> {
+        if Self::is_protected_branch(branch_name) {
+            anyhow::bail!(
+                "Refusing to push directly to protected branch '{}'. Push a feature branch and open a PR.",
+                branch_name
+            );
+        }
+        Self::git_in(project_root, &["push", "-u", "origin", branch_name]).await
+    }
+
+    /// Opens a Pull Request using the local authenticated GitHub CLI (`gh`).
+    pub async fn create_pr_via_gh(
+        project_root: &Path,
+        title: &str,
+        body: &str,
+        head: &str,
+        base: &str,
+    ) -> anyhow::Result<String> {
+        let output = tokio::process::Command::new("gh")
+            .args([
+                "pr", "create", "--title", title, "--body", body, "--head", head, "--base", base,
+            ])
+            .current_dir(project_root)
+            .output()
+            .await?;
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr);
+            anyhow::bail!("gh pr create failed: {}", err.trim());
+        }
+        let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Ok(url)
+    }
+
+    async fn git_in(project_root: &Path, args: &[&str]) -> anyhow::Result<()> {
+        let status = tokio::process::Command::new("git")
+            .args(args)
+            .current_dir(project_root)
+            .status()
+            .await?;
+        if !status.success() {
+            anyhow::bail!("git command failed with status {}", status);
+        }
+        Ok(())
+    }
+
+    async fn git_output_in(project_root: &Path, args: &[&str]) -> anyhow::Result<String> {
+        let output = tokio::process::Command::new("git")
+            .args(args)
+            .current_dir(project_root)
+            .output()
+            .await?;
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr);
+            anyhow::bail!("git command failed: {}", err);
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
 
     pub async fn push(&self, branch_name: &str) -> anyhow::Result<()> {
@@ -461,5 +553,19 @@ mod tests {
             "feat/agent-coding-pr-workflow"
         ));
         assert!(!GitHubBridge::is_protected_branch("aegis/fix-clippy-123"));
+    }
+
+    #[test]
+    fn format_commit_message_appends_official_aegis_coauthor_once() {
+        let msg = format_commit_message_with_coauthor("feat: add test");
+        assert!(msg.ends_with("Co-Authored-By: Aegis OS <aegisos@orioncrea.com>"));
+        let already = format_commit_message_with_coauthor(
+            "feat: keep custom\n\nCo-Authored-By: Other <other@example.com>",
+        );
+        assert_eq!(
+            already.matches("Co-Authored-By:").count(),
+            1,
+            "must not duplicate existing Co-Authored-By trailer"
+        );
     }
 }

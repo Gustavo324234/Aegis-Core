@@ -616,8 +616,8 @@ impl CognitiveHAL {
                     }
                 };
 
-                let needs_github = matches!(action, "push" | "create_pr" | "pr_checks");
-                if needs_github {
+                let needs_github_api = action == "pr_checks";
+                if needs_github_api {
                     let bridge = match crate::git::bridge::GitHubBridge::new(&settings) {
                         Ok(b) => b,
                         Err(e) => {
@@ -629,68 +629,114 @@ impl CognitiveHAL {
                             .to_string();
                         }
                     };
-                    return match action {
-                        "push" => {
-                            let branch = match args.get("branch_name").and_then(|v| v.as_str()) {
-                                Some(b) if !b.trim().is_empty() => b.trim().to_string(),
-                                _ => match bridge.current_branch().await {
-                                    Ok(b) => b,
-                                    Err(e) => {
-                                        return serde_json::json!({ "error": e.to_string() })
-                                            .to_string();
-                                    }
-                                },
-                            };
-                            match bridge.push(&branch).await {
+                    let pr_number = match args.get("pr_number").and_then(|v| v.as_u64()) {
+                        Some(n) => n,
+                        None => {
+                            return serde_json::json!({ "error": "missing_pr_number" }).to_string();
+                        }
+                    };
+                    return match bridge.get_pr_checks(pr_number).await {
+                        Ok(checks) => serde_json::json!({
+                            "pr_number": pr_number,
+                            "checks": checks,
+                        })
+                        .to_string(),
+                        Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+                    };
+                }
+
+                match action {
+                    "push" => {
+                        let branch = match args.get("branch_name").and_then(|v| v.as_str()) {
+                            Some(b) if !b.trim().is_empty() => b.trim().to_string(),
+                            _ => local_git_out(vec![
+                                "rev-parse".into(),
+                                "--abbrev-ref".into(),
+                                "HEAD".into(),
+                            ])
+                            .await
+                            .unwrap_or_default()
+                            .trim()
+                            .to_string(),
+                        };
+                        if crate::git::bridge::GitHubBridge::is_protected_branch(&branch) {
+                            return serde_json::json!({
+                                "error": "protected_branch",
+                                "message": "No se puede pushear directo a main/master. Creá una rama primero."
+                            })
+                            .to_string();
+                        }
+                        if let Ok(bridge) = crate::git::bridge::GitHubBridge::new(&settings) {
+                            return match bridge.push(&branch).await {
                                 Ok(()) => serde_json::json!({
                                     "status": "pushed",
+                                    "mode": "github_token",
                                     "branch": branch,
                                     "repo": format!("{}/{}", bridge.repo_owner, bridge.repo_name),
                                 })
                                 .to_string(),
                                 Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
-                            }
-                        }
-                        "create_pr" => {
-                            let title = args
-                                .get("title")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .trim();
-                            let body = args
-                                .get("body")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .trim();
-                            let base = args
-                                .get("base_branch")
-                                .and_then(|v| v.as_str())
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                                .unwrap_or("main");
-                            let head = match args.get("branch_name").and_then(|v| v.as_str()) {
-                                Some(b) if !b.trim().is_empty() => b.trim().to_string(),
-                                _ => match bridge.current_branch().await {
-                                    Ok(b) => b,
-                                    Err(e) => {
-                                        return serde_json::json!({ "error": e.to_string() })
-                                            .to_string();
-                                    }
-                                },
                             };
-                            if title.is_empty() {
-                                return serde_json::json!({ "error": "missing_title" }).to_string();
-                            }
-                            if crate::git::bridge::GitHubBridge::is_protected_branch(&head) {
-                                return serde_json::json!({
-                                    "error": "protected_branch",
-                                    "message": "No se puede abrir un PR desde main/master. Creá una rama primero."
-                                })
-                                .to_string();
-                            }
-                            match bridge.create_pr(title, body, &head, base).await {
+                        }
+                        match crate::git::bridge::GitHubBridge::push_local_origin(
+                            std::path::Path::new(&project_root),
+                            &branch,
+                        )
+                        .await
+                        {
+                            Ok(()) => serde_json::json!({
+                                "status": "pushed",
+                                "mode": "local_origin",
+                                "branch": branch,
+                            })
+                            .to_string(),
+                            Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+                        }
+                    }
+                    "create_pr" => {
+                        let title = args
+                            .get("title")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .trim();
+                        let body = args
+                            .get("body")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .trim();
+                        let base = args
+                            .get("base_branch")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("main");
+                        let head = match args.get("branch_name").and_then(|v| v.as_str()) {
+                            Some(b) if !b.trim().is_empty() => b.trim().to_string(),
+                            _ => local_git_out(vec![
+                                "rev-parse".into(),
+                                "--abbrev-ref".into(),
+                                "HEAD".into(),
+                            ])
+                            .await
+                            .unwrap_or_default()
+                            .trim()
+                            .to_string(),
+                        };
+                        if title.is_empty() {
+                            return serde_json::json!({ "error": "missing_title" }).to_string();
+                        }
+                        if crate::git::bridge::GitHubBridge::is_protected_branch(&head) {
+                            return serde_json::json!({
+                                "error": "protected_branch",
+                                "message": "No se puede abrir un PR desde main/master. Creá una rama primero."
+                            })
+                            .to_string();
+                        }
+                        if let Ok(bridge) = crate::git::bridge::GitHubBridge::new(&settings) {
+                            return match bridge.create_pr(title, body, &head, base).await {
                                 Ok(pr) => serde_json::json!({
                                     "status": "pr_created",
+                                    "mode": "github_token",
                                     "pr_number": pr.number,
                                     "pr_url": pr.url,
                                     "title": pr.title,
@@ -699,30 +745,65 @@ impl CognitiveHAL {
                                 })
                                 .to_string(),
                                 Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
-                            }
-                        }
-                        "pr_checks" => {
-                            let pr_number = match args.get("pr_number").and_then(|v| v.as_u64()) {
-                                Some(n) => n,
-                                None => {
-                                    return serde_json::json!({ "error": "missing_pr_number" })
-                                        .to_string();
-                                }
                             };
-                            match bridge.get_pr_checks(pr_number).await {
-                                Ok(checks) => serde_json::json!({
-                                    "pr_number": pr_number,
-                                    "checks": checks,
-                                })
-                                .to_string(),
-                                Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+                        }
+                        match crate::git::bridge::GitHubBridge::create_pr_via_gh(
+                            std::path::Path::new(&project_root),
+                            title,
+                            body,
+                            &head,
+                            base,
+                        )
+                        .await
+                        {
+                            Ok(url) => serde_json::json!({
+                                "status": "pr_created",
+                                "mode": "gh_cli",
+                                "pr_url": url,
+                                "title": title,
+                                "head": head,
+                                "base": base,
+                            })
+                            .to_string(),
+                            Err(gh_err) => {
+                                let repo_slug = settings
+                                    .github_repo
+                                    .clone()
+                                    .and_then(|r| parse_github_repo_slug(&r));
+                                let remote_slug = if repo_slug.is_none() {
+                                    local_git_out(vec![
+                                        "remote".into(),
+                                        "get-url".into(),
+                                        "origin".into(),
+                                    ])
+                                    .await
+                                    .ok()
+                                    .and_then(|u| parse_github_repo_slug(u.trim()))
+                                } else {
+                                    repo_slug
+                                };
+                                if let Some((owner, repo)) = remote_slug {
+                                    let compare_url = format!(
+                                        "https://github.com/{owner}/{repo}/compare/{base}...{head}?expand=1"
+                                    );
+                                    serde_json::json!({
+                                        "status": "pr_link_ready",
+                                        "branch": head,
+                                        "base": base,
+                                        "compare_url": compare_url,
+                                        "detail": gh_err.to_string(),
+                                    })
+                                    .to_string()
+                                } else {
+                                    serde_json::json!({
+                                        "error": "pr_create_failed",
+                                        "detail": gh_err.to_string(),
+                                    })
+                                    .to_string()
+                                }
                             }
                         }
-                        _ => serde_json::json!({ "error": "unsupported_action" }).to_string(),
-                    };
-                }
-
-                match action {
+                    }
                     "status" => {
                         let branch = local_git_out(vec![
                             "rev-parse".into(),
@@ -807,21 +888,6 @@ impl CognitiveHAL {
                         }
                     }
                     "commit" => {
-                        let branch = local_git_out(vec![
-                            "rev-parse".into(),
-                            "--abbrev-ref".into(),
-                            "HEAD".into(),
-                        ])
-                        .await
-                        .unwrap_or_default();
-                        let branch = branch.trim().to_string();
-                        if crate::git::bridge::GitHubBridge::is_protected_branch(&branch) {
-                            return serde_json::json!({
-                                "error": "protected_branch",
-                                "message": "No se puede commitear directo en main/master. Creá una rama primero."
-                            })
-                            .to_string();
-                        }
                         let message = args
                             .get("message")
                             .and_then(|v| v.as_str())
@@ -841,47 +907,26 @@ impl CognitiveHAL {
                                     .collect()
                             })
                             .unwrap_or_default();
-                        let mut add_args = vec!["add".to_string()];
-                        if files.is_empty() {
-                            add_args.push("-A".to_string());
-                        } else {
-                            add_args.extend(files);
-                        }
-                        if let Err(e) = local_git_out(add_args).await {
-                            return serde_json::json!({ "error": e.to_string() }).to_string();
-                        }
-                        let bot_name = std::env::var("AEGIS_GIT_BOT_NAME")
-                            .ok()
-                            .filter(|s| !s.trim().is_empty())
-                            .unwrap_or_else(|| "Aegis OS".to_string());
-                        let bot_email = std::env::var("AEGIS_GIT_BOT_EMAIL")
-                            .ok()
-                            .filter(|s| !s.trim().is_empty())
-                            .unwrap_or_else(|| "aegis-os@users.noreply.github.com".to_string());
-                        let commit_msg = if message.contains("Co-Authored-By:") {
-                            message.to_string()
-                        } else {
-                            format!("{message}\n\nCo-Authored-By: {bot_name} <{bot_email}>")
-                        };
-                        match local_git_out(vec![
-                            "-c".into(),
-                            format!("user.name={bot_name}"),
-                            "-c".into(),
-                            format!("user.email={bot_email}"),
-                            "commit".into(),
-                            "-m".into(),
-                            commit_msg,
-                        ])
+                        let file_refs: Vec<&str> = files.iter().map(String::as_str).collect();
+                        match crate::git::bridge::GitHubBridge::commit_local(
+                            std::path::Path::new(&project_root),
+                            &file_refs,
+                            message,
+                        )
                         .await
                         {
-                            Ok(_) => {
-                                let sha = local_git_out(vec!["rev-parse".into(), "HEAD".into()])
-                                    .await
-                                    .unwrap_or_default();
+                            Ok(sha) => {
+                                let branch = local_git_out(vec![
+                                    "rev-parse".into(),
+                                    "--abbrev-ref".into(),
+                                    "HEAD".into(),
+                                ])
+                                .await
+                                .unwrap_or_default();
                                 serde_json::json!({
                                     "status": "committed",
-                                    "branch": branch,
-                                    "commit_sha": sha.trim(),
+                                    "branch": branch.trim(),
+                                    "commit_sha": sha,
                                 })
                                 .to_string()
                             }
