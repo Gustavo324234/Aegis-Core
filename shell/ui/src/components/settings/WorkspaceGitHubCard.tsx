@@ -98,9 +98,10 @@ export const WorkspaceGitHubCard: React.FC<{ tenantId: string; sessionKey: strin
                         <span>Workspace y GitHub (Agentes de Código)</span>
                     </div>
                     <p className="text-xs text-white/55 max-w-xl">
-                        Define el repositorio local y el token PAT del usuario de Aegis para que los
-                        agentes editen código en ramas separadas, verifiquen y abran Pull Requests sin
-                        tocar <code className="text-aegis-cyan">main</code>.
+                        Define el repositorio local para que los agentes editen código en ramas
+                        separadas, firmen con <code className="text-aegis-cyan">Co-Authored-By: Aegis OS &lt;aegisos@orioncrea.com&gt;</code>{' '}
+                        (aparece en Contributors sin permisos de colaborador) y abran Pull Requests
+                        sin tocar <code className="text-aegis-cyan">main</code>.
                     </p>
                 </div>
                 <span
@@ -185,9 +186,12 @@ export const WorkspaceGitHubCard: React.FC<{ tenantId: string; sessionKey: strin
                             className="w-full px-3 py-2 rounded-lg bg-black/50 border border-white/15 text-xs font-mono text-white placeholder:text-white/30 focus:outline-none focus:border-aegis-cyan/60"
                         />
                         <p className="text-[11px] text-white/45 leading-relaxed">
-                            Iniciá sesión en GitHub con la cuenta bot de Aegis (o tu cuenta), elegí el
-                            repositorio, otorgá permisos <strong className="text-white/70">Contents: Read and write</strong> y{' '}
-                            <strong className="text-white/70">Pull requests: Read and write</strong>, y pegá el token acá.
+                            <strong className="text-white/70">Opcional:</strong> si ya tenés Git y{' '}
+                            <code className="text-white/70">gh</code> autenticados en tu PC, Aegis
+                            pushea y abre el PR usando tu sesión local sin token. Si preferís usar
+                            la API de GitHub directamente, pegá un PAT con permisos{' '}
+                            <strong className="text-white/70">Contents</strong> y{' '}
+                            <strong className="text-white/70">Pull requests (Read and write)</strong>.
                         </p>
                     </div>
 
