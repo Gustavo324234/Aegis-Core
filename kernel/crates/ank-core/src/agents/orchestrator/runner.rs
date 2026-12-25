@@ -310,9 +310,18 @@ impl AgentOrchestrator {
                         crate::chal::drivers::cli_harness::ordered_enabled_harnesses_for_task(
                             task_type,
                         );
-                    let _worktree_guard = if !candidate_harnesses.is_empty()
-                        && task_type == TaskType::Code
-                    {
+                    let is_code_or_pr_task = task_type == TaskType::Code
+                        || task_requests_pr(&task_description)
+                        || crate::pcb::infer_task_type(&task_description) == TaskType::Code;
+                    info!(
+                        "[{}] CLI dispatch: task_type={:?} is_code_or_pr={} workspace_dir={:?} harnesses={}",
+                        role_label,
+                        task_type,
+                        is_code_or_pr_task,
+                        workspace_dir,
+                        candidate_harnesses.len()
+                    );
+                    let _worktree_guard = if !candidate_harnesses.is_empty() && is_code_or_pr_task {
                         match workspace_dir.as_ref() {
                             Some(dir) if dir.join(".git").exists() => {
                                 let slug: String = task_description
@@ -387,14 +396,10 @@ impl AgentOrchestrator {
                             None => String::new(),
                         };
                         format!(
-                            "{base_prompt}{wt_notice}\n\n[OUTPUT FORMAT]\nRespond directly with the final answer in the user's language using clean Markdown. Do not include English narration or preambles like 'I'll start by reading...'."
+                            "{base_prompt}{wt_notice}\n\n[OUTPUT FORMAT]\nRespond directly with the final answer in the user's language using clean Markdown. Do not include English narration or preambles like 'I'll start by reading...'. Use inline code (e.g. `kernel/crates/.../file.rs`) instead of local filesystem Markdown links. For Rust workspaces, run targeted `cargo test -p <crate> --lib <filter>` and allow up to 5 minutes for compilation without aborting early."
                         )
                     };
-                    let cli_timeout_secs = if task_type == TaskType::Code {
-                        600u64
-                    } else {
-                        300u64
-                    };
+                    let cli_timeout_secs = if is_code_or_pr_task { 600u64 } else { 300u64 };
                     for harness_spec in candidate_harnesses {
                         use crate::chal::InferenceDriver;
                         use futures_util::StreamExt;
@@ -442,9 +447,7 @@ impl AgentOrchestrator {
                                     out.len()
                                 );
                                 let mut final_out = out;
-                                if task_type == TaskType::Code
-                                    && task_requests_pr(&task_description)
-                                {
+                                if is_code_or_pr_task && task_requests_pr(&task_description) {
                                     if let (Some(ref settings), Some(ref dir)) =
                                         (&workspace_settings, &effective_cli_dir)
                                     {
