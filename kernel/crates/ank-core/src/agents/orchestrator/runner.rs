@@ -313,6 +313,63 @@ impl AgentOrchestrator {
                         crate::chal::drivers::cli_harness::ordered_enabled_harnesses_for_task(
                             task_type,
                         );
+                    let _worktree_guard = if !candidate_harnesses.is_empty()
+                        && task_type == TaskType::Code
+                    {
+                        match workspace_dir.as_ref() {
+                            Some(dir) if dir.join(".git").exists() => {
+                                let slug: String = task_description
+                                    .to_ascii_lowercase()
+                                    .chars()
+                                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                                    .collect::<String>()
+                                    .split('-')
+                                    .filter(|s| !s.is_empty())
+                                    .take(4)
+                                    .collect::<Vec<_>>()
+                                    .join("-");
+                                let slug = if slug.is_empty() {
+                                    "task".to_string()
+                                } else {
+                                    slug
+                                };
+                                let short_id: String =
+                                    agent_id.to_string().chars().take(8).collect();
+                                let branch_name = format!("aegis/{slug}-{short_id}");
+                                match crate::git::bridge::WorktreeGuard::create(
+                                    dir,
+                                    &branch_name,
+                                    "main",
+                                )
+                                .await
+                                {
+                                    Ok(wt) => {
+                                        info!(
+                                            "[{}] Isolated git worktree ready at {:?} (branch {})",
+                                            role_label,
+                                            wt.path(),
+                                            wt.branch()
+                                        );
+                                        Some(wt)
+                                    }
+                                    Err(e) => {
+                                        warn!(
+                                            "[{}] Could not create git worktree ({e}); falling back to primary workspace_dir.",
+                                            role_label
+                                        );
+                                        None
+                                    }
+                                }
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    let effective_cli_dir: Option<std::path::PathBuf> = _worktree_guard
+                        .as_ref()
+                        .map(|wt| wt.path().to_path_buf())
+                        .or_else(|| workspace_dir.clone());
                     for harness_spec in candidate_harnesses {
                         use crate::chal::InferenceDriver;
                         use futures_util::StreamExt;
@@ -323,7 +380,7 @@ impl AgentOrchestrator {
                         let driver = crate::chal::drivers::cli_harness::CliHarnessDriver::new(
                             harness_spec.clone(),
                         )
-                        .with_working_dir(workspace_dir.clone());
+                        .with_working_dir(effective_cli_dir.clone());
                         let msgs = vec![
                             crate::chal::ChatMessage {
                                 role: crate::chal::ChatRole::System,
@@ -361,7 +418,7 @@ impl AgentOrchestrator {
                                     && task_requests_pr(&task_description)
                                 {
                                     if let (Some(ref settings), Some(ref dir)) =
-                                        (&workspace_settings, &workspace_dir)
+                                        (&workspace_settings, &effective_cli_dir)
                                     {
                                         if let Some(note) = Self::maybe_publish_cli_changes_as_pr(
                                             settings,

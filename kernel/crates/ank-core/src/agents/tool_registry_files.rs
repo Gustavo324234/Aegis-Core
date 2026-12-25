@@ -165,6 +165,32 @@ impl ToolRegistry {
         }
     }
 
+    pub(crate) fn manage_workspace() -> ToolDefinition {
+        ToolDefinition {
+            name: "manage_workspace",
+            description: "Get or switch the active local project folder (project_root) directly from chat. Automatically detects the GitHub owner/repo from .git/config when switching folders.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["get", "set"],
+                        "description": "'get' returns the active/auto-detected workspace; 'set' switches to project_root."
+                    },
+                    "project_root": {
+                        "type": "string",
+                        "description": "Local directory path to work in (required for action='set')."
+                    },
+                    "github_repo": {
+                        "type": "string",
+                        "description": "Optional owner/repo override (auto-detected from .git/config if omitted)."
+                    }
+                },
+                "required": ["action"]
+            }),
+        }
+    }
+
     pub(crate) fn manage_git_pr() -> ToolDefinition {
         ToolDefinition {
             name: "manage_git_pr",

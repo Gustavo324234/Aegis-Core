@@ -178,6 +178,7 @@ impl ToolRegistry {
                 Self::manage_web_watcher(),
                 Self::manage_dashboard_panel(),
                 Self::manage_standing_order(),
+                Self::manage_workspace(),
             ],
             AgentRole::ProjectSupervisor { .. } | AgentRole::Supervisor { .. } => {
                 vec![
@@ -462,12 +463,13 @@ mod tests {
         let role = AgentRole::ChatAgent;
         let tools = ToolRegistry::tools_for(&role, &ProviderKind::Groq);
         // CORE-471
-        assert_eq!(tools.len(), 23);
+        assert_eq!(tools.len(), 24);
         let names: Vec<&str> = tools
             .iter()
             .map(|t| t["function"]["name"].as_str().unwrap())
             .collect();
         assert!(names.contains(&"spawn_agent"));
+        assert!(names.contains(&"manage_workspace"));
         assert!(names.contains(&"inspect_github_repo"));
         assert!(names.contains(&"browser_open_and_inspect"));
         assert!(names.contains(&"browser_interact"));

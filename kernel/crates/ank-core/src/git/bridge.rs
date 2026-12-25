@@ -540,6 +540,90 @@ pub enum CiState {
     Cancelled,
 }
 
+/// RAII handle for an isolated temporary Git worktree so parallel code agents
+/// can edit the same repository on separate branches without colliding or
+/// leaving dirty files in the user's primary working tree.
+pub struct WorktreeGuard {
+    repo_root: PathBuf,
+    worktree_path: PathBuf,
+    branch: String,
+}
+
+impl WorktreeGuard {
+    pub fn path(&self) -> &Path {
+        &self.worktree_path
+    }
+
+    pub fn branch(&self) -> &str {
+        &self.branch
+    }
+
+    /// Creates a new isolated worktree branched from `origin/<base>` (falling
+    /// back to `HEAD` if `origin/<base>` is unavailable). Refuses protected
+    /// branch names (`main`/`master`).
+    pub async fn create(repo_root: &Path, branch: &str, base: &str) -> anyhow::Result<Self> {
+        if GitHubBridge::is_protected_branch(branch) {
+            anyhow::bail!(
+                "Refusing to create isolated worktree on protected branch '{}'.",
+                branch
+            );
+        }
+        let sanitized: String = branch
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let base_dir = std::env::temp_dir().join("aegis-worktrees");
+        let _ = std::fs::create_dir_all(&base_dir);
+        let worktree_path = base_dir.join(sanitized);
+        if worktree_path.exists() {
+            let _ = std::fs::remove_dir_all(&worktree_path);
+        }
+
+        let wt_str = worktree_path.to_string_lossy().to_string();
+        let origin_ref = format!("origin/{base}");
+        let primary = tokio::process::Command::new("git")
+            .args(["worktree", "add", "-b", branch, &wt_str, &origin_ref])
+            .current_dir(repo_root)
+            .output()
+            .await?;
+
+        if !primary.status.success() {
+            let fallback = tokio::process::Command::new("git")
+                .args(["worktree", "add", "-b", branch, &wt_str, "HEAD"])
+                .current_dir(repo_root)
+                .output()
+                .await?;
+            if !fallback.status.success() {
+                let err = String::from_utf8_lossy(&fallback.stderr);
+                anyhow::bail!("git worktree add failed: {}", err.trim());
+            }
+        }
+
+        Ok(Self {
+            repo_root: repo_root.to_path_buf(),
+            worktree_path,
+            branch: branch.to_string(),
+        })
+    }
+}
+
+impl Drop for WorktreeGuard {
+    fn drop(&mut self) {
+        let wt_str = self.worktree_path.to_string_lossy().to_string();
+        let _ = std::process::Command::new("git")
+            .args(["worktree", "remove", "--force", &wt_str])
+            .current_dir(&self.repo_root)
+            .output();
+        let _ = std::fs::remove_dir_all(&self.worktree_path);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

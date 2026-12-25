@@ -561,6 +561,104 @@ impl CognitiveHAL {
                 }
             }
 
+            "manage_workspace" => {
+                let action = args
+                    .get("action")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("get")
+                    .trim();
+                let tenant_id = pcb.tenant_id.as_deref().unwrap_or("default");
+                let Some(session_key) = Self::valid_pcb_session_key(pcb) else {
+                    return serde_json::json!({
+                        "error": "missing_session_key",
+                        "message": "No hay clave de sesión válida para abrir el enclave del tenant."
+                    })
+                    .to_string();
+                };
+                let db = match crate::enclave::TenantDB::open(tenant_id, session_key) {
+                    Ok(db) => db,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "error": "enclave_open_failed",
+                            "detail": e.to_string(),
+                        })
+                        .to_string();
+                    }
+                };
+                match action {
+                    "get" => match crate::workspace::config::WorkspaceConfig::load_all(&db) {
+                        Ok(s) => serde_json::json!({
+                            "project_root": s.project_root,
+                            "github_repo": s.github_repo,
+                            "github_token_configured": s.github_token.is_some(),
+                        })
+                        .to_string(),
+                        Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+                    },
+                    "set" => {
+                        let raw_root = args
+                            .get("project_root")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .trim();
+                        if raw_root.is_empty() {
+                            return serde_json::json!({
+                                "error": "missing_project_root",
+                                "message": "Indicá la ruta de la carpeta en la que querés trabajar."
+                            })
+                            .to_string();
+                        }
+                        let root_path = std::path::Path::new(raw_root);
+                        if !root_path.is_dir() {
+                            return serde_json::json!({
+                                "error": "directory_not_found",
+                                "path": raw_root,
+                                "message": format!("La carpeta '{raw_root}' no existe o no es accesible.")
+                            })
+                            .to_string();
+                        }
+                        let canonical = root_path
+                            .canonicalize()
+                            .map(|p| Self::strip_unc_prefix(&p))
+                            .unwrap_or_else(|_| root_path.to_path_buf());
+                        let canonical_str = canonical.to_string_lossy().to_string();
+                        if let Err(e) = crate::workspace::config::WorkspaceConfig::set(
+                            &db,
+                            "project_root",
+                            &canonical_str,
+                        ) {
+                            return serde_json::json!({ "error": e.to_string() }).to_string();
+                        }
+                        let detected_repo = args
+                            .get("github_repo")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .or_else(|| {
+                                crate::workspace::config::detect_github_repo_from_git_config(
+                                    &canonical,
+                                )
+                            });
+                        if let Some(ref repo) = detected_repo {
+                            let _ = crate::workspace::config::WorkspaceConfig::set(
+                                &db,
+                                "github_repo",
+                                repo,
+                            );
+                        }
+                        serde_json::json!({
+                            "status": "workspace_updated",
+                            "project_root": canonical_str,
+                            "github_repo": detected_repo,
+                        })
+                        .to_string()
+                    }
+                    _ => serde_json::json!({ "error": format!("unknown_action: {action}") })
+                        .to_string(),
+                }
+            }
+
             "manage_git_pr" => {
                 let action = args
                     .get("action")

@@ -51,6 +51,25 @@ jobs:
       - name: deny
         uses: EmbarkStudios/cargo-deny-action@v2
 
+  rust-cross-platform:
+    name: Rust — cross-OS check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: arduino/setup-protoc@v3
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo check core crates
+        run: cargo check -p ank-core -p ank-http -p ank-server
+
   ui:
     name: UI — build + lint
     runs-on: ubuntu-latest

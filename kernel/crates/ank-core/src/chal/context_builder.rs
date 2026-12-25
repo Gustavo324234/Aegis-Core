@@ -259,6 +259,16 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         "terminó",
         "termino",
         "resultado",
+        "arregla",
+        "arreglá",
+        "implementa",
+        "implementá",
+        "refactor",
+        "pull request",
+        "abrir pr",
+        "abrí pr",
+        "abri pr",
+        "test unitario",
     ];
     if CognitiveHAL::is_technical_request(prompt)
         || CognitiveHAL::has_technical_context(prompt, history)
@@ -270,6 +280,11 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         push_unique("get_agent_status");
         push_unique("get_project_ledger");
         push_unique("send_to_antigravity");
+        push_unique("manage_workspace");
+    }
+    let workspace_kws = ["carpeta", "directorio", "workspace", "trabajemos", "ruta"];
+    if has_any(&recent_window, &workspace_kws) {
+        push_unique("manage_workspace");
     }
     // 5.1 CORE-436: Read-only GitHub repository inspection
     let github_kws = [
@@ -283,6 +298,7 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
     ];
     if has_any(&recent_window, &github_kws) {
         push_unique("inspect_github_repo");
+        push_unique("manage_workspace");
     }
     // 5.2 CORE-447: Integrated Browser & 24/7 Web Watchers
     let browser_kws = [
@@ -428,6 +444,7 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
                         "manage_users" => push_unique("manage_users"),
                         "manage_standing_order" => push_unique("manage_standing_order"),
                         "inspect_github_repo" => push_unique("inspect_github_repo"),
+                        "manage_workspace" => push_unique("manage_workspace"),
                         _ => {}
                     }
                 }
