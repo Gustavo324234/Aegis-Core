@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.42.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.41.0...shell-ui-v1.42.0) (2026-12-25)
+
+
+### Features
+
+* **git:** use Aegis OS Co-Authored-By attribution and zero-token local push/PR fallback ([#463](https://github.com/Gustavo324234/Aegis-Core/issues/463)) ([d46b33f](https://github.com/Gustavo324234/Aegis-Core/commit/d46b33f35e95f3331263c9c5093dba9289c09299))
+
 ## [1.41.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.40.1...shell-ui-v1.41.0) (2026-12-25)
 
 
