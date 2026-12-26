@@ -217,6 +217,65 @@ impl GitHubBridge {
         Ok(url)
     }
 
+    /// Merges a Pull Request using the local authenticated GitHub CLI (`gh`).
+    /// Falls back to `--auto` when required checks or branch protection block an immediate merge.
+    pub async fn merge_pr_via_gh(project_root: &Path, pr_ref: &str) -> anyhow::Result<String> {
+        let immediate = tokio::process::Command::new("gh")
+            .args(["pr", "merge", pr_ref, "--squash", "--delete-branch"])
+            .current_dir(project_root)
+            .output()
+            .await?;
+        if immediate.status.success() {
+            return Ok("merged".to_string());
+        }
+
+        let auto_out = tokio::process::Command::new("gh")
+            .args([
+                "pr",
+                "merge",
+                pr_ref,
+                "--squash",
+                "--delete-branch",
+                "--auto",
+            ])
+            .current_dir(project_root)
+            .output()
+            .await?;
+        if auto_out.status.success() {
+            return Ok("auto-merge enabled".to_string());
+        }
+
+        let err_imm = String::from_utf8_lossy(&immediate.stderr)
+            .trim()
+            .to_string();
+        let err_auto = String::from_utf8_lossy(&auto_out.stderr).trim().to_string();
+        anyhow::bail!(
+            "gh pr merge failed ({})",
+            if !err_auto.is_empty() {
+                err_auto
+            } else {
+                err_imm
+            }
+        )
+    }
+
+    /// Builds a GitHub `/compare/` URL with properly percent-encoded title and body
+    /// (including `#` as `%23` so browsers never truncate the description as a fragment).
+    pub fn build_compare_pr_url(
+        repo_slug: &str,
+        base: &str,
+        branch: &str,
+        title: &str,
+        body: &str,
+    ) -> String {
+        let enc_title = percent_encode_query(title);
+        let truncated_body: String = body.chars().take(1200).collect();
+        let enc_body = percent_encode_query(&truncated_body);
+        format!(
+            "https://github.com/{repo_slug}/compare/{base}...{branch}?expand=1&title={enc_title}&body={enc_body}"
+        )
+    }
+
     async fn git_in(project_root: &Path, args: &[&str]) -> anyhow::Result<()> {
         let status = tokio::process::Command::new("git")
             .args(args)
@@ -456,6 +515,32 @@ impl GitHubBridge {
         Ok(status == 204)
     }
 
+    pub async fn merge_pr(&self, pr_number: u64, merge_method: &str) -> anyhow::Result<()> {
+        let method = if merge_method.trim().is_empty() {
+            "squash"
+        } else {
+            merge_method.trim()
+        };
+        let url = format!(
+            "https://api.github.com/repos/{}/{}/pulls/{}/merge",
+            self.repo_owner, self.repo_name, pr_number
+        );
+        let resp = self
+            .http
+            .put(&url)
+            .header("User-Agent", "Aegis-Core-Agent")
+            .json(&serde_json::json!({ "merge_method": method }))
+            .send()
+            .await?;
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            let status = resp.status();
+            let detail = resp.text().await.unwrap_or_default();
+            anyhow::bail!("GitHub merge PR #{pr_number} failed ({status}): {detail}")
+        }
+    }
+
     // ── Helpers privados ──────────────────────────────────────────────────
 
     async fn git(&self, args: &[&str]) -> anyhow::Result<()> {
@@ -624,6 +709,20 @@ impl Drop for WorktreeGuard {
     }
 }
 
+fn percent_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for byte in input.bytes() {
+        let is_unreserved =
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~');
+        if is_unreserved {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -650,6 +749,24 @@ mod tests {
             already.matches("Co-Authored-By:").count(),
             1,
             "must not duplicate existing Co-Authored-By trailer"
+        );
+    }
+
+    #[test]
+    fn build_compare_pr_url_encodes_hashes_and_newlines() {
+        let url = GitHubBridge::build_compare_pr_url(
+            "Gustavo324234/Aegis-Core",
+            "main",
+            "aegis/test-123",
+            "test(git): cover branch guard",
+            "## Summary\n- Add test\n\n## Verification\n- cargo test",
+        );
+        assert!(url.contains("compare/main...aegis/test-123?expand=1&title="));
+        assert!(url.contains("%23%23%20Summary%0A"));
+        let query = url.split('?').nth(1).unwrap_or("");
+        assert!(
+            !query.contains('#'),
+            "raw '#' in query string would truncate body in browser"
         );
     }
 }
