@@ -217,6 +217,65 @@ impl GitHubBridge {
         Ok(url)
     }
 
+    /// Merges a Pull Request using the local authenticated GitHub CLI (`gh`).
+    /// Falls back to `--auto` when required checks or branch protection block an immediate merge.
+    pub async fn merge_pr_via_gh(project_root: &Path, pr_ref: &str) -> anyhow::Result<String> {
+        let immediate = tokio::process::Command::new("gh")
+            .args(["pr", "merge", pr_ref, "--squash", "--delete-branch"])
+            .current_dir(project_root)
+            .output()
+            .await?;
+        if immediate.status.success() {
+            return Ok("merged".to_string());
+        }
+
+        let auto_out = tokio::process::Command::new("gh")
+            .args([
+                "pr",
+                "merge",
+                pr_ref,
+                "--squash",
+                "--delete-branch",
+                "--auto",
+            ])
+            .current_dir(project_root)
+            .output()
+            .await?;
+        if auto_out.status.success() {
+            return Ok("auto-merge enabled".to_string());
+        }
+
+        let err_imm = String::from_utf8_lossy(&immediate.stderr)
+            .trim()
+            .to_string();
+        let err_auto = String::from_utf8_lossy(&auto_out.stderr).trim().to_string();
+        anyhow::bail!(
+            "gh pr merge failed ({})",
+            if !err_auto.is_empty() {
+                err_auto
+            } else {
+                err_imm
+            }
+        )
+    }
+
+    /// Builds a GitHub `/compare/` URL with properly percent-encoded title and body
+    /// (including `#` as `%23` so browsers never truncate the description as a fragment).
+    pub fn build_compare_pr_url(
+        repo_slug: &str,
+        base: &str,
+        branch: &str,
+        title: &str,
+        body: &str,
+    ) -> String {
+        let enc_title = percent_encode_query(title);
+        let truncated_body: String = body.chars().take(1200).collect();
+        let enc_body = percent_encode_query(&truncated_body);
+        format!(
+            "https://github.com/{repo_slug}/compare/{base}...{branch}?expand=1&title={enc_title}&body={enc_body}"
+        )
+    }
+
     async fn git_in(project_root: &Path, args: &[&str]) -> anyhow::Result<()> {
         let status = tokio::process::Command::new("git")
             .args(args)
@@ -456,6 +515,32 @@ impl GitHubBridge {
         Ok(status == 204)
     }
 
+    pub async fn merge_pr(&self, pr_number: u64, merge_method: &str) -> anyhow::Result<()> {
+        let method = if merge_method.trim().is_empty() {
+            "squash"
+        } else {
+            merge_method.trim()
+        };
+        let url = format!(
+            "https://api.github.com/repos/{}/{}/pulls/{}/merge",
+            self.repo_owner, self.repo_name, pr_number
+        );
+        let resp = self
+            .http
+            .put(&url)
+            .header("User-Agent", "Aegis-Core-Agent")
+            .json(&serde_json::json!({ "merge_method": method }))
+            .send()
+            .await?;
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            let status = resp.status();
+            let detail = resp.text().await.unwrap_or_default();
+            anyhow::bail!("GitHub merge PR #{pr_number} failed ({status}): {detail}")
+        }
+    }
+
     // ── Helpers privados ──────────────────────────────────────────────────
 
     async fn git(&self, args: &[&str]) -> anyhow::Result<()> {
@@ -540,6 +625,226 @@ pub enum CiState {
     Cancelled,
 }
 
+fn active_worktree_slots() -> &'static std::sync::Mutex<std::collections::HashSet<(String, usize)>>
+{
+    static SLOTS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashSet<(String, usize)>>,
+    > = std::sync::OnceLock::new();
+    SLOTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+fn repo_worktree_slug(repo_root: &Path) -> String {
+    let raw = repo_root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("repo");
+    let slug: String = raw
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if slug.is_empty() {
+        "repo".to_string()
+    } else {
+        slug
+    }
+}
+
+fn acquire_worktree_slot(repo_slug: &str) -> usize {
+    let Ok(mut guard) = active_worktree_slots().lock() else {
+        return 0;
+    };
+    let mut slot = 0usize;
+    while !guard.insert((repo_slug.to_string(), slot)) {
+        slot += 1;
+    }
+    slot
+}
+
+fn release_worktree_slot(repo_slug: &str, slot: usize) {
+    if let Ok(mut guard) = active_worktree_slots().lock() {
+        guard.remove(&(repo_slug.to_string(), slot));
+    }
+}
+
+/// RAII handle for a reusable isolated Git worktree slot (`slot-0`, `slot-1`, ...)
+/// so parallel code agents never collide in the user's primary working tree while
+/// keeping Cargo's source-path fingerprints warm across runs.
+pub struct WorktreeGuard {
+    repo_slug: String,
+    slot: usize,
+    worktree_path: PathBuf,
+    branch: String,
+}
+
+impl WorktreeGuard {
+    pub fn path(&self) -> &Path {
+        &self.worktree_path
+    }
+
+    pub fn branch(&self) -> &str {
+        &self.branch
+    }
+
+    /// Acquires a fixed per-repo worktree slot branched from `origin/<base>`
+    /// (falling back to `HEAD` if `origin/<base>` is unavailable). Refuses
+    /// protected branch names (`main`/`master`).
+    pub async fn create(repo_root: &Path, branch: &str, base: &str) -> anyhow::Result<Self> {
+        if GitHubBridge::is_protected_branch(branch) {
+            anyhow::bail!(
+                "Refusing to create isolated worktree on protected branch '{}'.",
+                branch
+            );
+        }
+        let repo_slug = repo_worktree_slug(repo_root);
+        let slot = acquire_worktree_slot(&repo_slug);
+        match Self::prepare_slot(repo_root, &repo_slug, slot, branch, base).await {
+            Ok(worktree_path) => Ok(Self {
+                repo_slug,
+                slot,
+                worktree_path,
+                branch: branch.to_string(),
+            }),
+            Err(e) => {
+                release_worktree_slot(&repo_slug, slot);
+                Err(e)
+            }
+        }
+    }
+
+    async fn prepare_slot(
+        repo_root: &Path,
+        repo_slug: &str,
+        slot: usize,
+        branch: &str,
+        base: &str,
+    ) -> anyhow::Result<PathBuf> {
+        let base_dir = std::env::temp_dir().join("aegis-worktrees").join(repo_slug);
+        let _ = std::fs::create_dir_all(&base_dir);
+        let worktree_path = base_dir.join(format!("slot-{slot}"));
+        let wt_str = worktree_path.to_string_lossy().to_string();
+
+        // Best-effort refresh of origin/<base> so new tasks start up-to-date.
+        let _ = tokio::process::Command::new("git")
+            .args(["fetch", "origin", base])
+            .current_dir(repo_root)
+            .output()
+            .await;
+
+        let origin_ref = format!("origin/{base}");
+        let origin_exists = tokio::process::Command::new("git")
+            .args(["rev-parse", "--verify", &origin_ref])
+            .current_dir(repo_root)
+            .output()
+            .await
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        let start_ref = if origin_exists {
+            origin_ref.as_str()
+        } else {
+            "HEAD"
+        };
+
+        // Fast path: reuse existing warm slot directory without deleting it.
+        if worktree_path.join(".git").exists() {
+            let reset_ok = tokio::process::Command::new("git")
+                .args(["reset", "--hard"])
+                .current_dir(&worktree_path)
+                .status()
+                .await
+                .map(|s| s.success())
+                .unwrap_or(false);
+            let clean_ok = reset_ok
+                && tokio::process::Command::new("git")
+                    .args(["clean", "-fd"])
+                    .current_dir(&worktree_path)
+                    .status()
+                    .await
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+            let checkout_ok = clean_ok
+                && tokio::process::Command::new("git")
+                    .args(["checkout", "-B", branch, start_ref])
+                    .current_dir(&worktree_path)
+                    .status()
+                    .await
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+            if checkout_ok {
+                return Ok(worktree_path);
+            }
+
+            // Corrupted slot fallback: remove and recreate below.
+            let _ = tokio::process::Command::new("git")
+                .args(["worktree", "remove", "--force", &wt_str])
+                .current_dir(repo_root)
+                .output()
+                .await;
+        }
+
+        if worktree_path.exists() {
+            let _ = std::fs::remove_dir_all(&worktree_path);
+        }
+        let _ = tokio::process::Command::new("git")
+            .args(["worktree", "prune"])
+            .current_dir(repo_root)
+            .output()
+            .await;
+
+        let created = tokio::process::Command::new("git")
+            .args(["worktree", "add", "-B", branch, &wt_str, start_ref])
+            .current_dir(repo_root)
+            .output()
+            .await?;
+        if !created.status.success() {
+            let err = String::from_utf8_lossy(&created.stderr);
+            anyhow::bail!("git worktree add failed: {}", err.trim());
+        }
+
+        Ok(worktree_path)
+    }
+}
+
+impl Drop for WorktreeGuard {
+    fn drop(&mut self) {
+        // Keep the warm slot directory on disk so Cargo's source-path cache stays hot;
+        // reset to a clean detached HEAD so the feature branch is unlocked.
+        let _ = std::process::Command::new("git")
+            .args(["reset", "--hard"])
+            .current_dir(&self.worktree_path)
+            .output();
+        let _ = std::process::Command::new("git")
+            .args(["clean", "-fd"])
+            .current_dir(&self.worktree_path)
+            .output();
+        let _ = std::process::Command::new("git")
+            .args(["checkout", "--detach", "HEAD"])
+            .current_dir(&self.worktree_path)
+            .output();
+        release_worktree_slot(&self.repo_slug, self.slot);
+    }
+}
+
+fn percent_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for byte in input.bytes() {
+        let is_unreserved =
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~');
+        if is_unreserved {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -567,5 +872,37 @@ mod tests {
             1,
             "must not duplicate existing Co-Authored-By trailer"
         );
+    }
+
+    #[test]
+    fn build_compare_pr_url_encodes_hashes_and_newlines() {
+        let url = GitHubBridge::build_compare_pr_url(
+            "Gustavo324234/Aegis-Core",
+            "main",
+            "aegis/test-123",
+            "test(git): cover branch guard",
+            "## Summary\n- Add test\n\n## Verification\n- cargo test",
+        );
+        assert!(url.contains("compare/main...aegis/test-123?expand=1&title="));
+        assert!(url.contains("%23%23%20Summary%0A"));
+        let query = url.split('?').nth(1).unwrap_or("");
+        assert!(
+            !query.contains('#'),
+            "raw '#' in query string would truncate body in browser"
+        );
+    }
+
+    #[test]
+    fn worktree_slot_pool_reuses_released_slot_zero() {
+        let slug = "unit-test-worktree-slot-pool";
+        let s0 = acquire_worktree_slot(slug);
+        let s1 = acquire_worktree_slot(slug);
+        assert_eq!(s0, 0);
+        assert_eq!(s1, 1);
+        release_worktree_slot(slug, s0);
+        let reused = acquire_worktree_slot(slug);
+        assert_eq!(reused, 0);
+        release_worktree_slot(slug, reused);
+        release_worktree_slot(slug, s1);
     }
 }

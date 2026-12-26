@@ -67,4 +67,17 @@ pub enum AgentEvent {
         agent_id: AgentId,
         project_name: String,
     },
+
+    /// Live progress update for the Supervisor -> Worker -> Verifier -> Reviewer pipeline.
+    MissionProgress {
+        agent_id: AgentId,
+        project_id: ProjectId,
+        stage: String,
+        title: String,
+        detail: String,
+        worker_engine: Option<String>,
+        attempt: u32,
+        max_attempts: u32,
+        pr_url: Option<String>,
+    },
 }

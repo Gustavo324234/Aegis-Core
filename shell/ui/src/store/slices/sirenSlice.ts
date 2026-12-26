@@ -43,6 +43,8 @@ export interface PassiveVoiceEventDetail {
     message?: string;
 }
 
+let sttCooldownUntil = 0;
+
 function emitPassiveVoiceEvent(detail: PassiveVoiceEventDetail) {
     if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent<PassiveVoiceEventDetail>('aegis-passive-voice', { detail }));
@@ -100,6 +102,7 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
     };
 
     const submitUtteranceToKernel = async (pcmB64: string, mode: 'direct' | 'wakeword' | 'followup') => {
+        if (Date.now() < sttCooldownUntil) return;
         const { tenantId, sessionKey } = get();
         if (!tenantId || !sessionKey || !pcmB64) return;
         const lang = loadVoicePrefs().lang || 'es-AR';
@@ -126,6 +129,22 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
                 }),
             });
             const data = await res.json();
+            if (data && data.reason === 'stt_rate_limited') {
+                const retryAfterSecs =
+                    typeof data.retry_after_secs === 'number' && data.retry_after_secs > 0
+                        ? data.retry_after_secs
+                        : 300;
+                sttCooldownUntil = Date.now() + retryAfterSecs * 1000;
+                const mins = Math.max(1, Math.round(retryAfterSecs / 60));
+                emitPassiveVoiceEvent({
+                    state: 'ignored',
+                    message: `Límite gratuito de voz alcanzado; pausando escucha por ${mins} min.`,
+                });
+                if (mode === 'direct') {
+                    set({ status: 'idle' });
+                }
+                return;
+            }
             if (!res.ok) {
                 if (mode === 'direct') {
                     set({ status: 'error', lastError: data.error || 'Error transcribiendo audio' });

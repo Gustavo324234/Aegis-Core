@@ -16,6 +16,14 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/upload", post(upload))
         .route("/config", get(get_config).post(set_config))
+        .route("/scout", get(get_scout))
+        .route("/backlog", post(create_backlog_item))
+        .route(
+            "/backlog/:task_id",
+            axum::routing::patch(patch_backlog_item).delete(delete_backlog_item),
+        )
+        .route("/night-shift", axum::routing::put(update_night_shift))
+        .route("/night-shift/run-now", post(run_night_shift_now))
 }
 
 // ── GET /api/workspace/config ─────────────────────────────────────────────────
@@ -220,4 +228,323 @@ async fn upload(
         "filename": safe_name,
         "message": "File injected successfully"
     })))
+}
+
+// ── GET /api/workspace/scout ─────────────────────────────────────────────────
+
+async fn get_scout(
+    _state: State<AppState>,
+    auth: CitadelAuthenticated,
+) -> Result<Json<Value>, AegisHttpError> {
+    let root_opt = ank_core::chronos::night_shift::resolve_project_root_for_tenant(
+        &auth.tenant_id,
+        &auth.session_key_hash,
+    );
+    let Some(project_root) = root_opt else {
+        return Ok(Json(json!({
+            "project_root": null,
+            "project_id": null,
+            "report": null,
+            "backlog": [],
+            "playbook_rules": [],
+            "night_shift_config": ank_core::agents::project_ledger::NightShiftConfig::default(),
+            "morning_briefings": [],
+        })));
+    };
+
+    let project_id = ank_core::chronos::night_shift::project_id_for_root(&project_root);
+    let tenant_id = auth.tenant_id.clone();
+
+    let payload = tokio::task::spawn_blocking(move || {
+        let persistence = ank_core::agents::persistence::AgentPersistence::from_env();
+        let ledger = persistence
+            .load_or_create_ledger(&tenant_id, &project_id, &project_id)
+            .unwrap_or_else(|_| {
+                ank_core::agents::project_ledger::ProjectLedger::new(
+                    project_id.clone(),
+                    project_id.clone(),
+                )
+            });
+        let report = ank_core::workspace::scout::ProjectScout::scan(&project_root, Some(&ledger));
+        json!({
+            "project_root": report.project_root,
+            "project_id": project_id,
+            "report": report,
+            "backlog": ledger.backlog,
+            "playbook_rules": ledger.playbook_rules,
+            "night_shift_config": ledger.night_shift_config,
+            "morning_briefings": ledger.morning_briefings,
+        })
+    })
+    .await
+    .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("Task panicked: {}", e)))?;
+
+    Ok(Json(payload))
+}
+
+// ── POST /api/workspace/backlog ──────────────────────────────────────────────
+
+#[derive(Deserialize)]
+struct CreateBacklogBody {
+    title: String,
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    priority: Option<String>,
+    #[serde(default)]
+    done_check: Option<String>,
+    #[serde(default)]
+    run_now: bool,
+    #[serde(default)]
+    queue_for_night: bool,
+}
+
+async fn create_backlog_item(
+    State(state): State<AppState>,
+    auth: CitadelAuthenticated,
+    Json(body): Json<CreateBacklogBody>,
+) -> Result<Json<Value>, AegisHttpError> {
+    let title = body.title.trim().to_string();
+    if title.is_empty() {
+        return Err(AegisHttpError::BadRequest("title is required".into()));
+    }
+    let scope = body
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&title)
+        .to_string();
+    let category = body.category.unwrap_or_else(|| "quality".to_string());
+    let priority = match body.priority.as_deref() {
+        Some("critical") => ank_core::agents::project_ledger::BacklogPriority::Critical,
+        Some("high") => ank_core::agents::project_ledger::BacklogPriority::High,
+        Some("low") => ank_core::agents::project_ledger::BacklogPriority::Low,
+        _ => ank_core::agents::project_ledger::BacklogPriority::Medium,
+    };
+
+    let project_root = ank_core::chronos::night_shift::resolve_project_root_for_tenant(
+        &auth.tenant_id,
+        &auth.session_key_hash,
+    )
+    .ok_or_else(|| AegisHttpError::BadRequest("No active project workspace found".into()))?;
+    let project_id = ank_core::chronos::night_shift::project_id_for_root(&project_root);
+
+    let status = if body.run_now {
+        ank_core::agents::project_ledger::BacklogStatus::InProgress
+    } else if body.queue_for_night {
+        ank_core::agents::project_ledger::BacklogStatus::QueuedForNight
+    } else {
+        ank_core::agents::project_ledger::BacklogStatus::Proposed
+    };
+
+    let mut task = ank_core::agents::project_ledger::BacklogTask::new(
+        title.clone(),
+        scope.clone(),
+        category,
+        priority,
+        status,
+        ank_core::agents::project_ledger::BacklogSource::UserRequested,
+        body.run_now || body.queue_for_night,
+    );
+    task.done_check = body.done_check;
+
+    let persistence = ank_core::agents::persistence::AgentPersistence::from_env();
+    let mut ledger = persistence
+        .load_or_create_ledger(&auth.tenant_id, &project_id, &project_id)
+        .map_err(AegisHttpError::Internal)?;
+    let task_id = ledger.enqueue_backlog_task(task);
+    persistence
+        .save_ledger(&auth.tenant_id, &project_id, &ledger)
+        .map_err(AegisHttpError::Internal)?;
+
+    let mut spawned_agent_id: Option<String> = None;
+    if body.run_now {
+        if let Ok(agent_id) = state
+            .agent_orchestrator
+            .create_project(
+                project_id.clone(),
+                scope.clone(),
+                Some(ank_core::pcb::TaskType::Code),
+                Some(auth.tenant_id.clone()),
+            )
+            .await
+        {
+            {
+                let mut tree = state.agent_orchestrator.tree.write().await;
+                if let Some(node) = tree.get_mut(&agent_id) {
+                    node.session_key = Some(auth.session_key_hash.clone());
+                }
+            }
+            let _ = state
+                .agent_orchestrator
+                .dispatch(agent_id, scope, vec![])
+                .await;
+            spawned_agent_id = Some(agent_id.to_string());
+        }
+    }
+
+    Ok(Json(json!({
+        "status": if body.run_now { "running" } else if body.queue_for_night { "queued_for_night" } else { "proposed" },
+        "task_id": task_id,
+        "project_id": project_id,
+        "agent_id": spawned_agent_id,
+    })))
+}
+
+// ── PATCH / DELETE /api/workspace/backlog/:task_id ───────────────────────────
+
+#[derive(Deserialize)]
+struct PatchBacklogBody {
+    status: Option<String>,
+    approved_by_user: Option<bool>,
+}
+
+async fn patch_backlog_item(
+    _state: State<AppState>,
+    axum::extract::Path(task_id): axum::extract::Path<uuid::Uuid>,
+    auth: CitadelAuthenticated,
+    Json(body): Json<PatchBacklogBody>,
+) -> Result<Json<Value>, AegisHttpError> {
+    let project_root = ank_core::chronos::night_shift::resolve_project_root_for_tenant(
+        &auth.tenant_id,
+        &auth.session_key_hash,
+    )
+    .ok_or_else(|| AegisHttpError::BadRequest("No active project workspace found".into()))?;
+    let project_id = ank_core::chronos::night_shift::project_id_for_root(&project_root);
+
+    let persistence = ank_core::agents::persistence::AgentPersistence::from_env();
+    let mut ledger = persistence
+        .load_or_create_ledger(&auth.tenant_id, &project_id, &project_id)
+        .map_err(AegisHttpError::Internal)?;
+
+    if let Some(task) = ledger.backlog.iter_mut().find(|t| t.id == task_id) {
+        if let Some(s) = body.status.as_deref() {
+            task.status = match s {
+                "queued_for_night" => {
+                    ank_core::agents::project_ledger::BacklogStatus::QueuedForNight
+                }
+                "in_progress" => ank_core::agents::project_ledger::BacklogStatus::InProgress,
+                "completed" => ank_core::agents::project_ledger::BacklogStatus::Completed,
+                "blocked" => ank_core::agents::project_ledger::BacklogStatus::Blocked,
+                "needs_human_review" => {
+                    ank_core::agents::project_ledger::BacklogStatus::NeedsHumanReview
+                }
+                _ => ank_core::agents::project_ledger::BacklogStatus::Proposed,
+            };
+        }
+        if let Some(ok) = body.approved_by_user {
+            task.approved_by_user = ok;
+        }
+        task.updated_at = chrono::Utc::now();
+        persistence
+            .save_ledger(&auth.tenant_id, &project_id, &ledger)
+            .map_err(AegisHttpError::Internal)?;
+        return Ok(Json(json!({ "status": "updated", "task_id": task_id })));
+    }
+    Err(AegisHttpError::BadRequest("Task not found".into()))
+}
+
+async fn delete_backlog_item(
+    _state: State<AppState>,
+    axum::extract::Path(task_id): axum::extract::Path<uuid::Uuid>,
+    auth: CitadelAuthenticated,
+) -> Result<Json<Value>, AegisHttpError> {
+    let project_root = ank_core::chronos::night_shift::resolve_project_root_for_tenant(
+        &auth.tenant_id,
+        &auth.session_key_hash,
+    )
+    .ok_or_else(|| AegisHttpError::BadRequest("No active project workspace found".into()))?;
+    let project_id = ank_core::chronos::night_shift::project_id_for_root(&project_root);
+
+    let persistence = ank_core::agents::persistence::AgentPersistence::from_env();
+    let mut ledger = persistence
+        .load_or_create_ledger(&auth.tenant_id, &project_id, &project_id)
+        .map_err(AegisHttpError::Internal)?;
+    let before = ledger.backlog.len();
+    ledger.backlog.retain(|t| t.id != task_id);
+    if ledger.backlog.len() != before {
+        persistence
+            .save_ledger(&auth.tenant_id, &project_id, &ledger)
+            .map_err(AegisHttpError::Internal)?;
+    }
+    Ok(Json(json!({ "status": "deleted", "task_id": task_id })))
+}
+
+// ── PUT /api/workspace/night-shift ───────────────────────────────────────────
+
+#[derive(Deserialize)]
+struct UpdateNightShiftBody {
+    enabled: Option<bool>,
+    start_hour_local: Option<u8>,
+    end_hour_local: Option<u8>,
+    max_missions_per_night: Option<u32>,
+    idle_minutes_trigger: Option<u64>,
+    auto_discover: Option<bool>,
+}
+
+async fn update_night_shift(
+    _state: State<AppState>,
+    auth: CitadelAuthenticated,
+    Json(body): Json<UpdateNightShiftBody>,
+) -> Result<Json<Value>, AegisHttpError> {
+    let project_root = ank_core::chronos::night_shift::resolve_project_root_for_tenant(
+        &auth.tenant_id,
+        &auth.session_key_hash,
+    )
+    .ok_or_else(|| AegisHttpError::BadRequest("No active project workspace found".into()))?;
+    let project_id = ank_core::chronos::night_shift::project_id_for_root(&project_root);
+
+    let persistence = ank_core::agents::persistence::AgentPersistence::from_env();
+    let mut ledger = persistence
+        .load_or_create_ledger(&auth.tenant_id, &project_id, &project_id)
+        .map_err(AegisHttpError::Internal)?;
+
+    if let Some(v) = body.enabled {
+        ledger.night_shift_config.enabled = v;
+    }
+    if let Some(v) = body.start_hour_local {
+        ledger.night_shift_config.start_hour_local = v.min(23);
+    }
+    if let Some(v) = body.end_hour_local {
+        ledger.night_shift_config.end_hour_local = v.min(23);
+    }
+    if let Some(v) = body.max_missions_per_night {
+        ledger.night_shift_config.max_missions_per_night = v.clamp(1, 10);
+    }
+    if let Some(v) = body.idle_minutes_trigger {
+        ledger.night_shift_config.idle_minutes_trigger = v.clamp(5, 240);
+    }
+    if let Some(v) = body.auto_discover {
+        ledger.night_shift_config.auto_discover = v;
+    }
+
+    persistence
+        .save_ledger(&auth.tenant_id, &project_id, &ledger)
+        .map_err(AegisHttpError::Internal)?;
+
+    Ok(Json(json!({
+        "status": "updated",
+        "project_id": project_id,
+        "night_shift_config": ledger.night_shift_config,
+    })))
+}
+
+// ── POST /api/workspace/night-shift/run-now ──────────────────────────────────
+
+async fn run_night_shift_now(
+    State(state): State<AppState>,
+    auth: CitadelAuthenticated,
+) -> Result<Json<Value>, AegisHttpError> {
+    let summary = ank_core::chronos::night_shift::run_night_shift_for_tenant(
+        &auth.tenant_id,
+        &auth.session_key_hash,
+        &state.agent_orchestrator,
+        Some(&state.outbox_router),
+        true,
+    )
+    .await;
+    Ok(Json(json!({ "summary": summary })))
 }

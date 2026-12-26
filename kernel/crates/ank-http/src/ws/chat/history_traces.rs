@@ -105,6 +105,19 @@ pub(super) async fn append_to_agent_traces(
                 agent_id
             )
         }
+        ank_core::agents::event::AgentEvent::MissionProgress {
+            agent_id,
+            stage,
+            title,
+            attempt,
+            max_attempts,
+            ..
+        } => {
+            format!(
+                "🚀 [MISSION] Agent '{}' [{stage} {attempt}/{max_attempts}]: {title}",
+                agent_id
+            )
+        }
         _ => return Ok(()),
     };
 

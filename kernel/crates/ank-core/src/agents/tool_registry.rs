@@ -178,6 +178,8 @@ impl ToolRegistry {
                 Self::manage_web_watcher(),
                 Self::manage_dashboard_panel(),
                 Self::manage_standing_order(),
+                Self::manage_workspace(),
+                Self::scout_project(),
             ],
             AgentRole::ProjectSupervisor { .. } | AgentRole::Supervisor { .. } => {
                 vec![
@@ -194,6 +196,7 @@ impl ToolRegistry {
                     Self::manage_git_pr(),
                     Self::web_search(),
                     Self::inspect_github_repo(),
+                    Self::scout_project(),
                 ]
             }
             AgentRole::Specialist { scope } if scope.to_lowercase().contains("browser") => vec![
@@ -439,8 +442,8 @@ mod tests {
             scope: "kernel modules".into(),
         };
         let tools = ToolRegistry::tools_for(&role, &ProviderKind::OpenAI);
-        // CORE-276 / CORE-436: supervisores tienen 13 tools (incluyendo ejecución directa, inspect_github_repo y manage_git_pr)
-        assert_eq!(tools.len(), 13);
+        // CORE-276 / CORE-436: supervisores tienen 14 tools (incluyendo ejecución directa, inspect_github_repo, manage_git_pr y scout_project)
+        assert_eq!(tools.len(), 14);
         let names: Vec<&str> = tools
             .iter()
             .map(|t| t["function"]["name"].as_str().unwrap())
@@ -461,13 +464,15 @@ mod tests {
         // fallarían en SyscallExecutor. Solo recibe tools personales/chat permitidas.
         let role = AgentRole::ChatAgent;
         let tools = ToolRegistry::tools_for(&role, &ProviderKind::Groq);
-        // CORE-471
-        assert_eq!(tools.len(), 23);
+        // CORE-471 / scout_project
+        assert_eq!(tools.len(), 25);
         let names: Vec<&str> = tools
             .iter()
             .map(|t| t["function"]["name"].as_str().unwrap())
             .collect();
         assert!(names.contains(&"spawn_agent"));
+        assert!(names.contains(&"manage_workspace"));
+        assert!(names.contains(&"scout_project"));
         assert!(names.contains(&"inspect_github_repo"));
         assert!(names.contains(&"browser_open_and_inspect"));
         assert!(names.contains(&"browser_interact"));

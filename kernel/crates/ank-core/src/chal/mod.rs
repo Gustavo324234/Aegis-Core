@@ -19,6 +19,7 @@ mod execution;
 mod failover;
 pub mod hardware;
 mod prompt_helpers;
+pub mod runtime_guards;
 mod sanitizer;
 mod stream_collector;
 #[cfg(test)]

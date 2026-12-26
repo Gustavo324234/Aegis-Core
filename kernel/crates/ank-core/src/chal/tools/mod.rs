@@ -206,6 +206,8 @@ impl CognitiveHAL {
             | "write_file"
             | "list_files"
             | "execute_command"
+            | "manage_workspace"
+            | "scout_project"
             | "manage_git_pr" => {
                 self.exec_fs_git_tool(tc.function.name.as_str(), args, _pid, pcb)
                     .await

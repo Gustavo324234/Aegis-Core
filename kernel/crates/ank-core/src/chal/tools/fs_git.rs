@@ -363,6 +363,26 @@ impl CognitiveHAL {
                     .to_string();
                 }
 
+                let existing_content = if mode != "append" && resolved.exists() {
+                    tokio::fs::read_to_string(&resolved).await.ok()
+                } else {
+                    None
+                };
+                if mode != "append" {
+                    if let Err(reason) = crate::chal::runtime_guards::check_truncated_write(
+                        &resolved,
+                        existing_content.as_deref(),
+                        &content,
+                    ) {
+                        return serde_json::json!({
+                            "error": "truncated_write_refused",
+                            "path": resolved.to_string_lossy(),
+                            "detail": reason,
+                        })
+                        .to_string();
+                    }
+                }
+
                 // Crear directorios intermedios si es necesario
                 if let Some(parent) = resolved.parent() {
                     if let Err(e) = tokio::fs::create_dir_all(parent).await {
@@ -472,9 +492,13 @@ impl CognitiveHAL {
                 let argv = match parse_and_validate(command, DEFAULT_ALLOWED_PROGRAMS) {
                     Ok(argv) => argv,
                     Err(CommandError::ProgramNotAllowed(program)) => {
+                        let detail = format!("'{}' is not whitelisted", program);
+                        let hint =
+                            crate::chal::runtime_guards::shell_mismatch_hint(command, &detail);
                         return serde_json::json!({
                             "error": "command_not_allowed",
-                            "detail": format!("'{}' is not whitelisted", program),
+                            "detail": detail,
+                            "hint": hint,
                             "allowed": DEFAULT_ALLOWED_PROGRAMS,
                         })
                         .to_string();
@@ -488,9 +512,13 @@ impl CognitiveHAL {
                             }
                             _ => "command_rejected",
                         };
+                        let detail = e.to_string();
+                        let hint =
+                            crate::chal::runtime_guards::shell_mismatch_hint(command, &detail);
                         return serde_json::json!({
                             "error": error_code,
-                            "detail": e.to_string(),
+                            "detail": detail,
+                            "hint": hint,
                         })
                         .to_string();
                     }
@@ -515,10 +543,13 @@ impl CognitiveHAL {
                     .parent()
                     .unwrap_or(&workspace)
                     .join("cargo_target_cache");
-                let envs = vec![(
+                let mut envs = vec![(
                     "CARGO_TARGET_DIR",
                     central_target.to_string_lossy().to_string(),
                 )];
+                if crate::chal::runtime_guards::has_sccache() {
+                    envs.push(("RUSTC_WRAPPER", "sccache".to_string()));
+                }
 
                 match run_command(
                     &argv,
@@ -531,15 +562,26 @@ impl CognitiveHAL {
                 )
                 .await
                 {
-                    Ok(output) => serde_json::json!({
-                        "exit_code": output.exit_code,
-                        "stdout": output.stdout,
-                        "stderr": output.stderr,
-                        "stdout_truncated": output.stdout_truncated,
-                        "stderr_truncated": output.stderr_truncated,
-                        "cwd": cwd.to_string_lossy(),
-                    })
-                    .to_string(),
+                    Ok(output) => {
+                        let hint = if output.exit_code != 0 {
+                            crate::chal::runtime_guards::shell_mismatch_hint(
+                                command,
+                                &output.stderr,
+                            )
+                        } else {
+                            None
+                        };
+                        serde_json::json!({
+                            "exit_code": output.exit_code,
+                            "stdout": output.stdout,
+                            "stderr": output.stderr,
+                            "stdout_truncated": output.stdout_truncated,
+                            "stderr_truncated": output.stderr_truncated,
+                            "cwd": cwd.to_string_lossy(),
+                            "hint": hint,
+                        })
+                        .to_string()
+                    }
                     Err(CommandError::Timeout(secs)) => serde_json::json!({
                         "error": "timeout",
                         "detail": format!("command exceeded {}s", secs),
@@ -558,6 +600,286 @@ impl CognitiveHAL {
                         "detail": e.to_string(),
                     })
                     .to_string(),
+                }
+            }
+
+            "manage_workspace" => {
+                let action = args
+                    .get("action")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("get")
+                    .trim();
+                let tenant_id = pcb.tenant_id.as_deref().unwrap_or("default");
+                let Some(session_key) = Self::valid_pcb_session_key(pcb) else {
+                    return serde_json::json!({
+                        "error": "missing_session_key",
+                        "message": "No hay clave de sesión válida para abrir el enclave del tenant."
+                    })
+                    .to_string();
+                };
+                let db = match crate::enclave::TenantDB::open(tenant_id, session_key) {
+                    Ok(db) => db,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "error": "enclave_open_failed",
+                            "detail": e.to_string(),
+                        })
+                        .to_string();
+                    }
+                };
+                match action {
+                    "get" => match crate::workspace::config::WorkspaceConfig::load_all(&db) {
+                        Ok(s) => serde_json::json!({
+                            "project_root": s.project_root,
+                            "github_repo": s.github_repo,
+                            "github_token_configured": s.github_token.is_some(),
+                        })
+                        .to_string(),
+                        Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+                    },
+                    "set" => {
+                        let raw_root = args
+                            .get("project_root")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .trim();
+                        if raw_root.is_empty() {
+                            return serde_json::json!({
+                                "error": "missing_project_root",
+                                "message": "Indicá la ruta de la carpeta en la que querés trabajar."
+                            })
+                            .to_string();
+                        }
+                        let root_path = std::path::Path::new(raw_root);
+                        if !root_path.is_dir() {
+                            return serde_json::json!({
+                                "error": "directory_not_found",
+                                "path": raw_root,
+                                "message": format!("La carpeta '{raw_root}' no existe o no es accesible.")
+                            })
+                            .to_string();
+                        }
+                        let canonical = root_path
+                            .canonicalize()
+                            .map(|p| Self::strip_unc_prefix(&p))
+                            .unwrap_or_else(|_| root_path.to_path_buf());
+                        let canonical_str = canonical.to_string_lossy().to_string();
+                        if let Err(e) = crate::workspace::config::WorkspaceConfig::set(
+                            &db,
+                            "project_root",
+                            &canonical_str,
+                        ) {
+                            return serde_json::json!({ "error": e.to_string() }).to_string();
+                        }
+                        let detected_repo = args
+                            .get("github_repo")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .or_else(|| {
+                                crate::workspace::config::detect_github_repo_from_git_config(
+                                    &canonical,
+                                )
+                            });
+                        if let Some(ref repo) = detected_repo {
+                            let _ = crate::workspace::config::WorkspaceConfig::set(
+                                &db,
+                                "github_repo",
+                                repo,
+                            );
+                        }
+                        serde_json::json!({
+                            "status": "workspace_updated",
+                            "project_root": canonical_str,
+                            "github_repo": detected_repo,
+                        })
+                        .to_string()
+                    }
+                    _ => serde_json::json!({ "error": format!("unknown_action: {action}") })
+                        .to_string(),
+                }
+            }
+
+            "scout_project" => {
+                let action = args
+                    .get("action")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("scan")
+                    .trim();
+                let tenant_id = pcb.tenant_id.as_deref().unwrap_or("default");
+                let session_key_opt = Self::valid_pcb_session_key(pcb);
+
+                let project_root = Self::get_tenant_workspace(pcb);
+                let effective_root = if project_root.join(".git").exists() {
+                    project_root
+                } else {
+                    std::env::current_dir()
+                        .ok()
+                        .and_then(|d| crate::workspace::config::detect_git_repo_root(&d))
+                        .unwrap_or(project_root)
+                };
+                let project_id = effective_root
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_ascii_lowercase().replace(' ', "-"))
+                    .unwrap_or_else(|| "default-project".to_string());
+
+                let persistence = crate::agents::persistence::AgentPersistence::from_env();
+                let mut ledger = persistence
+                    .load_or_create_ledger(tenant_id, &project_id, &project_id)
+                    .unwrap_or_else(|_| {
+                        crate::agents::project_ledger::ProjectLedger::new(
+                            project_id.clone(),
+                            project_id.clone(),
+                        )
+                    });
+
+                let _ = session_key_opt;
+                match action {
+                    "scan" => {
+                        let report = crate::workspace::scout::ProjectScout::scan(
+                            &effective_root,
+                            Some(&ledger),
+                        );
+                        let summary_md =
+                            crate::workspace::scout::ProjectScout::format_summary_markdown(&report);
+                        let options_marker =
+                            crate::workspace::scout::ProjectScout::encode_options_marker(&report);
+                        let followups_marker =
+                            crate::workspace::scout::ProjectScout::encode_followups_marker(
+                                &report.followups,
+                            );
+                        serde_json::json!({
+                            "status": "scanned",
+                            "project_id": project_id,
+                            "project_root": report.project_root,
+                            "summary_markdown": summary_md,
+                            "options_marker": options_marker,
+                            "followups_marker": followups_marker,
+                            "options_count": report.options.len(),
+                            "options": report.options,
+                            "playbook_rules_count": ledger.playbook_rules.len(),
+                            "queued_night_count": ledger.backlog.iter().filter(|t| t.status == crate::agents::project_ledger::BacklogStatus::QueuedForNight).count(),
+                            "night_shift_config": ledger.night_shift_config,
+                        })
+                        .to_string()
+                    }
+                    "backlog_list" => serde_json::json!({
+                        "project_id": project_id,
+                        "backlog": ledger.backlog,
+                        "playbook_rules": ledger.playbook_rules,
+                        "night_shift_config": ledger.night_shift_config,
+                        "morning_briefings": ledger.morning_briefings,
+                    })
+                    .to_string(),
+                    "backlog_add" | "queue_night" => {
+                        let title = args
+                            .get("title")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        if title.is_empty() {
+                            return serde_json::json!({ "error": "missing_title" }).to_string();
+                        }
+                        let scope = args
+                            .get("scope")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(&title)
+                            .to_string();
+                        let category = args
+                            .get("category")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("quality")
+                            .to_string();
+                        let priority = match args.get("priority").and_then(|v| v.as_str()) {
+                            Some("critical") => {
+                                crate::agents::project_ledger::BacklogPriority::Critical
+                            }
+                            Some("high") => crate::agents::project_ledger::BacklogPriority::High,
+                            Some("low") => crate::agents::project_ledger::BacklogPriority::Low,
+                            _ => crate::agents::project_ledger::BacklogPriority::Medium,
+                        };
+                        let status = if action == "queue_night" {
+                            crate::agents::project_ledger::BacklogStatus::QueuedForNight
+                        } else {
+                            crate::agents::project_ledger::BacklogStatus::Proposed
+                        };
+                        let task = crate::agents::project_ledger::BacklogTask::new(
+                            title.clone(),
+                            scope,
+                            category,
+                            priority,
+                            status,
+                            crate::agents::project_ledger::BacklogSource::UserRequested,
+                            action == "queue_night",
+                        );
+                        let id = ledger.enqueue_backlog_task(task);
+                        let _ = persistence.save_ledger(tenant_id, &project_id, &ledger);
+                        serde_json::json!({
+                            "status": if action == "queue_night" { "queued_for_night" } else { "added" },
+                            "task_id": id,
+                            "project_id": project_id,
+                            "title": title,
+                        })
+                        .to_string()
+                    }
+                    "configure_night_shift" => {
+                        if let Some(enabled) = args.get("enabled").and_then(|v| v.as_bool()) {
+                            ledger.night_shift_config.enabled = enabled;
+                        }
+                        if let Some(start) = args.get("start_hour_local").and_then(|v| v.as_u64()) {
+                            ledger.night_shift_config.start_hour_local = (start as u8).min(23);
+                        }
+                        if let Some(end) = args.get("end_hour_local").and_then(|v| v.as_u64()) {
+                            ledger.night_shift_config.end_hour_local = (end as u8).min(23);
+                        }
+                        if let Some(max) =
+                            args.get("max_missions_per_night").and_then(|v| v.as_u64())
+                        {
+                            ledger.night_shift_config.max_missions_per_night =
+                                (max as u32).clamp(1, 10);
+                        }
+                        if let Some(auto) = args.get("auto_discover").and_then(|v| v.as_bool()) {
+                            ledger.night_shift_config.auto_discover = auto;
+                        }
+                        let _ = persistence.save_ledger(tenant_id, &project_id, &ledger);
+                        serde_json::json!({
+                            "status": "night_shift_configured",
+                            "project_id": project_id,
+                            "night_shift_config": ledger.night_shift_config,
+                        })
+                        .to_string()
+                    }
+                    "add_playbook_rule" => {
+                        let rule = args
+                            .get("rule")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .trim();
+                        if rule.is_empty() {
+                            return serde_json::json!({ "error": "missing_rule" }).to_string();
+                        }
+                        let category = args
+                            .get("category")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("convention");
+                        let added = ledger.upsert_playbook_rule(category, rule, "user");
+                        if added {
+                            let _ = persistence.save_ledger(tenant_id, &project_id, &ledger);
+                        }
+                        serde_json::json!({
+                            "status": if added { "rule_added" } else { "rule_already_exists" },
+                            "project_id": project_id,
+                            "total_rules": ledger.playbook_rules.len(),
+                        })
+                        .to_string()
+                    }
+                    _ => serde_json::json!({ "error": format!("unknown_action: {action}") })
+                        .to_string(),
                 }
             }
 

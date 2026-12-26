@@ -241,6 +241,45 @@ impl AgentPersistence {
         Ok(Some(ledger))
     }
 
+    pub fn load_or_create_ledger(
+        &self,
+        tenant_id: &str,
+        project_id: &str,
+        display_name: &str,
+    ) -> anyhow::Result<ProjectLedger> {
+        let pid = project_id.to_string();
+        match self.load_ledger(tenant_id, &pid)? {
+            Some(ledger) => Ok(ledger),
+            None => {
+                let ledger = ProjectLedger::new(pid.clone(), display_name.to_string());
+                self.save_ledger(tenant_id, &pid, &ledger)?;
+                Ok(ledger)
+            }
+        }
+    }
+
+    /// Lists all persisted project IDs for a tenant that have a `project.json` ledger.
+    pub fn list_projects(&self, tenant_id: &str) -> anyhow::Result<Vec<ProjectId>> {
+        let projects_root = self.data_dir.join("users").join(tenant_id).join("projects");
+        if !projects_root.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(&projects_root)
+            .with_context(|| format!("Failed to read projects dir {:?}", projects_root))?
+        {
+            let Ok(entry) = entry else { continue };
+            let path = entry.path();
+            if path.is_dir() && path.join("project.json").is_file() {
+                if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                    out.push(name.to_string());
+                }
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+
     /// Elimina todos los archivos de persistencia de un proyecto (archivado).
     pub fn delete_project(&self, tenant_id: &str, project_id: &ProjectId) -> anyhow::Result<()> {
         let dir = self.project_dir(tenant_id, project_id);

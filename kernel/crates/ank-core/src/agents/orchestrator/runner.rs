@@ -254,7 +254,24 @@ impl AgentOrchestrator {
                             .and_then(|db| crate::workspace::config::WorkspaceConfig::load_all(&db))
                             .ok(),
                         _ => None,
-                    };
+                    }
+                    .or_else(|| {
+                        let root = std::env::current_dir()
+                            .ok()
+                            .and_then(|d| crate::workspace::config::detect_git_repo_root(&d))?;
+                        let github_repo =
+                            crate::workspace::config::detect_github_repo_from_git_config(&root);
+                        let github_token = std::env::var("AEGIS_GITHUB_TOKEN")
+                            .ok()
+                            .map(|v| v.trim().to_string())
+                            .filter(|v| !v.is_empty());
+                        Some(crate::workspace::config::WorkspaceSettings {
+                            project_root: Some(root.to_string_lossy().to_string()),
+                            github_repo,
+                            github_token,
+                            ..Default::default()
+                        })
+                    });
                     let workspace_dir = workspace_settings
                         .as_ref()
                         .and_then(|s| s.project_root.as_deref())
@@ -306,96 +323,226 @@ impl AgentOrchestrator {
                             child_reports_text, task_description
                         )
                     };
-                    let cli_system_prompt = format!(
-                        "{system_prompt}\n\n[OUTPUT FORMAT]\nRespond directly with the final answer in the user's language using clean Markdown. Do not include English narration or preambles like 'I'll start by reading...'."
-                    );
                     let candidate_harnesses =
                         crate::chal::drivers::cli_harness::ordered_enabled_harnesses_for_task(
                             task_type,
                         );
-                    for harness_spec in candidate_harnesses {
-                        use crate::chal::InferenceDriver;
-                        use futures_util::StreamExt;
-                        let _flight_guard =
-                            crate::chal::drivers::cli_harness::acquire_harness_flight(
-                                &harness_spec.id,
-                            );
-                        let driver = crate::chal::drivers::cli_harness::CliHarnessDriver::new(
-                            harness_spec.clone(),
-                        )
-                        .with_working_dir(workspace_dir.clone());
-                        let msgs = vec![
-                            crate::chal::ChatMessage {
-                                role: crate::chal::ChatRole::System,
-                                content: Some(cli_system_prompt.clone()),
-                                ..Default::default()
-                            },
-                            crate::chal::ChatMessage {
-                                role: crate::chal::ChatRole::User,
-                                content: Some(effective_task.clone()),
-                                ..Default::default()
-                            },
-                        ];
-                        let run_res =
-                            tokio::time::timeout(std::time::Duration::from_secs(300), async {
-                                let mut stream = driver.generate_stream(msgs, None, None).await?;
-                                let mut acc = String::new();
-                                while let Some(chunk) = stream.next().await {
-                                    if let Ok(text) = chunk {
-                                        acc.push_str(&text);
+                    let is_code_or_pr_task = task_type == TaskType::Code
+                        || task_requests_pr(&task_description)
+                        || crate::pcb::infer_task_type(&task_description) == TaskType::Code;
+                    info!(
+                        "[{}] CLI dispatch: task_type={:?} is_code_or_pr={} workspace_dir={:?} harnesses={}",
+                        role_label,
+                        task_type,
+                        is_code_or_pr_task,
+                        workspace_dir,
+                        candidate_harnesses.len()
+                    );
+                    let is_project_supervisor = matches!(
+                        tree.read().await.get(&agent_id).map(|n| &n.role),
+                        Some(AgentRole::ProjectSupervisor { .. })
+                    );
+                    let is_night_discovery = task_description.contains("[AEGIS_NIGHT_DISCOVERY]");
+                    if is_project_supervisor && is_code_or_pr_task {
+                        if let Some(ref ws_dir) = workspace_dir {
+                            let pipeline_req = super::engineering_pipeline::PipelineRequest {
+                                agent_id,
+                                project_id: project_id_for_agy.clone(),
+                                role_label: role_label.clone(),
+                                tenant_id: node_tenant_id.clone(),
+                                session_key: node_session_key.clone(),
+                                task_description: task_description.clone(),
+                                base_system_prompt: system_prompt.clone(),
+                                workspace_dir: ws_dir.clone(),
+                                workspace_settings: workspace_settings.clone(),
+                                target_branch_override: None,
+                                night_unapproved_discovery: is_night_discovery,
+                            };
+                            if let Some(outcome) =
+                                super::engineering_pipeline::run_engineering_pipeline(
+                                    pipeline_req,
+                                    &router,
+                                    &hal,
+                                    &agy_runner,
+                                )
+                                .await
+                            {
+                                agy_completed = Some((outcome.summary, outcome.engine_used));
+                            }
+                        }
+                    }
+                    let _worktree_guard = if agy_completed.is_none()
+                        && !candidate_harnesses.is_empty()
+                        && is_code_or_pr_task
+                    {
+                        match workspace_dir.as_ref() {
+                            Some(dir) if dir.join(".git").exists() => {
+                                let slug: String = task_description
+                                    .to_ascii_lowercase()
+                                    .chars()
+                                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                                    .collect::<String>()
+                                    .split('-')
+                                    .filter(|s| !s.is_empty())
+                                    .take(4)
+                                    .collect::<Vec<_>>()
+                                    .join("-");
+                                let slug = if slug.is_empty() {
+                                    "task".to_string()
+                                } else {
+                                    slug
+                                };
+                                let short_id: String =
+                                    agent_id.to_string().chars().take(8).collect();
+                                let branch_name = format!("aegis/{slug}-{short_id}");
+                                match crate::git::bridge::WorktreeGuard::create(
+                                    dir,
+                                    &branch_name,
+                                    "main",
+                                )
+                                .await
+                                {
+                                    Ok(wt) => {
+                                        info!(
+                                            "[{}] Isolated git worktree ready at {:?} (branch {})",
+                                            role_label,
+                                            wt.path(),
+                                            wt.branch()
+                                        );
+                                        Some(wt)
+                                    }
+                                    Err(e) => {
+                                        warn!(
+                                            "[{}] Could not create git worktree ({e}); falling back to primary workspace_dir.",
+                                            role_label
+                                        );
+                                        None
                                     }
                                 }
-                                Ok::<String, crate::chal::SystemError>(acc)
-                            })
-                            .await;
-                        match run_res {
-                            Ok(Ok(out)) if !out.trim().is_empty() => {
-                                info!(
-                                    "[{}][QA-V3-12] Completado vía CLI Harness '{}' ({} chars)",
-                                    role_label,
-                                    harness_spec.id,
-                                    out.len()
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    let effective_cli_dir: Option<std::path::PathBuf> = _worktree_guard
+                        .as_ref()
+                        .map(|wt| wt.path().to_path_buf())
+                        .or_else(|| workspace_dir.clone());
+                    let cli_system_prompt = {
+                        let base_prompt = if let (Some(ref orig), Some(ref eff)) =
+                            (&workspace_dir, &effective_cli_dir)
+                        {
+                            system_prompt.replace(
+                                &format!("Project root: {}", orig.display()),
+                                &format!("Project root: {}", eff.display()),
+                            )
+                        } else {
+                            system_prompt.clone()
+                        };
+                        let wt_notice = match _worktree_guard.as_ref() {
+                            Some(wt) => format!(
+                                "\n\n[ISOLATED WORKTREE]\nYou are running inside an isolated Git worktree at `{}` on branch `{}`. Edit files ONLY inside this current working directory. Do NOT `cd` to another checkout and do NOT switch to `main`/`master`.",
+                                wt.path().display(),
+                                wt.branch()
+                            ),
+                            None => String::new(),
+                        };
+                        format!(
+                            "{base_prompt}{wt_notice}\n\n[OUTPUT FORMAT]\nRespond directly with the final answer in the user's language using clean Markdown. Do not include English narration or preambles like 'I'll start by reading...'. Use inline code (e.g. `kernel/crates/.../file.rs`) instead of local filesystem Markdown links. For Rust workspaces, run targeted `cargo test -p <crate> --lib <filter>` and allow up to 5 minutes for compilation without aborting early. Always append `Co-Authored-By: Aegis OS <aegisos@orioncrea.com>` to every git commit message."
+                        )
+                    };
+                    let cli_timeout_secs = if is_code_or_pr_task { 600u64 } else { 300u64 };
+                    if agy_completed.is_none() {
+                        for harness_spec in candidate_harnesses {
+                            use crate::chal::InferenceDriver;
+                            use futures_util::StreamExt;
+                            let _flight_guard =
+                                crate::chal::drivers::cli_harness::acquire_harness_flight(
+                                    &harness_spec.id,
                                 );
-                                let mut final_out = out;
-                                if task_type == TaskType::Code
-                                    && task_requests_pr(&task_description)
-                                {
-                                    if let (Some(ref settings), Some(ref dir)) =
-                                        (&workspace_settings, &workspace_dir)
-                                    {
-                                        if let Some(note) = Self::maybe_publish_cli_changes_as_pr(
-                                            settings,
-                                            dir,
-                                            &task_description,
-                                            &final_out,
-                                        )
-                                        .await
-                                        {
-                                            final_out.push_str(&note);
+                            let driver = crate::chal::drivers::cli_harness::CliHarnessDriver::new(
+                                harness_spec.clone(),
+                            )
+                            .with_working_dir(effective_cli_dir.clone())
+                            .with_primary_workspace_dir(workspace_dir.clone());
+                            let msgs = vec![
+                                crate::chal::ChatMessage {
+                                    role: crate::chal::ChatRole::System,
+                                    content: Some(cli_system_prompt.clone()),
+                                    ..Default::default()
+                                },
+                                crate::chal::ChatMessage {
+                                    role: crate::chal::ChatRole::User,
+                                    content: Some(effective_task.clone()),
+                                    ..Default::default()
+                                },
+                            ];
+                            let run_res = tokio::time::timeout(
+                                std::time::Duration::from_secs(cli_timeout_secs),
+                                async {
+                                    let mut stream =
+                                        driver.generate_stream(msgs, None, None).await?;
+                                    let mut acc = String::new();
+                                    while let Some(chunk) = stream.next().await {
+                                        if let Ok(text) = chunk {
+                                            acc.push_str(&text);
                                         }
                                     }
+                                    Ok::<String, crate::chal::SystemError>(acc)
+                                },
+                            )
+                            .await;
+                            match run_res {
+                                Ok(Ok(out)) if !out.trim().is_empty() => {
+                                    info!(
+                                        "[{}][QA-V3-12] Completado vía CLI Harness '{}' ({} chars)",
+                                        role_label,
+                                        harness_spec.id,
+                                        out.len()
+                                    );
+                                    let mut final_out = out;
+                                    if is_code_or_pr_task && task_requests_pr(&task_description) {
+                                        if let (Some(ref settings), Some(ref dir)) =
+                                            (&workspace_settings, &effective_cli_dir)
+                                        {
+                                            if let Some(note) =
+                                                Self::maybe_publish_cli_changes_as_pr(
+                                                    settings,
+                                                    dir,
+                                                    &task_description,
+                                                    &final_out,
+                                                )
+                                                .await
+                                            {
+                                                final_out.push_str(&note);
+                                            }
+                                        }
+                                    }
+                                    agy_completed = Some((
+                                        final_out,
+                                        format!("cli-harness:{}", harness_spec.id),
+                                    ));
+                                    break;
                                 }
-                                agy_completed =
-                                    Some((final_out, format!("cli-harness:{}", harness_spec.id)));
-                                break;
-                            }
-                            Ok(Ok(_)) => {
-                                warn!(
+                                Ok(Ok(_)) => {
+                                    warn!(
                                     "[{}][QA-V3-12] CLI Harness '{}' devolvió salida vacía, probando siguiente harness...",
                                     role_label, harness_spec.id
                                 );
-                            }
-                            Ok(Err(e)) => {
-                                warn!(
+                                }
+                                Ok(Err(e)) => {
+                                    warn!(
                                     "[{}][QA-V3-12] CLI Harness '{}' falló ({}), probando siguiente harness...",
                                     role_label, harness_spec.id, e
                                 );
-                            }
-                            Err(_) => {
-                                warn!(
-                                    "[{}][QA-V3-12] CLI Harness '{}' superó el timeout (300s), probando siguiente harness...",
+                                }
+                                Err(_) => {
+                                    warn!(
+                                    "[{}][QA-V3-12] CLI Harness '{}' superó el timeout ({cli_timeout_secs}s), probando siguiente harness...",
                                     role_label, harness_spec.id
                                 );
+                                }
                             }
                         }
                     }
@@ -516,6 +663,11 @@ impl AgentOrchestrator {
                         let collect_task = tokio::spawn(async move {
                             let mut full = String::new();
                             while let Some(Ok(token)) = text_rx.recv().await {
+                                if token.starts_with("__TOOL_CALL__")
+                                    || token.starts_with("__WARNING__")
+                                {
+                                    continue;
+                                }
                                 full.push_str(&token);
                             }
                             full
@@ -539,6 +691,7 @@ impl AgentOrchestrator {
                     // orchestrator.handle_tool_call(Report{...}), que setea el state
                     // (Complete/Failed) y el last_report en el nodo. NO sobrescribir.
                     // Solo asumimos Complete en el happy path (LLM terminó sin tool report).
+                    let sanitized_response = sanitize_agent_report(&response);
                     let (final_state, terminal_report) = {
                         let mut t = tree.write().await;
                         if let Some(n) = t.get_mut(&agent_id) {
@@ -547,12 +700,18 @@ impl AgentOrchestrator {
                             if !already_terminal {
                                 n.set_state(AgentState::Complete);
                             }
-                            if n.last_report.is_none() && !response.is_empty() {
-                                n.set_last_report(response.clone());
+                            if n.last_report.is_none() && !sanitized_response.is_empty() {
+                                n.set_last_report(sanitized_response.clone());
                             }
-                            (n.state.clone(), n.last_report.clone().unwrap_or_default())
+                            (
+                                n.state.clone(),
+                                n.last_report
+                                    .as_deref()
+                                    .map(sanitize_agent_report)
+                                    .unwrap_or_default(),
+                            )
                         } else {
-                            (AgentState::Complete, response.clone())
+                            (AgentState::Complete, sanitized_response.clone())
                         }
                     };
 
@@ -798,143 +957,267 @@ impl AgentOrchestrator {
         task_description: &str,
         cli_summary: &str,
     ) -> Option<String> {
-        let status = run_git_stdout(workspace_dir, &["status", "--short"])
-            .await
-            .unwrap_or_default();
-        let mut branch = run_git_stdout(workspace_dir, &["rev-parse", "--abbrev-ref", "HEAD"])
-            .await?
-            .trim()
-            .to_string();
-        let is_dirty = !status.trim().is_empty();
+        let allow_auto_merge = settings.pr_merge_mode
+            == crate::workspace::config::MergeMode::Automatic
+            || task_requests_merge(task_description);
+        let (msg, _url) = publish_worktree_changes_as_pr(
+            settings,
+            workspace_dir,
+            task_description,
+            cli_summary,
+            allow_auto_merge,
+            "",
+            None,
+        )
+        .await;
+        msg
+    }
+}
 
-        if !is_dirty && crate::git::bridge::GitHubBridge::is_protected_branch(&branch) {
-            return None;
-        }
-
-        let short_ts = chrono::Utc::now().format("%Y%m%d%H%M%S");
-        let slug: String = task_description
-            .to_ascii_lowercase()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-            .collect::<String>()
-            .split('-')
-            .filter(|s| !s.is_empty())
-            .take(5)
-            .collect::<Vec<_>>()
-            .join("-");
-        let slug = if slug.is_empty() {
-            "agent-update".to_string()
-        } else {
-            slug
+pub(super) async fn publish_worktree_changes_as_pr(
+    settings: &crate::workspace::config::WorkspaceSettings,
+    workspace_dir: &std::path::Path,
+    task_description: &str,
+    cli_summary: &str,
+    allow_auto_merge: bool,
+    tenant_id: &str,
+    session_key: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let status = run_git_stdout(workspace_dir, &["status", "--short"])
+        .await
+        .unwrap_or_default();
+    let Some(branch_raw) =
+        run_git_stdout(workspace_dir, &["rev-parse", "--abbrev-ref", "HEAD"]).await
+    else {
+        return (None, None);
+    };
+    let mut branch = branch_raw.trim().to_string();
+    let is_dirty = !status.trim().is_empty();
+    let ahead_count =
+        match run_git_stdout(workspace_dir, &["rev-list", "--count", "origin/main..HEAD"]).await {
+            Some(s) => s.trim().parse::<u64>().unwrap_or(0),
+            None => run_git_stdout(workspace_dir, &["rev-list", "--count", "main..HEAD"])
+                .await
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0),
         };
+    let has_commits_ahead = ahead_count > 0;
 
-        let commit_sha = if is_dirty {
-            if crate::git::bridge::GitHubBridge::is_protected_branch(&branch) {
-                let new_branch = format!("aegis/{slug}-{short_ts}");
-                let checkout = tokio::process::Command::new("git")
-                    .args(["checkout", "-b", &new_branch])
-                    .current_dir(workspace_dir)
-                    .status()
-                    .await
-                    .ok()?;
-                if !checkout.success() {
-                    return Some(
+    if !is_dirty
+        && (!has_commits_ahead || crate::git::bridge::GitHubBridge::is_protected_branch(&branch))
+    {
+        return (None, None);
+    }
+
+    let short_ts = chrono::Utc::now().format("%Y%m%d%H%M%S");
+    let slug: String = task_description
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .take(5)
+        .collect::<Vec<_>>()
+        .join("-");
+    let slug = if slug.is_empty() {
+        "agent-update".to_string()
+    } else {
+        slug
+    };
+
+    let commit_sha = if is_dirty {
+        if crate::git::bridge::GitHubBridge::is_protected_branch(&branch) {
+            let new_branch = format!("aegis/{slug}-{short_ts}");
+            let checkout = tokio::process::Command::new("git")
+                .args(["checkout", "-b", &new_branch])
+                .current_dir(workspace_dir)
+                .status()
+                .await;
+            if !checkout.is_ok_and(|s| s.success()) {
+                return (
+                    Some(
                         "\n\n---\n⚠️ Aegis detectó cambios locales en `main`, pero no pudo crear la rama para publicarlos."
                             .to_string(),
-                    );
-                }
-                branch = new_branch;
+                    ),
+                    None,
+                );
             }
-            let msg = format!(
-                "feat: {}",
-                task_description.chars().take(65).collect::<String>()
-            );
-            match crate::git::bridge::GitHubBridge::commit_local(workspace_dir, &[], &msg).await {
-                Ok(sha) => sha,
-                Err(e) => {
-                    warn!("Auto-commit after CLI harness failed: {e}");
-                    return Some(format!(
-                        "\n\n---\n⚠️ Aegis no pudo commitear los cambios locales en `{branch}`: {e}"
-                    ));
-                }
-            }
-        } else {
-            run_git_stdout(workspace_dir, &["rev-parse", "HEAD"])
-                .await
-                .unwrap_or_default()
-                .trim()
-                .to_string()
-        };
-
-        let bridge_opt = crate::git::bridge::GitHubBridge::new(settings).ok();
-        let push_res = match bridge_opt.as_ref() {
-            Some(bridge) => bridge.push(&branch).await,
-            None => {
-                crate::git::bridge::GitHubBridge::push_local_origin(workspace_dir, &branch).await
-            }
-        };
-        if let Err(e) = push_res {
-            warn!("Auto-push after CLI harness failed: {e}");
-            return Some(format!(
-                "\n\n---\n⚠️ Cambios commiteados en `{branch}` con `Co-Authored-By: Aegis OS`, pero falló el push a GitHub: {e}"
-            ));
+            branch = new_branch;
         }
-
-        let short_sha: String = commit_sha.chars().take(7).collect();
-        let title = format!(
+        let msg = format!(
             "feat: {}",
-            task_description.chars().take(68).collect::<String>()
+            task_description.chars().take(65).collect::<String>()
         );
-        let summary_excerpt: String = cli_summary.chars().take(1800).collect();
-        let body = format!(
-            "## Summary\nAutomated change generated by Aegis OS agent on branch `{branch}`.\n\n## Agent Report\n{summary_excerpt}\n"
-        );
+        match crate::git::bridge::GitHubBridge::commit_local(workspace_dir, &[], &msg).await {
+            Ok(sha) => sha,
+            Err(e) => {
+                warn!("Auto-commit after CLI harness failed: {e}");
+                return (
+                    Some(format!(
+                        "\n\n---\n⚠️ Aegis no pudo commitear los cambios locales en `{branch}`: {e}"
+                    )),
+                    None,
+                );
+            }
+        }
+    } else {
+        run_git_stdout(workspace_dir, &["rev-parse", "HEAD"])
+            .await
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
 
-        if let Some(bridge) = bridge_opt {
-            return match bridge.create_pr(&title, &body, &branch, "main").await {
-                Ok(pr) => Some(format!(
+    let bridge_opt = crate::git::bridge::GitHubBridge::new(settings).ok();
+    let push_res = match bridge_opt.as_ref() {
+        Some(bridge) => bridge.push(&branch).await,
+        None => crate::git::bridge::GitHubBridge::push_local_origin(workspace_dir, &branch).await,
+    };
+    if let Err(e) = push_res {
+        warn!("Auto-push after CLI harness failed: {e}");
+        return (
+            Some(format!(
+                "\n\n---\n⚠️ Cambios commiteados en `{branch}` con `Co-Authored-By: Aegis OS`, pero falló el push a GitHub: {e}"
+            )),
+            None,
+        );
+    }
+
+    let short_sha: String = commit_sha.chars().take(7).collect();
+    let title = format!(
+        "feat: {}",
+        task_description.chars().take(68).collect::<String>()
+    );
+    let summary_excerpt: String = cli_summary.chars().take(1800).collect();
+    let body = format!(
+        "## Summary\nAutomated change generated by Aegis OS agent on branch `{branch}`.\n\n## Agent Report\n{summary_excerpt}\n"
+    );
+
+    if let Some(bridge) = bridge_opt {
+        return match bridge.create_pr(&title, &body, &branch, "main").await {
+            Ok(pr) => {
+                let pr_url = pr.url.clone();
+                if !tenant_id.is_empty() {
+                    if let Some(sk) = session_key.map(str::trim).filter(|k| !k.is_empty()) {
+                        if let Ok(reg_bridge) = crate::git::bridge::GitHubBridge::new(settings) {
+                            let (ws_tx, _) = tokio::sync::broadcast::channel(4);
+                            let mgr =
+                                crate::pr_manager::PrManager::new(Arc::new(reg_bridge), ws_tx);
+                            let mode = if allow_auto_merge {
+                                crate::workspace::config::MergeMode::Automatic
+                            } else {
+                                crate::workspace::config::MergeMode::Manual
+                            };
+                            let _ = mgr.register_pr(tenant_id, sk, &pr, mode, true);
+                        }
+                    }
+                }
+                let mut msg = format!(
                     "\n\n---\n✅ **Pull Request creado por Aegis:** [#{}]({}) (rama `{branch}`, commit `{short_sha}`)",
                     pr.number, pr.url
-                )),
-                Err(e) => {
-                    warn!("Auto-create PR via API failed: {e}");
+                );
+                if allow_auto_merge {
+                    match bridge.merge_pr(pr.number, "squash").await {
+                        Ok(()) => {
+                            msg.push_str("\n✅ **Mergeado automáticamente en `main`** (squash).");
+                        }
+                        Err(e) => {
+                            warn!("Auto-merge PR #{} via API failed: {e}", pr.number);
+                            msg.push_str(&format!(
+                                "\n⚠️ No se pudo mergear automáticamente a `main`: {e}"
+                            ));
+                        }
+                    }
+                }
+                (Some(msg), Some(pr_url))
+            }
+            Err(e) => {
+                warn!("Auto-create PR via API failed: {e}");
+                (
                     Some(format!(
                         "\n\n---\n⚠️ Rama `{branch}` pusheada a GitHub, pero falló la creación del PR: {e}"
-                    ))
-                }
-            };
-        }
+                    )),
+                    None,
+                )
+            }
+        };
+    }
 
-        match crate::git::bridge::GitHubBridge::create_pr_via_gh(
-            workspace_dir,
-            &title,
-            &body,
-            &branch,
-            "main",
-        )
-        .await
-        {
-            Ok(pr_url) => Some(format!(
+    match crate::git::bridge::GitHubBridge::create_pr_via_gh(
+        workspace_dir,
+        &title,
+        &body,
+        &branch,
+        "main",
+    )
+    .await
+    {
+        Ok(pr_url) => {
+            let mut msg = format!(
                 "\n\n---\n✅ **Pull Request creado por Aegis (gh):** {pr_url} (rama `{branch}`, commit `{short_sha}`)"
-            )),
-            Err(e) => {
-                warn!("Auto-create PR via gh failed: {e}");
-                let repo_label = settings.github_repo.as_deref().unwrap_or("");
-                if !repo_label.is_empty() {
+            );
+            if allow_auto_merge {
+                match crate::git::bridge::GitHubBridge::merge_pr_via_gh(workspace_dir, &pr_url)
+                    .await
+                {
+                    Ok(outcome) => {
+                        msg.push_str(&format!("\n✅ **PR {outcome} en `main`** (squash)."));
+                    }
+                    Err(e) => {
+                        warn!("Auto-merge PR via gh failed: {e}");
+                        msg.push_str(&format!(
+                            "\n⚠️ No se pudo mergear automáticamente a `main` con `gh`: {e}"
+                        ));
+                    }
+                }
+            }
+            (Some(msg), Some(pr_url))
+        }
+        Err(e) => {
+            warn!("Auto-create PR via gh failed: {e}");
+            let repo_label = settings.github_repo.as_deref().unwrap_or("");
+            if !repo_label.is_empty() {
+                let compare_url = crate::git::bridge::GitHubBridge::build_compare_pr_url(
+                    repo_label, "main", &branch, &title, &body,
+                );
+                (
                     Some(format!(
-                        "\n\n---\n✅ Rama `{branch}` (commit `{short_sha}`) pusheada con `Co-Authored-By: Aegis OS`.\nAbrí el PR en 1 clic: https://github.com/{repo_label}/compare/main...{branch}?expand=1"
-                    ))
-                } else {
+                        "\n\n---\n✅ Rama `{branch}` (commit `{short_sha}`) pusheada con `Co-Authored-By: Aegis OS`.\nAbrí el PR con título y descripción pre-cargados en 1 clic: {compare_url}"
+                    )),
+                    Some(compare_url),
+                )
+            } else {
+                (
                     Some(format!(
                         "\n\n---\n✅ Rama `{branch}` (commit `{short_sha}`) pusheada con `Co-Authored-By: Aegis OS`. No se pudo invocar `gh pr create`: {e}"
-                    ))
-                }
+                    )),
+                    None,
+                )
             }
         }
     }
 }
 
-fn task_requests_pr(task_description: &str) -> bool {
+pub(super) fn task_requests_merge(task_description: &str) -> bool {
+    let lower = task_description.to_lowercase();
+    [
+        "merge",
+        "mergea",
+        "mergeá",
+        "mergie",
+        "mergiá",
+        "fusiona",
+        "fusioná",
+        "a main",
+        "into main",
+        "to main",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+pub(super) fn task_requests_pr(task_description: &str) -> bool {
     let lower = task_description.to_lowercase();
     lower.contains("pull request")
         || lower
@@ -942,7 +1225,10 @@ fn task_requests_pr(task_description: &str) -> bool {
             .any(|w| w == "pr")
 }
 
-async fn run_git_stdout(workspace_dir: &std::path::Path, args: &[&str]) -> Option<String> {
+pub(super) async fn run_git_stdout(
+    workspace_dir: &std::path::Path,
+    args: &[&str],
+) -> Option<String> {
     let out = tokio::process::Command::new("git")
         .args(args)
         .current_dir(workspace_dir)
@@ -953,4 +1239,128 @@ async fn run_git_stdout(workspace_dir: &std::path::Path, args: &[&str]) -> Optio
         return None;
     }
     Some(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// Strips internal protocol markers (`__TOOL_CALL__{...}`, `__WARNING__{...}`,
+/// or underscore-less variants) including nested JSON objects before persisting
+/// or showing an agent report to users.
+pub(crate) fn sanitize_agent_report(raw: &str) -> String {
+    const MARKERS: &[&str] = &["__TOOL_CALL__", "__WARNING__", "TOOL_CALL", "WARNING"];
+    let mut out = String::with_capacity(raw.len());
+    let mut idx = 0;
+
+    while idx < raw.len() {
+        let slice = &raw[idx..];
+        let matched = MARKERS.iter().find_map(|marker| {
+            let after_marker = slice.strip_prefix(marker)?;
+            let trimmed_ws = after_marker.trim_start();
+            if trimmed_ws.starts_with('{') {
+                let ws_len = after_marker.len() - trimmed_ws.len();
+                Some(marker.len() + ws_len)
+            } else {
+                None
+            }
+        });
+
+        if let Some(brace_offset) = matched {
+            let brace_start = idx + brace_offset;
+            let bytes = raw.as_bytes();
+            let mut depth = 0usize;
+            let mut in_string = false;
+            let mut escaped = false;
+            let mut end = None;
+            let mut pos = brace_start;
+            while pos < bytes.len() {
+                let b = bytes[pos];
+                if in_string {
+                    if escaped {
+                        escaped = false;
+                    } else if b == b'\\' {
+                        escaped = true;
+                    } else if b == b'"' {
+                        in_string = false;
+                    }
+                } else if b == b'"' {
+                    in_string = true;
+                } else if b == b'{' {
+                    depth += 1;
+                } else if b == b'}' {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        end = Some(pos + 1);
+                        break;
+                    }
+                }
+                pos += 1;
+            }
+            match end {
+                Some(next_idx) => {
+                    idx = next_idx;
+                    continue;
+                }
+                None => break,
+            }
+        }
+
+        if let Some(ch) = slice.chars().next() {
+            out.push(ch);
+            idx += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+
+    let mut collapsed = String::with_capacity(out.len());
+    let mut prev_blank_lines = 0usize;
+    for line in out.lines() {
+        let line_clean = line
+            .split([' ', '\t'])
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if line_clean.is_empty() {
+            prev_blank_lines += 1;
+            if prev_blank_lines <= 1 && !collapsed.is_empty() {
+                collapsed.push('\n');
+            }
+        } else {
+            prev_blank_lines = 0;
+            if !collapsed.is_empty() {
+                collapsed.push('\n');
+            }
+            collapsed.push_str(&line_clean);
+        }
+    }
+    collapsed.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{sanitize_agent_report, task_requests_merge};
+
+    #[test]
+    fn sanitize_agent_report_strips_nested_protocol_tokens_and_preserves_markdown() {
+        let raw = concat!(
+            "__TOOL_CALL__{\"arguments\":{\"path\":\"a/b.rs\",\"nested\":{\"k\":\"v}\"}},\"id\":\"1\",\"name\":\"read_file\"}",
+            "TOOL_CALL{\"arguments\":{\"offset\":1},\"id\":\"2\",\"name\":\"list_files\"}",
+            "## Resumen\n\nSe agregó el test unitario.\n",
+            "__WARNING__{\"category\":\"agent_loop_guard\",\"reason\":\"empty_final_reply\"}",
+            "No pude generar una respuesta final válida."
+        );
+        let cleaned = sanitize_agent_report(raw);
+        assert!(!cleaned.contains("TOOL_CALL"));
+        assert!(!cleaned.contains("WARNING"));
+        assert!(!cleaned.contains("empty_final_reply"));
+        assert!(cleaned.contains("## Resumen"));
+        assert!(cleaned.contains("Se agregó el test unitario."));
+        assert!(cleaned.contains("No pude generar una respuesta final válida."));
+    }
+
+    #[test]
+    fn task_requests_merge_detects_spanish_and_english_merge_intents() {
+        assert!(task_requests_merge("abrí el PR y mergealo a main"));
+        assert!(task_requests_merge("open PR and merge into main"));
+        assert!(task_requests_merge("publicá el PR y fusionalo"));
+        assert!(!task_requests_merge("agregá un test unitario en bridge.rs"));
+    }
 }

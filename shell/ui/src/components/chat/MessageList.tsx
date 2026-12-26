@@ -7,7 +7,14 @@ import { Message } from '../../store/useAegisStore';
 import { useTranslation } from '../../i18n';
 import { AssistantAvatar } from '../AssistantAvatar';
 import { extractVideoCardsFromMessage } from '../../utils/videoCards';
+import {
+    extractFollowupsFromMessage,
+    extractProjectOptionsFromMessage,
+} from '../../utils/chatCards';
 import { ProactiveTray } from '../proactive/ProactiveTray';
+import { MissionControlCard } from './MissionControlCard';
+import { ProjectOptionsCard } from './ProjectOptionsCard';
+import { FollowupChips } from './FollowupChips';
 import { cn } from './chatUtils';
 
 const ChatVideoResultCard = lazy(() =>
@@ -141,17 +148,43 @@ const MessageItem: React.FC<{
     avatarId?: string;
     customAvatarUrl?: string;
     skipInitialAnim?: boolean;
+    onSelectSuggestion: (suggestion: string) => void;
     onOpenVideoStudio?: (projectId: string) => void;
-}> = ({ message, tenantId, sessionKey, agentName, avatarId, customAvatarUrl, skipInitialAnim, onOpenVideoStudio }) => {
+}> = ({
+    message,
+    tenantId,
+    sessionKey,
+    agentName,
+    avatarId,
+    customAvatarUrl,
+    skipInitialAnim,
+    onSelectSuggestion,
+    onOpenVideoStudio,
+}) => {
     const isAssistant = message.role === 'assistant';
     const isUser = message.role === 'user';
     const isSystem = message.role === 'system';
     const rawContent = typeof message.content === 'string' ? message.content : String(message.content ?? '');
-    const { cleanContent, videoProjectIds } =
-        message.type === 'thought'
-            ? { cleanContent: rawContent, videoProjectIds: [] as string[] }
-            : extractVideoCardsFromMessage(rawContent, isAssistant);
-    const isWideMessage = cleanContent.length > 280 || videoProjectIds.length > 0;
+    const isThought = message.type === 'thought';
+    const videoExtracted = isThought
+        ? { cleanContent: rawContent, videoProjectIds: [] as string[] }
+        : extractVideoCardsFromMessage(rawContent, isAssistant);
+    const optionsExtracted =
+        isAssistant && !isThought
+            ? extractProjectOptionsFromMessage(videoExtracted.cleanContent)
+            : { cleanContent: videoExtracted.cleanContent, optionsData: null };
+    const followupsExtracted =
+        isAssistant && !isThought
+            ? extractFollowupsFromMessage(optionsExtracted.cleanContent)
+            : { cleanContent: optionsExtracted.cleanContent, followups: [] };
+    const cleanContent = followupsExtracted.cleanContent;
+    const videoProjectIds = videoExtracted.videoProjectIds;
+    const hasMissionCard = Boolean(message.missionProgress);
+    const hasRichCard =
+        hasMissionCard ||
+        videoProjectIds.length > 0 ||
+        Boolean(optionsExtracted.optionsData);
+    const isWideMessage = cleanContent.length > 280 || hasRichCard;
 
     return (
         <motion.div
@@ -167,6 +200,7 @@ const MessageItem: React.FC<{
             <div className={cn(
                 "min-w-0 flex flex-col gap-1.5",
                 isWideMessage ? "max-w-[95%] sm:max-w-[90%]" : "max-w-[85%]",
+                hasMissionCard && "w-full",
                 isUser ? "items-end" : "items-start"
             )}>
                 <div className="flex items-center gap-2 px-1">
@@ -174,6 +208,9 @@ const MessageItem: React.FC<{
                     {isAssistant && <span className="text-[10px] font-mono text-aegis-cyan/80 font-bold uppercase">{agentName || "Aegis"}</span>}
                     {isSystem && <span className="text-[10px] font-mono text-aegis-purple/60 uppercase">System log</span>}
                 </div>
+                {message.missionProgress ? (
+                    <MissionControlCard progress={message.missionProgress} />
+                ) : (
                 <div className={cn(
                     "max-w-full rounded-2xl px-4 py-3 text-sm transition-all shadow-lg",
                     isUser && "bg-aegis-cyan/10 border border-aegis-cyan/20 text-white rounded-tr-none",
@@ -199,8 +236,16 @@ const MessageItem: React.FC<{
                         )}
                         {message.type === 'thought' ? (
                             <p>{cleanContent}</p>
-                        ) : (
+                        ) : cleanContent ? (
                             <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>{cleanContent}</ReactMarkdown>
+                        ) : null}
+                        {optionsExtracted.optionsData && (
+                            <ProjectOptionsCard
+                                data={optionsExtracted.optionsData}
+                                tenantId={tenantId}
+                                sessionKey={sessionKey}
+                                onSelectSuggestion={onSelectSuggestion}
+                            />
                         )}
                         {videoProjectIds.map((pid) => (
                             <Suspense key={pid} fallback={null}>
@@ -214,6 +259,13 @@ const MessageItem: React.FC<{
                         ))}
                     </div>
                 </div>
+                )}
+                {followupsExtracted.followups.length > 0 && (
+                    <FollowupChips
+                        chips={followupsExtracted.followups}
+                        onSelectSuggestion={onSelectSuggestion}
+                    />
+                )}
                 <span className="text-[9px] font-mono text-white/10 px-1 mt-0.5">
                     {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                 </span>
@@ -397,6 +449,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                                         avatarId={avatarId}
                                         customAvatarUrl={customAvatarUrl}
                                         skipInitialAnim={safeId.startsWith('hist-')}
+                                        onSelectSuggestion={onSelectSuggestion}
                                         onOpenVideoStudio={(pid) => {
                                             onOpenVideoStudio(pid);
                                         }}

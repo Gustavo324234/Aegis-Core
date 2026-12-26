@@ -9,6 +9,7 @@ import { ResolvedByAegisList } from './ResolvedByAegisList';
 import { AmbientRadarList } from './AmbientRadarList';
 import type { RadarActionItem, RadarResponse } from './radarTypes';
 import { ProactiveActionCard } from './ProactiveActionCard';
+import { NightShiftCard } from './NightShiftCard';
 
 interface RadarPanelProps {
     compact?: boolean;
@@ -259,6 +260,8 @@ export const RadarPanel: React.FC<RadarPanelProps> = ({ compact = false }) => {
 
                     {showSections && (
                         <>
+                            <NightShiftCard />
+
                             <section className="space-y-2">
                                 <h4 className="text-[11px] font-mono uppercase tracking-wider text-white/70">
                                     {t('radar_section_action_required')}
