@@ -865,6 +865,55 @@ pub(crate) async fn run_server_with_shutdown(
     })
     .start_with_shutdown(shutdown_tx.subscribe());
 
+    // Self-healing PR CI poller: watches open managed PRs every 60s and dispatches
+    // repair missions to ProjectSupervisor when GitHub Actions checks fail.
+    {
+        let pr_live_sessions = Arc::clone(&live_sessions);
+        let pr_ws_events = Arc::clone(&workspace_events);
+        let pr_orch = Arc::clone(&agent_orchestrator);
+        let mut pr_shutdown = shutdown_tx.subscribe();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+                    _ = pr_shutdown.changed() => {
+                        if *pr_shutdown.borrow() {
+                            break;
+                        }
+                    }
+                }
+                let tenants: Vec<(String, String)> = {
+                    let guard = pr_live_sessions.read().await;
+                    guard.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+                };
+                for (tenant_id, session_key) in tenants {
+                    if session_key.trim().is_empty() || session_key == "default" {
+                        continue;
+                    }
+                    let settings = ank_core::enclave::TenantDB::open(&tenant_id, &session_key)
+                        .and_then(|db| ank_core::workspace::config::WorkspaceConfig::load_all(&db))
+                        .ok();
+                    let Some(settings) = settings else { continue };
+                    let Ok(bridge) = ank_core::git::bridge::GitHubBridge::new(&settings) else {
+                        continue;
+                    };
+                    let manager = ank_core::pr_manager::PrManager::new(
+                        Arc::new(bridge),
+                        (*pr_ws_events).clone(),
+                    )
+                    .with_orchestrator(Arc::clone(&pr_orch));
+                    if let Ok(prs) = manager.list_active(&tenant_id, &session_key) {
+                        for pr in prs {
+                            let _ = manager
+                                .evaluate_pr_public(&tenant_id, &session_key, &pr)
+                                .await;
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     let state = AppState {
         scheduler_tx: scheduler_tx.clone(),
         event_broker: Arc::clone(&event_broker),

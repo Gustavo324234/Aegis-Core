@@ -1,6 +1,7 @@
 pub mod anticipatory;
 pub mod cascade;
 pub mod lookahead;
+pub mod night_shift;
 pub mod sensors;
 
 use chrono::{DateTime, Timelike, Utc};
@@ -518,6 +519,24 @@ impl ChronosDaemon {
                         {
                             info!(tenant = %tenant_id, saved, "Chronos nocturnal consolidation persisted facts");
                         }
+                    }
+                    if let Some(orch) = rt.hal.agent_orchestrator.read().await.clone() {
+                        let _ = night_shift::run_night_shift_for_tenant(
+                            &tenant_id,
+                            &session_key,
+                            &orch,
+                            Some(&rt.outbox_router),
+                            false,
+                        )
+                        .await;
+                    }
+                    if let Some(ws_root) =
+                        night_shift::resolve_project_root_for_tenant(&tenant_id, &session_key)
+                    {
+                        let prewarm_root = ws_root.clone();
+                        tokio::spawn(async move {
+                            let _ = night_shift::maybe_prewarm_worktree(&prewarm_root).await;
+                        });
                     }
                 }
                 return Ok(());

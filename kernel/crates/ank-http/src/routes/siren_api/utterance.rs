@@ -135,26 +135,40 @@ pub(super) async fn process_utterance(
         (None, 1.0, DEFAULT_THRESHOLD)
     };
 
-    // Step 2: Zero-config Groq Whisper Turbo (from VoiceProfile or KeyPool) with Whisper Local fallback.
-    let keypool_groq_key = {
+    // Step 2: Zero-config Groq Whisper Turbo (with multi-key rotation & 429 cooldown) + Whisper Local fallback.
+    let keypool_groq_keys = {
         let router = state.router.read().await;
         router
             .key_pool_ref()
-            .get_any_key_for_provider("groq", &auth.tenant_id)
+            .get_all_keys_for_provider("groq", &auth.tenant_id)
             .await
     };
 
-    let (transcript, stt_engine) = state
+    let (transcript, stt_engine) = match state
         .siren_router
-        .transcribe_with_fallback(
+        .transcribe_with_fallback_keys(
             &auth.tenant_id,
             pcm_16k,
             encoded_audio,
-            keypool_groq_key,
+            keypool_groq_keys,
             req.lang.as_deref(),
         )
         .await
-        .map_err(|e| AegisHttpError::BadRequest(e.to_string()))?;
+    {
+        Ok(res) => res,
+        Err(e) if e.to_string().contains("STT_RATE_LIMITED") => {
+            return Ok(Json(json!({
+                "accepted": false,
+                "reason": "stt_rate_limited",
+                "retry_after_secs": 300,
+                "wake_only": false,
+                "command": "",
+                "transcript": "",
+                "agent_name": agent_name,
+            })));
+        }
+        Err(e) => return Err(AegisHttpError::BadRequest(e.to_string())),
+    };
 
     if transcript.trim().is_empty() {
         return Ok(Json(json!({

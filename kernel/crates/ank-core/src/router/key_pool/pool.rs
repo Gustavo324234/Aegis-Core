@@ -241,6 +241,41 @@ impl KeyPool {
             .map(|k| k.api_key.clone())
     }
 
+    /// Returns all distinct available API keys for a provider in priority order
+    /// (tenant free, global free, tenant paid, global paid) for rotation/fallback
+    /// on endpoints like Groq Whisper STT.
+    pub async fn get_all_keys_for_provider(&self, provider: &str, tenant_id: &str) -> Vec<String> {
+        let target = crate::router::normalize_provider_id(provider);
+        let tenant_keys = self.tenant_keys.read().await;
+        let global_keys = self.global_keys.read().await;
+
+        let matches = |k: &&ApiKeyEntry| -> bool {
+            crate::router::normalize_provider_id(&k.provider) == target
+                && k.is_available()
+                && !k.api_key.trim().is_empty()
+        };
+
+        let tenant = tenant_keys
+            .get(tenant_id)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[]);
+
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for key in tenant
+            .iter()
+            .filter(|k| k.is_free_tier && matches(k))
+            .chain(global_keys.iter().filter(|k| k.is_free_tier && matches(k)))
+            .chain(tenant.iter().filter(|k| !k.is_free_tier && matches(k)))
+            .chain(global_keys.iter().filter(|k| !k.is_free_tier && matches(k)))
+        {
+            if seen.insert(key.api_key.clone()) {
+                out.push(key.api_key.clone());
+            }
+        }
+        out
+    }
+
     async fn next_rr_index(&self, provider: &str) -> usize {
         let mut map = self.rr_index.write().await;
         let counter = map

@@ -37,4 +37,16 @@ export type AgentEventPayload =
       type: 'reported';
       agent_id: string;
       summary: string;
+    }
+  | {
+      type: 'mission_progress';
+      agent_id: string;
+      project_id: string;
+      stage: string;
+      title: string;
+      detail: string;
+      worker_engine?: string | null;
+      attempt: number;
+      max_attempts: number;
+      pr_url?: string | null;
     };

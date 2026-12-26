@@ -81,11 +81,24 @@ pub struct ManagedPr {
 pub struct PrManager {
     git: Arc<GitHubBridge>,
     ws_tx: broadcast::Sender<WorkspaceWsEvent>,
+    orchestrator: Option<Arc<crate::agents::orchestrator::AgentOrchestrator>>,
 }
 
 impl PrManager {
     pub fn new(git: Arc<GitHubBridge>, ws_tx: broadcast::Sender<WorkspaceWsEvent>) -> Self {
-        Self { git, ws_tx }
+        Self {
+            git,
+            ws_tx,
+            orchestrator: None,
+        }
+    }
+
+    pub fn with_orchestrator(
+        mut self,
+        orchestrator: Arc<crate::agents::orchestrator::AgentOrchestrator>,
+    ) -> Self {
+        self.orchestrator = Some(orchestrator);
+        self
     }
 
     // ── DB helpers ────────────────────────────────────────────────────────
@@ -295,6 +308,15 @@ impl PrManager {
         }
     }
 
+    pub async fn evaluate_pr_public(
+        &self,
+        tenant_id: &str,
+        session_key_hash: &str,
+        pr: &ManagedPr,
+    ) -> anyhow::Result<()> {
+        self.evaluate_pr(tenant_id, session_key_hash, pr).await
+    }
+
     async fn evaluate_pr(
         &self,
         tenant_id: &str,
@@ -467,12 +489,62 @@ impl PrManager {
             rusqlite::params![pr.pr_number as i64],
         )?;
 
-        info!(
-            pr = pr.pr_number,
-            attempt = attempt,
-            diff_len = diff_truncated.len(),
-            "Auto-fix CI triggered (enqueue to scheduler in production)"
-        );
+        if let Some(ref orch) = self.orchestrator {
+            let scope = format!(
+                "Fix failing GitHub Actions CI checks on PR #{} (branch `{}`).\n\
+                 Title: {}\n\n\
+                 [FAILED CI LOGS]\n{}\n\n\
+                 [DIFF EXCERPT]\n{}\n\n\
+                 Verify locally, commit with `Co-Authored-By: Aegis OS <aegisos@orioncrea.com>`, and push to `{}`.",
+                pr.pr_number,
+                pr.branch,
+                pr.title,
+                ci_error.chars().take(2500).collect::<String>(),
+                diff_truncated,
+                pr.branch
+            );
+            match orch
+                .create_project(
+                    format!("ci-fix-pr-{}", pr.pr_number),
+                    scope.clone(),
+                    Some(crate::pcb::TaskType::Code),
+                    Some(tenant_id.to_string()),
+                )
+                .await
+            {
+                Ok(agent_id) => {
+                    {
+                        let mut tree = orch.tree.write().await;
+                        if let Some(node) = tree.get_mut(&agent_id) {
+                            node.session_key = Some(session_key_hash.to_string());
+                        }
+                    }
+                    if let Err(e) = orch.dispatch(agent_id, scope, vec![]).await {
+                        warn!(pr = pr.pr_number, "CI auto-fix dispatch failed: {e}");
+                    } else {
+                        info!(
+                            pr = pr.pr_number,
+                            attempt = attempt,
+                            agent = %agent_id,
+                            "Auto-fix CI dispatched to ProjectSupervisor"
+                        );
+                    }
+                }
+                Err(e) => {
+                    warn!(
+                        pr = pr.pr_number,
+                        "CI auto-fix failed to create supervisor: {e}"
+                    );
+                }
+            }
+        } else {
+            info!(
+                pr = pr.pr_number,
+                attempt = attempt,
+                diff_len = diff_truncated.len(),
+                "Auto-fix CI triggered (no orchestrator attached)"
+            );
+        }
 
         Ok(())
     }

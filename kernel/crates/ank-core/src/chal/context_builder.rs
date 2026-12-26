@@ -281,10 +281,27 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         push_unique("get_project_ledger");
         push_unique("send_to_antigravity");
         push_unique("manage_workspace");
+        push_unique("scout_project");
     }
-    let workspace_kws = ["carpeta", "directorio", "workspace", "trabajemos", "ruta"];
+    let workspace_kws = [
+        "carpeta",
+        "directorio",
+        "workspace",
+        "trabajemos",
+        "ruta",
+        "backlog",
+        "noche",
+        "nocturn",
+        "playbook",
+        "opciones",
+        "qué hacemos",
+        "que hacemos",
+        "mejorar",
+        "veamos",
+    ];
     if has_any(&recent_window, &workspace_kws) {
         push_unique("manage_workspace");
+        push_unique("scout_project");
     }
     // 5.1 CORE-436: Read-only GitHub repository inspection
     let github_kws = [
