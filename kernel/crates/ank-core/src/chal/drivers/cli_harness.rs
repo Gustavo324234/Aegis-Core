@@ -793,6 +793,7 @@ impl InferenceDriver for CliHarnessDriver {
                 }
             }
         }
+        cmd.env("GEMINI_CLI_TRUST_WORKSPACE", "true");
         cmd.args(self.spec.effective_args())
             .arg(prompt)
             .stdin(Stdio::null())

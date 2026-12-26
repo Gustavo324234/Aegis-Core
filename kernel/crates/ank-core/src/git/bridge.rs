@@ -625,11 +625,60 @@ pub enum CiState {
     Cancelled,
 }
 
-/// RAII handle for an isolated temporary Git worktree so parallel code agents
-/// can edit the same repository on separate branches without colliding or
-/// leaving dirty files in the user's primary working tree.
+fn active_worktree_slots() -> &'static std::sync::Mutex<std::collections::HashSet<(String, usize)>>
+{
+    static SLOTS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashSet<(String, usize)>>,
+    > = std::sync::OnceLock::new();
+    SLOTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+fn repo_worktree_slug(repo_root: &Path) -> String {
+    let raw = repo_root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("repo");
+    let slug: String = raw
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if slug.is_empty() {
+        "repo".to_string()
+    } else {
+        slug
+    }
+}
+
+fn acquire_worktree_slot(repo_slug: &str) -> usize {
+    let Ok(mut guard) = active_worktree_slots().lock() else {
+        return 0;
+    };
+    let mut slot = 0usize;
+    while !guard.insert((repo_slug.to_string(), slot)) {
+        slot += 1;
+    }
+    slot
+}
+
+fn release_worktree_slot(repo_slug: &str, slot: usize) {
+    if let Ok(mut guard) = active_worktree_slots().lock() {
+        guard.remove(&(repo_slug.to_string(), slot));
+    }
+}
+
+/// RAII handle for a reusable isolated Git worktree slot (`slot-0`, `slot-1`, ...)
+/// so parallel code agents never collide in the user's primary working tree while
+/// keeping Cargo's source-path fingerprints warm across runs.
 pub struct WorktreeGuard {
-    repo_root: PathBuf,
+    repo_slug: String,
+    slot: usize,
     worktree_path: PathBuf,
     branch: String,
 }
@@ -643,9 +692,9 @@ impl WorktreeGuard {
         &self.branch
     }
 
-    /// Creates a new isolated worktree branched from `origin/<base>` (falling
-    /// back to `HEAD` if `origin/<base>` is unavailable). Refuses protected
-    /// branch names (`main`/`master`).
+    /// Acquires a fixed per-repo worktree slot branched from `origin/<base>`
+    /// (falling back to `HEAD` if `origin/<base>` is unavailable). Refuses
+    /// protected branch names (`main`/`master`).
     pub async fn create(repo_root: &Path, branch: &str, base: &str) -> anyhow::Result<Self> {
         if GitHubBridge::is_protected_branch(branch) {
             anyhow::bail!(
@@ -653,59 +702,132 @@ impl WorktreeGuard {
                 branch
             );
         }
-        let sanitized: String = branch
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '-'
-                }
-            })
-            .collect();
-        let base_dir = std::env::temp_dir().join("aegis-worktrees");
+        let repo_slug = repo_worktree_slug(repo_root);
+        let slot = acquire_worktree_slot(&repo_slug);
+        match Self::prepare_slot(repo_root, &repo_slug, slot, branch, base).await {
+            Ok(worktree_path) => Ok(Self {
+                repo_slug,
+                slot,
+                worktree_path,
+                branch: branch.to_string(),
+            }),
+            Err(e) => {
+                release_worktree_slot(&repo_slug, slot);
+                Err(e)
+            }
+        }
+    }
+
+    async fn prepare_slot(
+        repo_root: &Path,
+        repo_slug: &str,
+        slot: usize,
+        branch: &str,
+        base: &str,
+    ) -> anyhow::Result<PathBuf> {
+        let base_dir = std::env::temp_dir().join("aegis-worktrees").join(repo_slug);
         let _ = std::fs::create_dir_all(&base_dir);
-        let worktree_path = base_dir.join(sanitized);
+        let worktree_path = base_dir.join(format!("slot-{slot}"));
+        let wt_str = worktree_path.to_string_lossy().to_string();
+
+        // Best-effort refresh of origin/<base> so new tasks start up-to-date.
+        let _ = tokio::process::Command::new("git")
+            .args(["fetch", "origin", base])
+            .current_dir(repo_root)
+            .output()
+            .await;
+
+        let origin_ref = format!("origin/{base}");
+        let origin_exists = tokio::process::Command::new("git")
+            .args(["rev-parse", "--verify", &origin_ref])
+            .current_dir(repo_root)
+            .output()
+            .await
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        let start_ref = if origin_exists {
+            origin_ref.as_str()
+        } else {
+            "HEAD"
+        };
+
+        // Fast path: reuse existing warm slot directory without deleting it.
+        if worktree_path.join(".git").exists() {
+            let reset_ok = tokio::process::Command::new("git")
+                .args(["reset", "--hard"])
+                .current_dir(&worktree_path)
+                .status()
+                .await
+                .map(|s| s.success())
+                .unwrap_or(false);
+            let clean_ok = reset_ok
+                && tokio::process::Command::new("git")
+                    .args(["clean", "-fd"])
+                    .current_dir(&worktree_path)
+                    .status()
+                    .await
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+            let checkout_ok = clean_ok
+                && tokio::process::Command::new("git")
+                    .args(["checkout", "-B", branch, start_ref])
+                    .current_dir(&worktree_path)
+                    .status()
+                    .await
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+            if checkout_ok {
+                return Ok(worktree_path);
+            }
+
+            // Corrupted slot fallback: remove and recreate below.
+            let _ = tokio::process::Command::new("git")
+                .args(["worktree", "remove", "--force", &wt_str])
+                .current_dir(repo_root)
+                .output()
+                .await;
+        }
+
         if worktree_path.exists() {
             let _ = std::fs::remove_dir_all(&worktree_path);
         }
+        let _ = tokio::process::Command::new("git")
+            .args(["worktree", "prune"])
+            .current_dir(repo_root)
+            .output()
+            .await;
 
-        let wt_str = worktree_path.to_string_lossy().to_string();
-        let origin_ref = format!("origin/{base}");
-        let primary = tokio::process::Command::new("git")
-            .args(["worktree", "add", "-b", branch, &wt_str, &origin_ref])
+        let created = tokio::process::Command::new("git")
+            .args(["worktree", "add", "-B", branch, &wt_str, start_ref])
             .current_dir(repo_root)
             .output()
             .await?;
-
-        if !primary.status.success() {
-            let fallback = tokio::process::Command::new("git")
-                .args(["worktree", "add", "-b", branch, &wt_str, "HEAD"])
-                .current_dir(repo_root)
-                .output()
-                .await?;
-            if !fallback.status.success() {
-                let err = String::from_utf8_lossy(&fallback.stderr);
-                anyhow::bail!("git worktree add failed: {}", err.trim());
-            }
+        if !created.status.success() {
+            let err = String::from_utf8_lossy(&created.stderr);
+            anyhow::bail!("git worktree add failed: {}", err.trim());
         }
 
-        Ok(Self {
-            repo_root: repo_root.to_path_buf(),
-            worktree_path,
-            branch: branch.to_string(),
-        })
+        Ok(worktree_path)
     }
 }
 
 impl Drop for WorktreeGuard {
     fn drop(&mut self) {
-        let wt_str = self.worktree_path.to_string_lossy().to_string();
+        // Keep the warm slot directory on disk so Cargo's source-path cache stays hot;
+        // reset to a clean detached HEAD so the feature branch is unlocked.
         let _ = std::process::Command::new("git")
-            .args(["worktree", "remove", "--force", &wt_str])
-            .current_dir(&self.repo_root)
+            .args(["reset", "--hard"])
+            .current_dir(&self.worktree_path)
             .output();
-        let _ = std::fs::remove_dir_all(&self.worktree_path);
+        let _ = std::process::Command::new("git")
+            .args(["clean", "-fd"])
+            .current_dir(&self.worktree_path)
+            .output();
+        let _ = std::process::Command::new("git")
+            .args(["checkout", "--detach", "HEAD"])
+            .current_dir(&self.worktree_path)
+            .output();
+        release_worktree_slot(&self.repo_slug, self.slot);
     }
 }
 
@@ -768,5 +890,19 @@ mod tests {
             !query.contains('#'),
             "raw '#' in query string would truncate body in browser"
         );
+    }
+
+    #[test]
+    fn worktree_slot_pool_reuses_released_slot_zero() {
+        let slug = "unit-test-worktree-slot-pool";
+        let s0 = acquire_worktree_slot(slug);
+        let s1 = acquire_worktree_slot(slug);
+        assert_eq!(s0, 0);
+        assert_eq!(s1, 1);
+        release_worktree_slot(slug, s0);
+        let reused = acquire_worktree_slot(slug);
+        assert_eq!(reused, 0);
+        release_worktree_slot(slug, reused);
+        release_worktree_slot(slug, s1);
     }
 }
