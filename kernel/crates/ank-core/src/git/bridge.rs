@@ -553,6 +553,9 @@ mod tests {
             "feat/agent-coding-pr-workflow"
         ));
         assert!(!GitHubBridge::is_protected_branch("aegis/fix-clippy-123"));
+        assert!(!GitHubBridge::is_protected_branch("fix/demo"));
+        assert!(!GitHubBridge::is_protected_branch("docs/readme"));
+        assert!(GitHubBridge::is_protected_branch(" MAIN "));
     }
 
     #[test]
