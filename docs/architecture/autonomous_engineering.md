@@ -22,6 +22,7 @@ Layer 3: 24/7 Governance & Healing (`chronos/night_shift.rs` & `PrManager`)
 
 ### Layer 1 — Proactive `ProjectScout` (`workspace/scout.rs`)
 - Observes connected repositories in read-only mode to surface actionable engineering proposals without blocking the user conversation.
+- **Deterministic pre-flight scan & zero-config binding:** On open project-discovery turns (detected via `ProjectScout::is_proactive_discovery_prompt`), CHAL runs `ProjectScout::scan` before the first LLM call, auto-binds `project_root` / `github_repo` if a local directory path appears in the prompt (`ProjectScout::extract_local_dir_from_prompt`), injects the fresh disk findings into the turn context, and queues `[AEGIS_PROJECT_OPTIONS:...]` / `[AEGIS_FOLLOWUPS:...]` UI markers deterministically so clickable cards render even if a fallback model skips tool calls.
 - Feeds candidate items into `ProjectLedger.backlog` with `source: BacklogSource::ProjectScout` and `approved_by_user: false`.
 - Keeps autonomous discovery separate from user-requested work so overnight execution policies can govern them differently.
 
@@ -31,15 +32,21 @@ Layer 3: 24/7 Governance & Healing (`chronos/night_shift.rs` & `PrManager`)
 1. **Planning (`build_engineering_plan`)** — Builds an `EngineeringPlan` containing a concise summary, `WorkSlice` targets (goal, `owned_files`, instructions), `verification_commands`, `branch_slug`, and `pr_title`, incorporating up to the 15 most recent `playbook_rules` from `ProjectLedger`.
 2. **Isolated Worktree Acquisition (`WorktreeGuard`)** — Checks out a branch (`aegis/<slug>-<short_id>` or an existing `target_branch_override`) inside a reusable fixed worktree slot (`slot-0`, `slot-1`, ...), leaving the user's primary working tree untouched.
 3. **Execute → Verify → Cross-Model Adversarial Review (up to `MAX_PIPELINE_ATTEMPTS = 3`)**:
-   - **Worker Execution:** Dispatches the slice to the highest-priority enabled CLI harness (`ordered_enabled_harnesses_for_task(TaskType::Code)`) with a `600s` timeout (`CLI_CODE_TIMEOUT_SECS`), falling back to `AntigravityRunner` if enabled. On attempt 3, harness order rotates (`rotate_left(1)`) so a different engine attempts the repair (**arena escalation**).
+   - **Worker Execution (3-tier cascade):** Dispatches the slice to the highest-priority enabled CLI harness (`ordered_enabled_harnesses_for_task(TaskType::Code)`) with a `600s` timeout (`CLI_CODE_TIMEOUT_SECS`), falling back to `AntigravityRunner` if enabled, and finally to a **headless native kernel ReAct worker** (`CognitiveHAL::execute_agent_loop` isolated to the worktree via `AgentWorkspaceOverrideGuard` in `chal/tools/mod.rs`, `420s` timeout) so 24/7 Docker/VPS deployments operate without interactive CLI logins. On attempt 3, harness order rotates (`rotate_left(1)`) so a different engine attempts the repair (**arena escalation**).
    - **Deterministic Verification Gate:** Runs resolved build/lint/test commands (`VERIFY_CMD_TIMEOUT_SECS = 420`). Failures are distilled into repair feedback and candidate playbook lessons.
    - **Cross-Model Adversarial Reviewer:** Runs `run_cross_model_review` using an independent model against the generated diff (capped at `16,000` chars) and returns a `ReviewVerdict` (`approved`, `critical_issues`, optional `playbook_lesson`).
    - When both verification and review pass after a retry (`attempt >= 2`), distilled lessons are persisted into `ProjectLedger.playbook_rules` so future runs avoid repeating the same mistake.
 4. **Publish & Safe Auto-Merge** — Commits, pushes, opens or updates the Pull Request, and applies the Safe Hybrid Merge Policy (Section 4).
 
-### Layer 3 — 24/7 `ChronosDaemon` Night Shift & `PrManager` CI Self-Healing
-- **`chronos/night_shift.rs`** schedules background engineering missions when the user is idle and inside the configured local time window (`NightShiftConfig`).
+### Layer 3 — 24/7 `ChronosDaemon` Night Shift, Headless AutoDev & `PrManager` CI Self-Healing
+- **`chronos/night_shift.rs` & `chronos/mod.rs`** schedule background engineering missions during the configured local night window (`01:00–07:00`) or continuously 24/7 (`continuous_24_7: true` / `AEGIS_AUTODEV_ENABLED=true`) on a decoupled 3-minute `run_server_tick` cadence that runs even when no chat messages arrive.
+- **Verification Staging Branch (`aegis/autodev`):** When `push_to_verification_branch` is active (or `[AEGIS_VERIFY_BRANCH:<branch>]` is present), verified and cross-reviewed commits are pushed to `origin/aegis/autodev` (never directly to `main`/`master`) with a 1-click GitHub `/compare/main...aegis/autodev?expand=1` review URL.
+- **Turnkey VPS Deployment Kit:** `installer/Dockerfile.autodev`, `installer/docker-compose.autodev.yml`, and `installer/deploy-autodev-vps.sh` package `ank-server` with Rust, Node, `git`, `gh`, and `sccache` for unattended 24/7 execution (`AEGIS_AUTODEV_ENABLED`, `AEGIS_AUTODEV_BRANCH`, `AEGIS_AUTODEV_REPO_PATH`).
 - **`PrManager`** monitors check runs on agent-opened Pull Requests, detects CI failures, re-enters the engineering pipeline on the existing branch (`target_branch_override`), pushes a repair commit, and produces a `MorningBriefing` summarizing completed tasks, open PRs, blocked items, and new proposals.
+
+### `Aegis Dev & Contributor Studio` (`aegis.domain.dev`)
+- **`router/module_runtime/dev.rs` & `kernel/modules/aegis-dev/module.json`:** Enriches `dev_get_overview` with auto-registered repo metadata, live `ProjectScout` options, `playbook_rules`, `autodev_config`, `morning_briefings`, and the `compare/main...aegis/autodev` URL.
+- **`dev_sync_scout_issues`:** Scans the active repo and creates structured Kanban tasks labeled `good_first_issue` (`effort == "S"`) or `medium` with verification commands so maintainers can copy GitHub Issue Markdown in 1 click or dispatch them directly to `aegis/autodev`.
 
 ---
 
@@ -64,7 +71,7 @@ Because LLM tool calls fail in predictable ways, Aegis enforces deterministic, z
 |---|---|---|
 | `backlog: Vec<BacklogTask>` | `100` (`MAX_BACKLOG_TASKS`) | Structured tasks with `priority` (`critical`, `high`, `medium`, `low`), `status` (`proposed`, `queued_for_night`, `in_progress`, `completed`, `blocked`, `needs_human_review`), `source` (`user_requested`, `project_scout`, `nightly_auditor`, `ci_auto_fix`), `approved_by_user`, `owned_files`, `done_check`, `attempts`, `pr_url`, and `last_error`. |
 | `playbook_rules: Vec<PlaybookRule>` | `40` (`MAX_PLAYBOOK_RULES`) | Repository-specific rules learned from verification failures and adversarial review verdicts. The latest 15 rules are injected into worker prompts as `[PROJECT PLAYBOOK — DO NOT VIOLATE]`. |
-| `night_shift_config: NightShiftConfig` | — | Per-project overnight governance defaults: `enabled: true`, `start_hour_local: 1`, `end_hour_local: 7`, `max_missions_per_night: 3`, `idle_minutes_trigger: 30`, `auto_discover: true`. |
+| `night_shift_config: NightShiftConfig` | — | Per-project overnight & 24/7 AutoDev defaults: `enabled: true`, `start_hour_local: 1`, `end_hour_local: 7`, `max_missions_per_night: 3`, `idle_minutes_trigger: 30`, `auto_discover: true`, `continuous_24_7: false`, `cadence_minutes: 45`, `verification_branch: "aegis/autodev"`, `push_to_verification_branch: true`. |
 | `morning_briefings: Vec<MorningBriefing>` | `30` (`MAX_MORNING_BRIEFINGS`) | Daily summaries containing `completed_tasks`, `opened_prs`, `blocked_tasks`, `discovered_proposals`, and `delivered`. |
 
 ---
