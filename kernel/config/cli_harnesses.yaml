@@ -25,6 +25,8 @@
     - "login"
   args:
     - "run"
+    - "--auto"
+    - "--archived"
   enabled: false
   tasks:
     - code
@@ -39,9 +41,9 @@
   args:
     - "run"
   enabled: false
-  tasks:
-    - code
-    - planning
+  # Interactive TUI only (no headless run subcommand yet); leave tasks empty
+  # so the pool scheduler does not waste failover attempts on it.
+  tasks: []
 - id: codex
   display_name: OpenAI Codex CLI
   binary: codex
@@ -50,7 +52,9 @@
     - "login"
   args:
     - "exec"
-    - "--full-auto"
+    - "-s"
+    - "workspace-write"
+    - "--skip-git-repo-check"
   enabled: false
   tasks:
     - code

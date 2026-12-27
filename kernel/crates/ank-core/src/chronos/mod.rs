@@ -1,6 +1,7 @@
 pub mod anticipatory;
 pub mod cascade;
 pub mod lookahead;
+pub mod night_shift;
 pub mod sensors;
 
 use chrono::{DateTime, Timelike, Utc};
@@ -56,6 +57,7 @@ pub struct ChronosDaemon {
     anticipatory_wake: anticipatory::AnticipatoryWakeHandle,
     anticipatory_inflight: anticipatory::SingleFlight,
     last_anticipatory_sweep: Arc<RwLock<DateTime<Utc>>>,
+    last_autodev_tick: Arc<RwLock<DateTime<Utc>>>,
 }
 
 impl ChronosDaemon {
@@ -80,6 +82,7 @@ impl ChronosDaemon {
             anticipatory_wake: anticipatory::AnticipatoryWakeHandle::new(),
             anticipatory_inflight: anticipatory::SingleFlight::default(),
             last_anticipatory_sweep: Arc::new(RwLock::new(Utc::now() - chrono::Duration::hours(1))),
+            last_autodev_tick: Arc::new(RwLock::new(Utc::now() - chrono::Duration::minutes(10))),
         }
     }
 
@@ -403,6 +406,30 @@ impl ChronosDaemon {
             }
         }
 
+        // Autonomous 24/7 / Night Shift AutoDev tick (every 3 minutes, independent of chat activity).
+        let should_run_autodev = {
+            let last = self.last_autodev_tick.read().await;
+            Utc::now() - *last >= chrono::Duration::minutes(3)
+        };
+        if should_run_autodev {
+            {
+                let mut last = self.last_autodev_tick.write().await;
+                *last = Utc::now();
+            }
+            if let Some(orch) = rt.hal.agent_orchestrator.read().await.clone() {
+                for (tenant_id, session_key, _) in &tenants {
+                    let _ = night_shift::run_night_shift_for_tenant(
+                        tenant_id,
+                        session_key,
+                        &orch,
+                        Some(&rt.outbox_router),
+                        false,
+                    )
+                    .await;
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -518,6 +545,24 @@ impl ChronosDaemon {
                         {
                             info!(tenant = %tenant_id, saved, "Chronos nocturnal consolidation persisted facts");
                         }
+                    }
+                    if let Some(orch) = rt.hal.agent_orchestrator.read().await.clone() {
+                        let _ = night_shift::run_night_shift_for_tenant(
+                            &tenant_id,
+                            &session_key,
+                            &orch,
+                            Some(&rt.outbox_router),
+                            false,
+                        )
+                        .await;
+                    }
+                    if let Some(ws_root) =
+                        night_shift::resolve_project_root_for_tenant(&tenant_id, &session_key)
+                    {
+                        let prewarm_root = ws_root.clone();
+                        tokio::spawn(async move {
+                            let _ = night_shift::maybe_prewarm_worktree(&prewarm_root).await;
+                        });
                     }
                 }
                 return Ok(());

@@ -1,5 +1,60 @@
 use crate::enclave::TenantDB;
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// Walks upward from `start` through parent directories and returns the first
+/// directory that contains a `.git` entry (directory or worktree file).
+pub fn detect_git_repo_root(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .map(Path::to_path_buf)
+}
+
+/// Parses a GitHub `owner/repo` slug from an HTTPS or SSH remote URL.
+pub fn parse_github_remote_url(raw_url: &str) -> Option<String> {
+    let url = raw_url.trim();
+    let rest = url
+        .strip_prefix("https://github.com/")
+        .or_else(|| url.strip_prefix("http://github.com/"))
+        .or_else(|| url.strip_prefix("git@github.com:"))
+        .or_else(|| url.strip_prefix("ssh://git@github.com/"))?;
+    let rest = rest.trim_end_matches('/').trim_end_matches(".git");
+    let mut parts = rest.split('/').filter(|p| !p.is_empty());
+    let owner = parts.next()?.trim();
+    let repo = parts.next()?.trim();
+    if owner.is_empty() || repo.is_empty() {
+        None
+    } else {
+        Some(format!("{owner}/{repo}"))
+    }
+}
+
+/// Reads `<project_root>/.git/config` and extracts the GitHub `owner/repo`
+/// slug from `[remote "origin"]`.
+pub fn detect_github_repo_from_git_config(project_root: &Path) -> Option<String> {
+    let config_path = project_root.join(".git").join("config");
+    let content = std::fs::read_to_string(config_path).ok()?;
+    let mut in_origin = false;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_origin = trimmed.eq_ignore_ascii_case("[remote \"origin\"]");
+            continue;
+        }
+        if in_origin {
+            if let Some(rest) = trimmed.strip_prefix("url") {
+                let rest = rest.trim_start();
+                if let Some(raw_url) = rest.strip_prefix('=') {
+                    if let Some(slug) = parse_github_remote_url(raw_url) {
+                        return Some(slug);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
 
 /// Helpers de configuración del workspace. Todos los métodos son sincrónicos
 /// y operan sobre una TenantDB ya abierta.
@@ -30,11 +85,22 @@ impl WorkspaceConfig {
         let project_root = db
             .workspace_config_get("project_root")?
             .filter(|v| !v.trim().is_empty())
-            .or_else(|| env_non_empty("AEGIS_PROJECT_ROOT"));
+            .or_else(|| env_non_empty("AEGIS_PROJECT_ROOT"))
+            .or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|d| detect_git_repo_root(&d))
+                    .map(|p| p.to_string_lossy().to_string())
+            });
         let github_repo = db
             .workspace_config_get("github_repo")?
             .filter(|v| !v.trim().is_empty())
-            .or_else(|| env_non_empty("AEGIS_GITHUB_REPO"));
+            .or_else(|| env_non_empty("AEGIS_GITHUB_REPO"))
+            .or_else(|| {
+                project_root
+                    .as_deref()
+                    .and_then(|r| detect_github_repo_from_git_config(Path::new(r)))
+            });
         let orion_id_token = db.workspace_config_get("orion_id_token")?;
 
         let terminal_allowlist = db
@@ -133,4 +199,40 @@ pub enum MergeMode {
     Automatic,
     #[default]
     Manual,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_github_remote_url_handles_https_and_ssh() {
+        assert_eq!(
+            parse_github_remote_url("https://github.com/Gustavo324234/Aegis-Core.git"),
+            Some("Gustavo324234/Aegis-Core".to_string())
+        );
+        assert_eq!(
+            parse_github_remote_url("https://github.com/Gustavo324234/Aegis-Core/"),
+            Some("Gustavo324234/Aegis-Core".to_string())
+        );
+        assert_eq!(
+            parse_github_remote_url("git@github.com:Gustavo324234/Aegis-Core.git"),
+            Some("Gustavo324234/Aegis-Core".to_string())
+        );
+        assert_eq!(
+            parse_github_remote_url("ssh://git@github.com/Gustavo324234/Aegis-Core.git"),
+            Some("Gustavo324234/Aegis-Core".to_string())
+        );
+        assert_eq!(
+            parse_github_remote_url("https://gitlab.com/org/repo.git"),
+            None
+        );
+    }
+
+    #[test]
+    fn detect_git_repo_root_finds_current_workspace_repo() {
+        let cwd = std::env::current_dir().expect("cwd");
+        let root = detect_git_repo_root(&cwd).expect("git root must exist for repo tests");
+        assert!(root.join(".git").exists());
+    }
 }

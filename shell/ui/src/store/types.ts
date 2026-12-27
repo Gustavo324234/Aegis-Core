@@ -89,6 +89,19 @@ export interface ChatImageAttachment {
     previewUrl?: string;
 }
 
+export interface MissionProgressState {
+    agentId: string;
+    projectId: string;
+    stage: string;
+    title: string;
+    detail: string;
+    workerEngine?: string | null;
+    attempt: number;
+    maxAttempts: number;
+    prUrl?: string | null;
+    updatedAt: number;
+}
+
 export interface Message {
     id: string;
     role: 'user' | 'assistant' | 'system';
@@ -96,6 +109,7 @@ export interface Message {
     type: MessageType;
     timestamp: number;
     images?: ChatImageAttachment[];
+    missionProgress?: MissionProgressState;
 }
 
 export interface SystemMetrics {

@@ -56,15 +56,210 @@ fn dev_build_overview(state: &Value) -> Value {
     })
 }
 
+fn resolve_dev_project_root(
+    db: &TenantDB,
+    override_path: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    if let Some(raw) = override_path.map(str::trim).filter(|s| !s.is_empty()) {
+        let p = std::path::PathBuf::from(raw);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    if let Ok(env_root) = std::env::var("AEGIS_AUTODEV_REPO_PATH") {
+        let p = std::path::PathBuf::from(env_root.trim());
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    if let Ok(settings) = crate::workspace::config::WorkspaceConfig::load_all(db) {
+        if let Some(root) = settings.project_root.as_deref().map(str::trim) {
+            let p = std::path::PathBuf::from(root);
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+    }
+    std::env::current_dir()
+        .ok()
+        .and_then(|d| crate::workspace::config::detect_git_repo_root(&d))
+}
+
+fn dev_build_overview_enriched(
+    db: &TenantDB,
+    tenant_id: &str,
+    state: &mut Value,
+    override_path: Option<&str>,
+) -> Value {
+    let project_root = resolve_dev_project_root(db, override_path);
+
+    if let Some(ref root) = project_root {
+        let should_seed = state
+            .get("projects")
+            .and_then(Value::as_array)
+            .is_some_and(|arr| arr.is_empty());
+        if should_seed {
+            let repo_name = root
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Aegis-Core")
+                .to_string();
+            let now = now_iso();
+            let seeded = json!({
+                "id": new_short_id("proj"),
+                "name": repo_name,
+                "repo_path": root.to_string_lossy().to_string(),
+                "stack": "Rust + React + SQLCipher",
+                "description": "Repositorio activo detectado automáticamente por Aegis Dev Studio.",
+                "default_branch": "main",
+                "build_cmd": "cargo build -p ank-server",
+                "test_cmd": "cargo test -p ank-core --lib",
+                "status": "active",
+                "created_at": now,
+                "updated_at": now,
+            });
+            if let Some(arr) = state.get_mut("projects").and_then(Value::as_array_mut) {
+                arr.push(seeded);
+                let _ = write_state(db, "aegis.domain.dev", state);
+            }
+        }
+    }
+
+    let mut overview = dev_build_overview(state);
+    if let Some(ref root) = project_root {
+        let project_id = crate::chronos::night_shift::project_id_for_root(root);
+        let persistence = crate::agents::persistence::AgentPersistence::from_env();
+        let ledger = persistence
+            .load_or_create_ledger(tenant_id, &project_id, &project_id)
+            .unwrap_or_else(|_| {
+                crate::agents::project_ledger::ProjectLedger::new(
+                    project_id.clone(),
+                    project_id.clone(),
+                )
+            });
+        let report = crate::workspace::scout::ProjectScout::scan(root, Some(&ledger));
+        let branch = if ledger
+            .night_shift_config
+            .verification_branch
+            .trim()
+            .is_empty()
+        {
+            "aegis/autodev".to_string()
+        } else {
+            ledger.night_shift_config.verification_branch.clone()
+        };
+        let compare_url = report
+            .github_repo
+            .as_deref()
+            .map(|repo| format!("https://github.com/{repo}/compare/main...{branch}?expand=1"));
+        let briefings: Vec<Value> = ledger
+            .morning_briefings
+            .into_iter()
+            .rev()
+            .take(5)
+            .map(|b| json!(b))
+            .collect();
+
+        if let Some(obj) = overview.as_object_mut() {
+            obj.insert(
+                "live_scout".to_string(),
+                json!({
+                    "repo_name": report.repo_name,
+                    "project_root": report.project_root,
+                    "github_repo": report.github_repo,
+                    "current_branch": report.current_branch,
+                    "source_file_count": report.source_file_count,
+                    "test_file_count": report.test_file_count,
+                    "options": report.options,
+                }),
+            );
+            obj.insert("playbook_rules".to_string(), json!(ledger.playbook_rules));
+            obj.insert(
+                "autodev_config".to_string(),
+                json!(ledger.night_shift_config),
+            );
+            obj.insert("morning_briefings".to_string(), json!(briefings));
+            obj.insert("compare_url".to_string(), json!(compare_url));
+        }
+    }
+    overview
+}
+
 pub(super) fn execute_dev_tool(
     db: &TenantDB,
+    tenant_id: &str,
     tool_name: &str,
     args: &Value,
 ) -> Result<Value, String> {
     let mut state = read_state(db, "aegis.domain.dev", dev_default_state())?;
 
     match tool_name {
-        "dev_get_overview" => Ok(dev_build_overview(&state)),
+        "dev_get_overview" => Ok(dev_build_overview_enriched(db, tenant_id, &mut state, None)),
+        "dev_sync_scout_issues" => {
+            let override_path = args.get("repo_path").and_then(Value::as_str);
+            let root = resolve_dev_project_root(db, override_path).ok_or_else(|| {
+                "No se encontró un repositorio local activo para escanear.".to_string()
+            })?;
+            let project_id = crate::chronos::night_shift::project_id_for_root(&root);
+            let persistence = crate::agents::persistence::AgentPersistence::from_env();
+            let ledger = persistence
+                .load_or_create_ledger(tenant_id, &project_id, &project_id)
+                .ok();
+            let report = crate::workspace::scout::ProjectScout::scan(&root, ledger.as_ref());
+
+            let mut added_count = 0usize;
+            if let Some(tasks) = state.get_mut("tasks").and_then(Value::as_array_mut) {
+                for opt in &report.options {
+                    let exists = tasks.iter().any(|t| {
+                        t.get("title")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| s.eq_ignore_ascii_case(&opt.title))
+                    });
+                    if exists {
+                        continue;
+                    }
+                    let now = now_iso();
+                    let difficulty = if opt.effort.eq_ignore_ascii_case("S") {
+                        "good_first_issue"
+                    } else {
+                        "medium"
+                    };
+                    let priority = if opt.impact.eq_ignore_ascii_case("high") {
+                        "high"
+                    } else {
+                        "medium"
+                    };
+                    tasks.insert(
+                        0,
+                        json!({
+                            "id": new_short_id("tsk"),
+                            "project_id": project_id,
+                            "title": opt.title,
+                            "kind": opt.category,
+                            "priority": priority,
+                            "status": "backlog",
+                            "difficulty": difficulty,
+                            "file_refs": "",
+                            "notes": opt.rationale,
+                            "verification_cmd": opt.done_check.clone().unwrap_or_default(),
+                            "execution_prompt": opt.execution_prompt,
+                            "created_at": now,
+                            "updated_at": now,
+                        }),
+                    );
+                    added_count += 1;
+                }
+            }
+            if added_count > 0 {
+                write_state(db, "aegis.domain.dev", &state)?;
+            }
+            let mut overview =
+                dev_build_overview_enriched(db, tenant_id, &mut state, override_path);
+            if let Some(obj) = overview.as_object_mut() {
+                obj.insert("synced_added".to_string(), json!(added_count));
+            }
+            Ok(overview)
+        }
         "dev_manage_project" => {
             let action = args
                 .get("action")

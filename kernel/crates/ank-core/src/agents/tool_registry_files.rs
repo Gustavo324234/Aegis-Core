@@ -165,6 +165,60 @@ impl ToolRegistry {
         }
     }
 
+    pub(crate) fn manage_workspace() -> ToolDefinition {
+        ToolDefinition {
+            name: "manage_workspace",
+            description: "Get or switch the active local project folder (project_root) directly from chat. Automatically detects the GitHub owner/repo from .git/config when switching folders.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["get", "set"],
+                        "description": "'get' returns the active/auto-detected workspace; 'set' switches to project_root."
+                    },
+                    "project_root": {
+                        "type": "string",
+                        "description": "Local directory path to work in (required for action='set')."
+                    },
+                    "github_repo": {
+                        "type": "string",
+                        "description": "Optional owner/repo override (auto-detected from .git/config if omitted)."
+                    }
+                },
+                "required": ["action"]
+            }),
+        }
+    }
+
+    pub(crate) fn scout_project() -> ToolDefinition {
+        ToolDefinition {
+            name: "scout_project",
+            description: "Proactively inspect the active project repository, propose concrete engineering options with interactive cards, manage the structured overnight backlog, configure Night Shift hours, or record learned Playbook rules.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["scan", "backlog_list", "backlog_add", "queue_night", "configure_night_shift", "add_playbook_rule"],
+                        "description": "Action to perform on the active project."
+                    },
+                    "title": { "type": "string", "description": "Short task title for backlog_add / queue_night." },
+                    "scope": { "type": "string", "description": "Detailed execution prompt for backlog_add / queue_night." },
+                    "category": { "type": "string", "description": "Category (testing, ci, quality, docs, refactor)." },
+                    "priority": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
+                    "rule": { "type": "string", "description": "Lesson or convention for add_playbook_rule." },
+                    "enabled": { "type": "boolean", "description": "Enable/disable Night Shift." },
+                    "start_hour_local": { "type": "integer", "description": "Local start hour (0-23)." },
+                    "end_hour_local": { "type": "integer", "description": "Local end hour (0-23)." },
+                    "max_missions_per_night": { "type": "integer", "description": "Max autonomous missions per night." },
+                    "auto_discover": { "type": "boolean", "description": "Whether Night Shift may discover safe maintenance PRs autonomously." }
+                },
+                "required": ["action"]
+            }),
+        }
+    }
+
     pub(crate) fn manage_git_pr() -> ToolDefinition {
         ToolDefinition {
             name: "manage_git_pr",

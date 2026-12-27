@@ -264,6 +264,34 @@ pub(super) fn is_casual_chat_turn(pcb: &PCB) -> bool {
     }
 }
 
+pub(super) fn collect_scout_ui_markers_and_slim_json(
+    tool_name: &str,
+    result_json: &str,
+    out: &mut Vec<String>,
+) -> Option<String> {
+    if tool_name != "scout_project" {
+        return None;
+    }
+    let mut val = serde_json::from_str::<serde_json::Value>(result_json).ok()?;
+    let obj = val.as_object_mut()?;
+    let mut changed = false;
+    for (key, prefix) in [
+        ("options_marker", "[AEGIS_PROJECT_OPTIONS:"),
+        ("followups_marker", "[AEGIS_FOLLOWUPS:"),
+    ] {
+        if let Some(marker) = obj.remove(key) {
+            changed = true;
+            if let Some(s) = marker.as_str() {
+                if !s.trim().is_empty() {
+                    out.retain(|existing| !existing.starts_with(prefix));
+                    out.push(s.to_string());
+                }
+            }
+        }
+    }
+    changed.then(|| val.to_string())
+}
+
 pub(super) fn collect_rendered_video_card_ids(
     tool_name: &str,
     result_json: &str,

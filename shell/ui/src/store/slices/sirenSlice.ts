@@ -1,6 +1,11 @@
 import { ttsPlayer } from '../../audio/TTSPlayer';
 import { isSpeakingNow, loadVoicePrefs, speakNaturalText, stopSpeaking } from '../../audio/naturalVoice';
-import { isFarewellUtterance, pickWakeFarewell, pickWakeGreeting } from '../../audio/wakePhrases';
+import {
+    isFarewellUtterance,
+    matchFuzzyWakeTranscript,
+    pickWakeFarewell,
+    pickWakeGreeting,
+} from '../../audio/wakePhrases';
 import {
     playWakeChime,
     startBreathAwareUtteranceCapture,
@@ -43,21 +48,12 @@ export interface PassiveVoiceEventDetail {
     message?: string;
 }
 
+let sttCooldownUntil = 0;
+
 function emitPassiveVoiceEvent(detail: PassiveVoiceEventDetail) {
     if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent<PassiveVoiceEventDetail>('aegis-passive-voice', { detail }));
     }
-}
-
-function stripWakeAndBuildVariants(agentName: string): string[] {
-    const clean = (agentName || 'Aegis')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .trim();
-    const list = new Set<string>(['aegis', 'eyis', 'egis', 'ayis']);
-    if (clean) list.add(clean);
-    return Array.from(list);
 }
 
 export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
@@ -100,6 +96,7 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
     };
 
     const submitUtteranceToKernel = async (pcmB64: string, mode: 'direct' | 'wakeword' | 'followup') => {
+        if (Date.now() < sttCooldownUntil) return;
         const { tenantId, sessionKey } = get();
         if (!tenantId || !sessionKey || !pcmB64) return;
         const lang = loadVoicePrefs().lang || 'es-AR';
@@ -126,6 +123,22 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
                 }),
             });
             const data = await res.json();
+            if (data && data.reason === 'stt_rate_limited') {
+                const retryAfterSecs =
+                    typeof data.retry_after_secs === 'number' && data.retry_after_secs > 0
+                        ? data.retry_after_secs
+                        : 300;
+                sttCooldownUntil = Date.now() + retryAfterSecs * 1000;
+                const mins = Math.max(1, Math.round(retryAfterSecs / 60));
+                emitPassiveVoiceEvent({
+                    state: 'ignored',
+                    message: `Límite gratuito de voz alcanzado; pausando escucha por ${mins} min.`,
+                });
+                if (mode === 'direct') {
+                    set({ status: 'idle' });
+                }
+                return;
+            }
             if (!res.ok) {
                 if (mode === 'direct') {
                     set({ status: 'error', lastError: data.error || 'Error transcribiendo audio' });
@@ -156,6 +169,22 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
                         get().restartMicForConversation().catch(console.error);
                     }
                 } else if (data.reason === 'no_wake_phrase' && typeof data.transcript === 'string' && data.transcript.trim()) {
+                    const fuzzy = matchFuzzyWakeTranscript(
+                        data.transcript,
+                        data.agent_name || get().agentName || 'Aegis',
+                        get().wakePhrase,
+                    );
+                    if (fuzzy.matched) {
+                        if (fuzzy.wakeOnly) {
+                            respondZeroTokenGreeting();
+                            return;
+                        }
+                        playWakeChime('done');
+                        emitPassiveVoiceEvent({ state: 'accepted', message: `Escuchado: "${fuzzy.command}"` });
+                        set({ status: 'thinking' });
+                        get().sendMessage(fuzzy.command);
+                        return;
+                    }
                     const phraseHint = get().wakePhrase || `${get().agentName || 'Aegis'} escuchame`;
                     emitPassiveVoiceEvent({
                         state: 'ignored',
@@ -473,8 +502,9 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
                 const monitor = startContinuousWakeMonitor({
                     getHangoverMs: () => {
                         const inFollowup = Date.now() < get().wakeFollowupUntil;
-                        return inFollowup ? loadVoicePrefs().silenceHangoverMs || 2400 : 1400;
+                        return inFollowup ? loadVoicePrefs().silenceHangoverMs || 2400 : 750;
                     },
+                    getMaxSegmentMs: () => (Date.now() < get().wakeFollowupUntil ? 25000 : 6000),
                     isPaused: () => {
                         const st = get().status;
                         const ttsBusy = isSpeakingNow();
@@ -525,29 +555,27 @@ export const createSirenSlice = (set: StoreSet, get: StoreGet): SirenSlice => {
                 if (mode !== 'wakeword' || rec || isSpeakingNow()) return;
 
                 const inFollowup = Date.now() < get().wakeFollowupUntil;
-                const variants = stripWakeAndBuildVariants(currentName || 'Aegis');
                 for (let i = event.resultIndex; i < event.results.length; i++) {
                     const res = event.results[i];
                     if (!res.isFinal) continue;
                     const raw = res[0]?.transcript?.trim() ?? '';
                     if (!raw) continue;
-                    const folded = raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-                    for (const alias of variants) {
-                        const re = new RegExp(`^(?:hola|oye|ok|hey|che)?\\s*(?:${alias}(?:\\s+escuchame)?|escuchame\\s+${alias})[,:\\s]*(.*)$`, 'i');
-                        const match = folded.match(re);
-                        if (match) {
-                            const cmd = (match[1] || '').trim();
-                            if (cmd.length > 1) {
-                                playWakeChime('done');
-                                emitPassiveVoiceEvent({ state: 'accepted', message: `Escuchado: "${cmd}"` });
-                                set({ status: 'thinking' });
-                                get().sendMessage(cmd);
-                            } else {
-                                respondZeroTokenGreeting();
-                            }
-                            return;
+                    const fuzzy = matchFuzzyWakeTranscript(
+                        raw,
+                        currentName || 'Aegis',
+                        get().wakePhrase,
+                    );
+                    if (fuzzy.matched) {
+                        if (fuzzy.command.length > 1) {
+                            playWakeChime('done');
+                            emitPassiveVoiceEvent({ state: 'accepted', message: `Escuchado: "${fuzzy.command}"` });
+                            set({ status: 'thinking' });
+                            get().sendMessage(fuzzy.command);
+                        } else {
+                            respondZeroTokenGreeting();
                         }
+                        return;
                     }
 
                     if (inFollowup) {

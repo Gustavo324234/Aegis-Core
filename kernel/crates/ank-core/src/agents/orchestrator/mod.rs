@@ -1,3 +1,4 @@
+mod engineering_pipeline;
 mod lifecycle;
 mod runner;
 
@@ -685,7 +686,8 @@ impl AgentOrchestrator {
             | AgentEvent::SupervisorQuestion { agent_id, .. }
             | AgentEvent::SupervisorResumed { agent_id, .. }
             | AgentEvent::SupervisorCompleted { agent_id, .. }
-            | AgentEvent::SupervisorTimedOut { agent_id, .. } => agent_id,
+            | AgentEvent::SupervisorTimedOut { agent_id, .. }
+            | AgentEvent::MissionProgress { agent_id, .. } => agent_id,
             AgentEvent::Restored { .. } | AgentEvent::TreeSnapshot { .. } => return false,
         };
         let tree = self.tree.read().await;

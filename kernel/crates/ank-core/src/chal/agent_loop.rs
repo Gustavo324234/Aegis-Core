@@ -88,6 +88,7 @@ impl CognitiveHAL {
             .unwrap_or_else(|| loop_guard.config.max_iterations.max(30));
         let mut finished = false;
         let mut guard_triggered = false;
+        let mut no_progress_detector = super::runtime_guards::NoProgressDetector::new(10);
 
         let (agent_task_type, agent_role_meta, agent_model_pref) = {
             let orch = self.agent_orchestrator.read().await.clone();
@@ -635,10 +636,26 @@ impl CognitiveHAL {
             mock_pcb.tenant_id = agent_tenant_id.clone();
             mock_pcb.session_key = agent_session_key.clone();
 
+            let mut step_mutated = false;
+            let mut sig_parts: Vec<String> = Vec::with_capacity(tool_calls.len() * 2);
             for tc in &tool_calls {
                 let result = self
                     .execute_tool_call_internal(tc, &agent_id.to_string(), &mock_pcb)
                     .await;
+                let is_mutation_tool = matches!(
+                    tc.function.name.as_str(),
+                    "write_file"
+                        | "spawn_agent"
+                        | "add_ledger_entry"
+                        | "manage_git_pr"
+                        | "manage_workspace"
+                        | "report"
+                );
+                if is_mutation_tool && !result.contains("\"error\"") {
+                    step_mutated = true;
+                }
+                sig_parts.push(tc.function.name.clone());
+                sig_parts.push(result.chars().take(240).collect());
                 messages.push(ChatMessage {
                     role: ChatRole::Tool,
                     content: Some(result),
@@ -646,6 +663,21 @@ impl CognitiveHAL {
                     name: Some(tc.function.name.clone()),
                     ..Default::default()
                 });
+            }
+            let sig_refs: Vec<&str> = sig_parts.iter().map(String::as_str).collect();
+            let sig_hash = super::runtime_guards::fnv1a_signature(&sig_refs);
+            if no_progress_detector.observe_step(step_mutated, sig_hash) {
+                warn!(
+                    agent_id = %agent_id,
+                    iteration,
+                    "Agent loop stopped cleanly by NoProgressDetector after repeated stagnant steps"
+                );
+                let _ = text_tx.send(Ok(
+                    "Detuve el bucle automáticamente porque no se registraron avances nuevos en los últimos pasos. Revisá el estado actual o ajustá el alcance."
+                        .to_string(),
+                ));
+                guard_triggered = true;
+                break;
             }
         }
 

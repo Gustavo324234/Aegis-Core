@@ -43,6 +43,8 @@ export const RadarPanel: React.FC<RadarPanelProps> = ({ compact = false }) => {
     const [scanInfo, setScanInfo] = useState<string | null>(null);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
     const [expanded, setExpanded] = useState(!compact);
+    const [showAllActions, setShowAllActions] = useState(false);
+    const [dismissingAll, setDismissingAll] = useState(false);
 
     const load = useCallback(async () => {
         if (!tenantId || !sessionKey) return;
@@ -139,6 +141,38 @@ export const RadarPanel: React.FC<RadarPanelProps> = ({ compact = false }) => {
     const handleResolved = (proposalId?: number | null) => {
         if (typeof proposalId === 'number') removeProactiveCard(proposalId);
         void load();
+    };
+
+    const dismissibleProposalIds = actionRequired
+        .map((i) => (typeof i.proposal_id === 'number' ? i.proposal_id : null))
+        .filter((id): id is number => id !== null);
+    const visibleActions = showAllActions ? actionRequired : actionRequired.slice(0, 3);
+    const hiddenActionsCount = Math.max(0, actionRequired.length - visibleActions.length);
+    const hasAnyRadarContent = actionRequired.length > 0 || resolved.length > 0 || ambientCount > 0;
+
+    const handleDismissAll = async () => {
+        if (!tenantId || !sessionKey || dismissingAll || dismissibleProposalIds.length === 0) return;
+        setDismissingAll(true);
+        setErrorMsg(null);
+        try {
+            await Promise.allSettled(
+                dismissibleProposalIds.map((pid) =>
+                    fetch(`/api/personal/proactive/${pid}/dismiss`, {
+                        method: 'POST',
+                        headers: {
+                            'x-citadel-tenant': tenantId,
+                            'x-citadel-key': sessionKey,
+                        },
+                    }),
+                ),
+            );
+            dismissibleProposalIds.forEach((pid) => removeProactiveCard(pid));
+            await load();
+        } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : 'Error');
+        } finally {
+            setDismissingAll(false);
+        }
     };
 
     return (
@@ -259,67 +293,97 @@ export const RadarPanel: React.FC<RadarPanelProps> = ({ compact = false }) => {
 
                     {showSections && (
                         <>
-                            <section className="space-y-2">
-                                <h4 className="text-[11px] font-mono uppercase tracking-wider text-white/70">
-                                    {t('radar_section_action_required')}
-                                </h4>
-                                {actionRequired.length === 0 ? (
-                                    <p className="text-[11px] text-white/65">
-                                        {t('radar_action_empty')}
-                                    </p>
-                                ) : (
-                                    actionRequired.map((item) =>
-                                        item.composite_plan &&
-                                        item.composite_plan.steps.length > 0 ? (
-                                            <CompositeActionCard
-                                                key={item.id}
-                                                item={item}
-                                                tenantId={tenantId}
-                                                sessionKey={sessionKey}
-                                                onResolved={handleResolved}
-                                            />
-                                        ) : typeof item.proposal_id === 'number' ? (
-                                            <ProactiveActionCard
-                                                key={item.id}
-                                                card={toProposal(item)}
-                                                tenantId={tenantId}
-                                                sessionKey={sessionKey}
-                                                onResolved={(id) => handleResolved(id)}
-                                            />
-                                        ) : (
-                                            <div
-                                                key={item.id}
-                                                className="rounded-lg border border-white/10 bg-white/5 p-2.5 text-[11px] text-white/80"
-                                            >
-                                                {item.title}
+                            {!hasAnyRadarContent ? (
+                                <p className="text-[11px] text-white/50 py-1">
+                                    Todo al día · sin alertas ni decisiones pendientes.
+                                </p>
+                            ) : (
+                                <>
+                                    {actionRequired.length > 0 && (
+                                        <section className="space-y-2">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <h4 className="text-[11px] font-mono uppercase tracking-wider text-white/70">
+                                                    {t('radar_section_action_required')}
+                                                </h4>
+                                                {dismissibleProposalIds.length > 1 && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={dismissingAll}
+                                                        onClick={() => void handleDismissAll()}
+                                                        className="text-[10px] font-mono text-white/55 hover:text-red-300 transition-colors disabled:opacity-50"
+                                                    >
+                                                        {dismissingAll ? 'Descartando...' : 'Descartar todo'}
+                                                    </button>
+                                                )}
                                             </div>
-                                        ),
-                                    )
-                                )}
-                            </section>
+                                            {visibleActions.map((item) =>
+                                                item.composite_plan &&
+                                                item.composite_plan.steps.length > 0 ? (
+                                                    <CompositeActionCard
+                                                        key={item.id}
+                                                        item={item}
+                                                        tenantId={tenantId}
+                                                        sessionKey={sessionKey}
+                                                        onResolved={handleResolved}
+                                                        compactByDefault
+                                                    />
+                                                ) : typeof item.proposal_id === 'number' ? (
+                                                    <ProactiveActionCard
+                                                        key={item.id}
+                                                        card={toProposal(item)}
+                                                        tenantId={tenantId}
+                                                        sessionKey={sessionKey}
+                                                        onResolved={(id) => handleResolved(id)}
+                                                    />
+                                                ) : (
+                                                    <div
+                                                        key={item.id}
+                                                        className="rounded-lg border border-white/10 bg-white/5 p-2.5 text-[11px] text-white/80"
+                                                    >
+                                                        {item.title}
+                                                    </div>
+                                                ),
+                                            )}
+                                            {actionRequired.length > 3 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShowAllActions((prev) => !prev)}
+                                                    className="text-[11px] font-mono text-aegis-cyan/80 hover:text-aegis-cyan transition-colors"
+                                                >
+                                                    {showAllActions ? 'Mostrar menos' : `Ver ${hiddenActionsCount} más`}
+                                                </button>
+                                            )}
+                                        </section>
+                                    )}
 
-                            <section className="space-y-2">
-                                <h4 className="text-[11px] font-mono uppercase tracking-wider text-white/70 flex items-center gap-1.5">
-                                    <Activity
-                                        className="w-3 h-3 text-emerald-400"
-                                        aria-hidden="true"
-                                    />
-                                    {t('radar_section_resolved')}
-                                </h4>
-                                <ResolvedByAegisList
-                                    items={resolved}
-                                    tenantId={tenantId}
-                                    sessionKey={sessionKey}
-                                    onUndone={() => void load()}
-                                />
-                            </section>
+                                    {resolved.length > 0 && (
+                                        <section className="space-y-2">
+                                            <h4 className="text-[11px] font-mono uppercase tracking-wider text-white/70 flex items-center gap-1.5">
+                                                <Activity
+                                                    className="w-3 h-3 text-emerald-400"
+                                                    aria-hidden="true"
+                                                />
+                                                {t('radar_section_resolved')}
+                                            </h4>
+                                            <ResolvedByAegisList
+                                                items={resolved}
+                                                tenantId={tenantId}
+                                                sessionKey={sessionKey}
+                                                onUndone={() => void load()}
+                                            />
+                                        </section>
+                                    )}
 
-                            <section className="space-y-2">
-                                <h4 className="text-[11px] font-mono uppercase tracking-wider text-white/70">
-                                    {t('radar_section_ambient')}
-                                </h4>
-                                {data && <AmbientRadarList data={data.ambient_briefings} />}
-                            </section>
+                                    {ambientCount > 0 && (
+                                        <section className="space-y-2">
+                                            <h4 className="text-[11px] font-mono uppercase tracking-wider text-white/70">
+                                                {t('radar_section_ambient')}
+                                            </h4>
+                                            {data && <AmbientRadarList data={data.ambient_briefings} />}
+                                        </section>
+                                    )}
+                                </>
+                            )}
                         </>
                     )}
                 </div>

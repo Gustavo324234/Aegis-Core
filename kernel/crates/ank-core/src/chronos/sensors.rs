@@ -87,11 +87,11 @@ pub async fn run_google_sensors_for_tenant(
     let gmail_enabled = TenantDB::with_async(tid.clone(), sk.clone(), |db| {
         Ok(db
             .get_kv("gmail_anticipation_enabled")?
-            .map(|v| v == "true" || v == "1")
-            .unwrap_or(false))
+            .map(|v| v != "false" && v != "0")
+            .unwrap_or(true))
     })
     .await
-    .unwrap_or(false);
+    .unwrap_or(true);
 
     if gmail_enabled {
         let q = "newer_than:1d (category:primary OR reserva OR vuelo OR turno OR factura OR vencimiento)";

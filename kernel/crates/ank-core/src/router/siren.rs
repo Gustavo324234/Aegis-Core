@@ -58,6 +58,7 @@ use crate::StatePersistor;
 pub struct SirenRouter {
     engines: RwLock<HashMap<String, Arc<dyn SirenEngine>>>,
     persistence: Arc<dyn StatePersistor>,
+    groq_stt_cooldowns: RwLock<HashMap<String, std::time::Instant>>,
 }
 
 impl SirenRouter {
@@ -89,6 +90,7 @@ impl SirenRouter {
         Self {
             engines: RwLock::new(engines),
             persistence,
+            groq_stt_cooldowns: RwLock::new(HashMap::new()),
         }
     }
 
@@ -260,6 +262,21 @@ impl SirenRouter {
         keypool_groq_key: Option<String>,
         lang_hint: Option<&str>,
     ) -> Result<(String, &'static str)> {
+        let keys: Vec<String> = keypool_groq_key.into_iter().collect();
+        self.transcribe_with_fallback_keys(tenant_id, pcm_16k, encoded_audio, keys, lang_hint)
+            .await
+    }
+
+    /// Multi-key Groq Whisper STT transcription with 15-minute cooldown on HTTP 429
+    /// and automatic rotation to the next available Groq key before Whisper Local.
+    pub async fn transcribe_with_fallback_keys(
+        &self,
+        tenant_id: &str,
+        pcm_16k: Option<Vec<u8>>,
+        encoded_audio: Option<(Vec<u8>, String, String)>,
+        keypool_groq_keys: Vec<String>,
+        lang_hint: Option<&str>,
+    ) -> Result<(String, &'static str)> {
         let profile = self
             .persistence
             .get_voice_profile(tenant_id)
@@ -281,28 +298,63 @@ impl SirenRouter {
             .filter(|k| !k.trim().is_empty())
             .map(|s| s.to_string());
 
-        let effective_groq_key = profile_groq_key.or(keypool_groq_key);
+        let mut candidate_keys: Vec<String> = Vec::new();
+        if let Some(pk) = profile_groq_key {
+            candidate_keys.push(pk);
+        }
+        for k in keypool_groq_keys {
+            if !k.trim().is_empty() && !candidate_keys.contains(&k) {
+                candidate_keys.push(k);
+            }
+        }
 
+        let mut saw_rate_limit = false;
         if stt_provider != "local" {
-            if let Some(api_key) = effective_groq_key {
-                match crate::chal::drivers::GroqSttEngine::new(api_key) {
+            let now = std::time::Instant::now();
+            for api_key in candidate_keys {
+                let in_cooldown = {
+                    let cd = self.groq_stt_cooldowns.read().await;
+                    cd.get(&api_key).is_some_and(|until| *until > now)
+                };
+                if in_cooldown {
+                    saw_rate_limit = true;
+                    continue;
+                }
+                match crate::chal::drivers::GroqSttEngine::new(api_key.clone()) {
                     Ok(engine) => {
-                        let groq_res = if let Some((bytes, filename, mime)) = encoded_audio {
-                            engine
-                                .transcribe_encoded(bytes, &filename, &mime, lang_hint)
-                                .await
-                        } else if let Some(ref pcm) = pcm_16k {
-                            engine.transcribe_with_lang(pcm.clone(), lang_hint).await
-                        } else {
-                            Ok(String::new())
-                        };
+                        let groq_res =
+                            if let Some((ref bytes, ref filename, ref mime)) = encoded_audio {
+                                engine
+                                    .transcribe_encoded(bytes.clone(), filename, mime, lang_hint)
+                                    .await
+                            } else if let Some(ref pcm) = pcm_16k {
+                                engine.transcribe_with_lang(pcm.clone(), lang_hint).await
+                            } else {
+                                Ok(String::new())
+                            };
                         match groq_res {
                             Ok(text) => return Ok((text, "groq-whisper-turbo")),
                             Err(e) => {
-                                warn!(
-                                    "SirenRouter: Groq STT failed ({}), trying local fallback.",
-                                    e
-                                );
+                                let msg = e.to_string();
+                                let is_429 = msg.contains("429")
+                                    || msg.to_ascii_lowercase().contains("rate_limit")
+                                    || msg.to_ascii_lowercase().contains("too many requests");
+                                if is_429 {
+                                    saw_rate_limit = true;
+                                    self.groq_stt_cooldowns.write().await.insert(
+                                        api_key,
+                                        std::time::Instant::now()
+                                            + std::time::Duration::from_secs(15 * 60),
+                                    );
+                                    warn!(
+                                        "SirenRouter: Groq STT key hit 429; cooling down for 15m and trying next key/fallback."
+                                    );
+                                } else {
+                                    warn!(
+                                        "SirenRouter: Groq STT failed ({}), trying next key/local fallback.",
+                                        msg
+                                    );
+                                }
                             }
                         }
                     }
@@ -317,6 +369,10 @@ impl SirenRouter {
                 let text = whisper.transcribe(pcm).await?;
                 return Ok((text, "whisper-local"));
             }
+        }
+
+        if saw_rate_limit {
+            return Err(anyhow::anyhow!("STT_RATE_LIMITED"));
         }
 
         Err(anyhow::anyhow!(

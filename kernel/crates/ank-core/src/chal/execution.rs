@@ -116,6 +116,16 @@ impl CognitiveHAL {
                 "venta",
                 "cliente",
                 "dev studio",
+                "autodev",
+                "colaborador",
+                "colaboradores",
+                "programación",
+                "programacion",
+                "rama de verificación",
+                "rama de verificacion",
+                "24/7",
+                "kanban",
+                "snippet",
             ]
             .iter()
             .any(|kw| prompt_lc.contains(kw));
@@ -145,6 +155,28 @@ impl CognitiveHAL {
                             != Some("true")
                         {
                             let _ = db.set_kv("module_active:aegis.domain.video", "true");
+                        }
+                    }
+                }
+                let wants_dev_module = [
+                    "dev studio",
+                    "autodev",
+                    "colaborador",
+                    "colaboradores",
+                    "kanban",
+                    "snippet",
+                ]
+                .iter()
+                .any(|kw| prompt_lc.contains(kw));
+                if wants_dev_module {
+                    if let Ok(db) = crate::enclave::TenantDB::open(&module_tenant, module_skey) {
+                        if db
+                            .get_kv("module_active:aegis.domain.dev")
+                            .unwrap_or(None)
+                            .as_deref()
+                            != Some("true")
+                        {
+                            let _ = db.set_kv("module_active:aegis.domain.dev", "true");
                         }
                     }
                 }
@@ -229,6 +261,112 @@ impl CognitiveHAL {
         let mut has_streamed_text = false;
         let mut last_streamed_ends_newline = false;
         let mut rendered_video_ids: Vec<String> = Vec::new();
+        let mut scout_ui_markers: Vec<String> = Vec::new();
+
+        // Deterministic pre-flight ProjectScout scan & zero-config workspace binding.
+        if pcb.agent_id.is_none() && !casual_turn {
+            let explicit_dir = crate::workspace::scout::ProjectScout::extract_local_dir_from_prompt(
+                &pcb.memory_pointers.l1_instruction,
+            );
+            if let (Some(ref dir_path), Some(ref skey)) = (&explicit_dir, &module_skey_opt) {
+                if let Some(git_root) = crate::workspace::config::detect_git_repo_root(dir_path)
+                    .or_else(|| dir_path.join(".git").exists().then(|| dir_path.clone()))
+                {
+                    let root_str = git_root.to_string_lossy().to_string();
+                    if let Ok(db) = crate::enclave::TenantDB::open(&module_tenant, skey) {
+                        let _ = crate::workspace::config::WorkspaceConfig::set(
+                            &db,
+                            "project_root",
+                            &root_str,
+                        );
+                        if let Some(repo) =
+                            crate::workspace::config::detect_github_repo_from_git_config(&git_root)
+                        {
+                            let _ = crate::workspace::config::WorkspaceConfig::set(
+                                &db,
+                                "github_repo",
+                                &repo,
+                            );
+                        }
+                        info!(
+                            pid = %pid,
+                            project_root = %root_str,
+                            "CHAL: auto-bound workspace project_root from chat prompt"
+                        );
+                    }
+                }
+            }
+
+            if crate::workspace::scout::ProjectScout::is_proactive_discovery_prompt(
+                &pcb.memory_pointers.l1_instruction,
+                explicit_dir.is_some(),
+            ) {
+                let effective_root = explicit_dir
+                    .and_then(|d| crate::workspace::config::detect_git_repo_root(&d).or(Some(d)))
+                    .or_else(|| {
+                        let ws = Self::get_tenant_workspace(pcb);
+                        ws.join(".git").exists().then_some(ws)
+                    })
+                    .or_else(|| {
+                        std::env::current_dir()
+                            .ok()
+                            .and_then(|d| crate::workspace::config::detect_git_repo_root(&d))
+                    });
+                if let Some(root) = effective_root.filter(|p| p.is_dir()) {
+                    let project_id = root
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .map(|s| s.to_ascii_lowercase().replace(' ', "-"))
+                        .unwrap_or_else(|| "default-project".to_string());
+                    let ledger = crate::agents::persistence::AgentPersistence::from_env()
+                        .load_or_create_ledger(&module_tenant, &project_id, &project_id)
+                        .ok();
+                    let report =
+                        crate::workspace::scout::ProjectScout::scan(&root, ledger.as_ref());
+                    let options_marker =
+                        crate::workspace::scout::ProjectScout::encode_options_marker(&report);
+                    if !options_marker.trim().is_empty() {
+                        scout_ui_markers.push(options_marker);
+                    }
+                    let followups_marker =
+                        crate::workspace::scout::ProjectScout::encode_followups_marker(
+                            &report.followups,
+                        );
+                    if !followups_marker.trim().is_empty() {
+                        scout_ui_markers.push(followups_marker);
+                    }
+                    let summary_md =
+                        crate::workspace::scout::ProjectScout::format_summary_markdown(&report);
+                    let options_json =
+                        serde_json::to_string(&report.options).unwrap_or_else(|_| "[]".to_string());
+                    let scout_ctx = format!(
+                        "[LIVE PROJECT SCOUT — ESCANEO REAL EN DISCO RECIÉN EJECUTADO]\n\
+                         IMPORTANTE: Ignorá por completo cualquier análisis previo en el historial de chat que mencione archivos viejos o de entornos virtuales (como `.venv` o `adodbapi.py`).\n\
+                         Respondé basándote EXCLUSIVAMENTE en estos hallazgos reales recién escaneados en `{}`.\n\
+                         Presentá un diagnóstico ejecutivo breve en español comentando estas opciones reales (NO escribas etiquetas `[AEGIS_PROJECT_OPTIONS:...]` ni `[AEGIS_FOLLOWUPS:...]` porque el kernel ya adjunta las tarjetas interactivas automáticamente al final de tu mensaje):\n\n{}\n\nOpciones estructuradas:\n{}",
+                        report.project_root, summary_md, options_json
+                    );
+                    let insert_idx = messages
+                        .iter()
+                        .rposition(|m| m.role == ChatRole::User)
+                        .unwrap_or(messages.len());
+                    messages.insert(
+                        insert_idx,
+                        ChatMessage {
+                            role: ChatRole::System,
+                            content: Some(scout_ctx),
+                            ..Default::default()
+                        },
+                    );
+                    info!(
+                        pid = %pid,
+                        project_root = %report.project_root,
+                        options_count = report.options.len(),
+                        "CHAL: deterministic pre-flight ProjectScout completed"
+                    );
+                }
+            }
+        }
 
         for iteration in 0..loop_guard.config.max_iterations {
             if iteration >= 2 {
@@ -1210,6 +1348,18 @@ impl CognitiveHAL {
                         last_assistant_text.push_str(&suffix);
                     }
                 }
+                if !scout_ui_markers.is_empty() {
+                    let mut suffix = String::new();
+                    for marker in &scout_ui_markers {
+                        if !last_assistant_text.contains(marker) {
+                            suffix.push_str(&format!("\n\n{}", marker));
+                        }
+                    }
+                    if !suffix.is_empty() {
+                        let _ = text_tx.send(Ok(suffix.clone()));
+                        last_assistant_text.push_str(&suffix);
+                    }
+                }
                 finished = true;
                 break;
             }
@@ -1257,6 +1407,16 @@ impl CognitiveHAL {
                     &result,
                     &mut rendered_video_ids,
                 );
+                let result = if let Some(slim) =
+                    super::failover::collect_scout_ui_markers_and_slim_json(
+                        &tc.function.name,
+                        &result,
+                        &mut scout_ui_markers,
+                    ) {
+                    slim
+                } else {
+                    result
+                };
                 tracing::info!(
                     pid = %pid,
                     tool = %tc.function.name,

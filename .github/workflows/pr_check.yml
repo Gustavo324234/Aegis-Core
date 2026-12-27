@@ -51,6 +51,47 @@ jobs:
       - name: deny
         uses: EmbarkStudios/cargo-deny-action@v2
 
+  rust-cross-platform:
+    name: Rust — cross-OS check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: arduino/setup-protoc@v3
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install OpenSSL via vcpkg (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          vcpkg install openssl:x64-windows-static
+          vcpkg integrate install
+          rm -f .cargo/config.toml
+          {
+            echo 'CMAKE_POLICY_VERSION_MINIMUM=3.5'
+            echo 'OPENSSL_DIR=C:\vcpkg\installed\x64-windows-static'
+            echo 'OPENSSL_LIB_DIR=C:\vcpkg\installed\x64-windows-static\lib'
+            echo 'OPENSSL_INCLUDE_DIR=C:\vcpkg\installed\x64-windows-static\include'
+            echo 'OPENSSL_STATIC=1'
+            echo 'OPENSSL_NO_VENDOR=1'
+          } >> "$GITHUB_ENV"
+
+      - name: Install OpenSSL via Homebrew (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install openssl@3
+          echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+
+      - name: cargo check core crates
+        run: cargo check -p ank-core -p ank-http -p ank-server
+
   ui:
     name: UI — build + lint
     runs-on: ubuntu-latest

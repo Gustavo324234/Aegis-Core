@@ -386,6 +386,7 @@ mod tests {
 
     #[test]
     fn plan_deterministic_uses_human_spanish_label_instead_of_raw_kind() {
+        let _env = crate::enclave::ScopedTestDataDir::new().expect("scoped test dir");
         let db = TenantDB::open("t_worker_human_label", "key_worker_human_label_123")
             .expect("open test db");
         let plan = AnticipatoryPrepWorker::plan_deterministic(

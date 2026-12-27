@@ -1,0 +1,109 @@
+FROM rust:1.83-bookworm AS builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    curl \
+    git \
+    libsqlite3-dev \
+    libssl-dev \
+    pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY . .
+
+# Build the release ank-server binary using the repo's Cargo workspace.
+RUN cargo build --release --manifest-path kernel/Cargo.toml -p ank-server \
+    && cp kernel/target/release/ank-server /usr/local/bin/ank-server
+
+# Runtime image retains the full Rust + Node.js 20 toolchain so AutoDev can
+# compile, run clippy/tests, and push verified commits to origin/aegis/autodev 24/7.
+FROM rust:1.83-bookworm
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    AEGIS_DATA_DIR=/data \
+    AEGIS_AUTODEV_REPO_PATH=/workspace/repo \
+    AEGIS_AUTODEV_BRANCH=aegis/autodev \
+    RUSTC_WRAPPER=sccache
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    curl \
+    git \
+    gnupg \
+    libsqlite3-dev \
+    libssl-dev \
+    pkg-config \
+    python3 \
+    sccache \
+    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+       | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg \
+    && chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+       > /etc/apt/sources.list.d/github-cli.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends gh \
+    && rustup component add rustfmt clippy \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /usr/local/bin/ank-server /usr/local/bin/ank-server
+
+RUN mkdir -p /data /workspace/repo
+
+RUN cat <<'EOF' > /entrypoint-autodev.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_PATH="${AEGIS_AUTODEV_REPO_PATH:-/workspace/repo}"
+REPO_URL="${AEGIS_AUTODEV_REPO_URL:-https://github.com/Gustavo324234/Aegis-Core.git}"
+AUTODEV_BRANCH="${AEGIS_AUTODEV_BRANCH:-aegis/autodev}"
+
+git config --global user.name "Aegis OS"
+git config --global user.email "aegisos@orioncrea.com"
+git config --global safe.directory "$REPO_PATH"
+
+# Configure a non-plaintext credential helper backed by GITHUB_TOKEN.
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+  cat <<'HELPER' > /usr/local/bin/git-credential-env
+#!/usr/bin/env bash
+if [ "$1" = "get" ]; then
+  echo "protocol=https"
+  echo "host=github.com"
+  echo "username=x-access-token"
+  echo "password=${GITHUB_TOKEN}"
+fi
+HELPER
+  chmod +x /usr/local/bin/git-credential-env
+  git config --global credential.helper /usr/local/bin/git-credential-env
+fi
+
+if [ ! -d "${REPO_PATH}/.git" ]; then
+  echo "[autodev] Cloning ${REPO_URL} into ${REPO_PATH}..."
+  mkdir -p "$(dirname "$REPO_PATH")"
+  git clone "$REPO_URL" "$REPO_PATH"
+else
+  echo "[autodev] Fetching latest refs in ${REPO_PATH}..."
+  git -C "$REPO_PATH" fetch origin --prune || echo "[autodev] Warning: git fetch failed; continuing with local repo."
+fi
+
+# Ensure we never operate directly on main/master.
+if git -C "$REPO_PATH" show-ref --verify --quiet "refs/heads/${AUTODEV_BRANCH}"; then
+  git -C "$REPO_PATH" checkout "$AUTODEV_BRANCH"
+elif git -C "$REPO_PATH" show-ref --verify --quiet "refs/remotes/origin/${AUTODEV_BRANCH}"; then
+  git -C "$REPO_PATH" checkout -B "$AUTODEV_BRANCH" "origin/${AUTODEV_BRANCH}"
+else
+  git -C "$REPO_PATH" checkout -B "$AUTODEV_BRANCH"
+fi
+
+echo "[autodev] Starting ank-server on branch '${AUTODEV_BRANCH}'..."
+exec /usr/local/bin/ank-server "$@"
+EOF
+RUN chmod +x /entrypoint-autodev.sh
+
+EXPOSE 8000
+
+ENTRYPOINT ["/entrypoint-autodev.sh"]

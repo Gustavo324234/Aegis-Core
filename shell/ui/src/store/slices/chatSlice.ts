@@ -25,6 +25,66 @@ import {
 export type ChatSlice = Pick<AegisState, 'proactiveProposals' | 'queuedOutbox' | 'fetchProactiveCards' | 'pushProactiveCard' | 'removeProactiveCard' | 'loadChatHistory' | 'loadOlderHistory' | 'clearChatView' | 'setCleanOnOpen' | 'connect' | 'disconnect' | 'sendMessage' | 'retryPendingMessage' | 'dismissPendingRetry' | 'appendToken' | 'setStatus' | 'clearHistory' | 'clearAgentTraces' | 'addSystemMessage'>;
 
 const CONTEXT_PREFIX_RE = /^(?:\[CONTEXT:[^\]\n]*\]\s*)+/i;
+const INTERNAL_TOKEN_MARKER_RE = /(?:__)?(?:TOOL_CALL|WARNING)(?:__)?\s*\{/g;
+
+function stripInternalProtocolTokens(raw: string): string {
+    let result = '';
+    let cursor = 0;
+    INTERNAL_TOKEN_MARKER_RE.lastIndex = 0;
+
+    let match: RegExpExecArray | null;
+    while ((match = INTERNAL_TOKEN_MARKER_RE.exec(raw)) !== null) {
+        const start = match.index;
+        if (start < cursor) continue;
+
+        result += raw.slice(cursor, start);
+
+        const openBrace = start + match[0].length - 1;
+        let depth = 0;
+        let inString = false;
+        let escaped = false;
+        let end = -1;
+
+        for (let i = openBrace; i < raw.length; i += 1) {
+            const ch = raw[i];
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (ch === '\\') {
+                    escaped = true;
+                } else if (ch === '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (ch === '"') {
+                inString = true;
+            } else if (ch === '{') {
+                depth += 1;
+            } else if (ch === '}') {
+                depth -= 1;
+                if (depth === 0) {
+                    end = i + 1;
+                    break;
+                }
+            }
+        }
+
+        if (end === -1) {
+            cursor = raw.length;
+            break;
+        }
+
+        cursor = end;
+        INTERNAL_TOKEN_MARKER_RE.lastIndex = cursor;
+    }
+
+    result += raw.slice(cursor);
+    return result
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
 
 function sanitizeHistoricalMessages<T extends { content: string }>(messages: T[]): T[] {
     return messages.map((m) => ({
@@ -636,21 +696,43 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
                         case 'supervisor_completed': {
                             inbox.markAnswered(payload.agent_id);
                             const rawSummary = typeof payload.summary === 'string' ? payload.summary : '';
-                            const safeSummary = rawSummary
-                                .replace(/(?:TOOL_CALL|WARNING)\s*\{.*?\}(?=(?:TOOL_CALL|WARNING)\s*\{|$|[^\s{])/gs, '')
-                                .replace(/(?:TOOL_CALL|WARNING)\s*\{[^}]*\}/g, '')
-                                .replace(/[ \t]{2,}/g, ' ')
-                                .replace(/\n{3,}/g, '\n\n')
-                                .trim();
+                            const safeSummary = stripInternalProtocolTokens(rawSummary);
                             const isFailure = safeSummary.startsWith('❌');
+                            const missionMsgId = `mission:${payload.agent_id}`;
                             if (isFailure) {
+                                set((state) => ({
+                                    messages: state.messages.map((m) =>
+                                        m.id === missionMsgId && m.missionProgress
+                                            ? {
+                                                  ...m,
+                                                  missionProgress: {
+                                                      ...m.missionProgress,
+                                                      stage: 'failed',
+                                                      detail: safeSummary || m.missionProgress.detail,
+                                                      updatedAt: Date.now(),
+                                                  },
+                                              }
+                                            : m,
+                                    ),
+                                }));
                                 get().addSystemMessage(`${payload.project_name}: ${safeSummary}`);
                             } else {
                                 const msgId = `subagent:${payload.agent_id ?? 'done'}:${Date.now()}`;
                                 const body = safeSummary || 'Tarea finalizada.';
                                 set((state) => ({
                                     messages: [
-                                        ...state.messages,
+                                        ...state.messages.map((m) =>
+                                            m.id === missionMsgId && m.missionProgress
+                                                ? {
+                                                      ...m,
+                                                      missionProgress: {
+                                                          ...m.missionProgress,
+                                                          stage: 'completed',
+                                                          updatedAt: Date.now(),
+                                                      },
+                                                  }
+                                                : m,
+                                        ),
                                         {
                                             id: msgId,
                                             role: 'assistant',
@@ -661,6 +743,48 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
                                     ],
                                 }));
                             }
+                            break;
+                        }
+                        case 'mission_progress': {
+                            const missionMsgId = `mission:${payload.agent_id}`;
+                            const now = Date.now();
+                            const nextProgress = {
+                                agentId: payload.agent_id,
+                                projectId: payload.project_id,
+                                stage: payload.stage,
+                                title: payload.title,
+                                detail: payload.detail,
+                                workerEngine: payload.worker_engine ?? null,
+                                attempt: payload.attempt,
+                                maxAttempts: payload.max_attempts,
+                                prUrl: payload.pr_url ?? null,
+                                updatedAt: now,
+                            };
+                            set((state) => {
+                                const exists = state.messages.some((m) => m.id === missionMsgId);
+                                if (exists) {
+                                    return {
+                                        messages: state.messages.map((m) =>
+                                            m.id === missionMsgId
+                                                ? { ...m, missionProgress: nextProgress, timestamp: now }
+                                                : m,
+                                        ),
+                                    };
+                                }
+                                return {
+                                    messages: [
+                                        ...state.messages,
+                                        {
+                                            id: missionMsgId,
+                                            role: 'assistant',
+                                            content: '',
+                                            type: 'text',
+                                            timestamp: now,
+                                            missionProgress: nextProgress,
+                                        },
+                                    ],
+                                };
+                            });
                             break;
                         }
                         case 'spawned':
@@ -722,6 +846,41 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
                     ? 'connecting'
                     : 'disconnected',
             }));
+
+            if (
+                !storeRuntime.chatManualDisconnect &&
+                !storeRuntime.chatAuthRejected &&
+                get().isAuthenticated &&
+                get().tenantId &&
+                get().sessionKey &&
+                storeRuntime.chatReconnectAttempts >= 1
+            ) {
+                const tid = get().tenantId!;
+                const sk = get().sessionKey!;
+                void fetch('/api/status', {
+                    headers: {
+                        'x-citadel-tenant': tid,
+                        'x-citadel-key': sk,
+                    },
+                })
+                    .then((res) => {
+                        if (res.status === 401 && !storeRuntime.chatAuthRejected) {
+                            storeRuntime.chatAuthRejected = true;
+                            if (storeRuntime.chatReconnectTimer) {
+                                clearTimeout(storeRuntime.chatReconnectTimer);
+                                storeRuntime.chatReconnectTimer = null;
+                            }
+                            get().logout();
+                            set({
+                                lastError:
+                                    'Sesión expirada tras reinicio del servidor. Iniciá sesión nuevamente.',
+                            });
+                        }
+                    })
+                    .catch(() => {
+                        // Network still offline — keep normal reconnect backoff.
+                    });
+            }
 
             if (shouldReconnect) {
                 const delayMs = Math.min(30_000, 1000 * Math.pow(2, storeRuntime.chatReconnectAttempts));

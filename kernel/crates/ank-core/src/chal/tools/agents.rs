@@ -78,6 +78,50 @@ impl CognitiveHAL {
                                 .clone()
                                 .unwrap_or_else(|| scope.chars().take(40).collect());
 
+                            let existing_dup = {
+                                let tenant_str = pcb.tenant_id.as_deref().unwrap_or("");
+                                let now = chrono::Utc::now();
+                                let tree = orchestrator.tree.read().await;
+                                tree.all_nodes()
+                                    .into_iter()
+                                    .find(|node| {
+                                        if node.tenant_id != tenant_str {
+                                            return false;
+                                        }
+                                        if !matches!(
+                                            node.state,
+                                            crate::agents::node::AgentState::Idle
+                                                | crate::agents::node::AgentState::Running
+                                        ) {
+                                            return false;
+                                        }
+                                        if (now - node.created_at).num_seconds().abs() > 120 {
+                                            return false;
+                                        }
+                                        match &node.role {
+                                            crate::agents::node::AgentRole::ProjectSupervisor {
+                                                description,
+                                                ..
+                                            } => scopes_overlap(description, &scope),
+                                            _ => false,
+                                        }
+                                    })
+                                    .map(|n| (n.project_id.clone(), n.agent_id))
+                            };
+
+                            if let Some((dup_project, dup_id)) = existing_dup {
+                                tracing::info!(
+                                    agent = %dup_id,
+                                    project = %dup_project,
+                                    "Skipping duplicate top-level spawn_agent within 120s window"
+                                );
+                                return format!(
+                                    "{{\"status\":\"already_running\",\"project\":\"{}\",\"agent_id\":\"{}\"}}",
+                                    dup_project,
+                                    dup_id
+                                );
+                            }
+
                             match orchestrator
                                 .create_project(
                                     project_name.clone(),
@@ -557,5 +601,48 @@ impl CognitiveHAL {
             // Gestión conversacional de proveedores de IA, claves API y modelos desde el chat
             _ => format!("{{\"error\":\"Unknown tool: {}\"}}", name),
         }
+    }
+}
+
+fn scopes_overlap(a: &str, b: &str) -> bool {
+    let norm = |s: &str| {
+        s.to_ascii_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| w.len() >= 4)
+            .map(str::to_string)
+            .collect::<std::collections::HashSet<String>>()
+    };
+    let a_trim = a.trim();
+    let b_trim = b.trim();
+    if a_trim.is_empty() || b_trim.is_empty() {
+        return false;
+    }
+    if a_trim.eq_ignore_ascii_case(b_trim) {
+        return true;
+    }
+    let set_a = norm(a_trim);
+    let set_b = norm(b_trim);
+    let min_len = set_a.len().min(set_b.len());
+    if min_len < 3 {
+        return false;
+    }
+    let shared = set_a.intersection(&set_b).count();
+    (shared as f64 / min_len as f64) >= 0.6
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scopes_overlap;
+
+    #[test]
+    fn scopes_overlap_detects_equivalent_retry_tasks() {
+        assert!(scopes_overlap(
+            "Create unit test for is_protected_branch in kernel/crates/ank-core/src/git/bridge.rs and open PR",
+            "Create unit test for is_protected_branch in kernel/crates/ank-core/src/git/bridge.rs, accept fix/demo, run cargo test"
+        ));
+        assert!(!scopes_overlap(
+            "Analyze router scoring weights in ank-core",
+            "Fix Spotify player volume slider in shell/ui"
+        ));
     }
 }

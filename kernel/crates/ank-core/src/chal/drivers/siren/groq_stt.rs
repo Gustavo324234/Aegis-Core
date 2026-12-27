@@ -42,7 +42,11 @@ impl GroqSttEngine {
         let mut form = multipart::Form::new()
             .part("file", file_part)
             .text("model", "whisper-large-v3-turbo")
-            .text("response_format", "text");
+            .text("response_format", "text")
+            .text(
+                "prompt",
+                "Jarvis, Aegis, escuchame, poné música, qué podemos mejorar".to_string(),
+            );
 
         if let Some(lang) = lang_hint.filter(|l| !l.trim().is_empty()) {
             let short = lang.split(['-', '_']).next().unwrap_or(lang).trim();

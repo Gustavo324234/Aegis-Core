@@ -2,7 +2,7 @@
 
 > **A private, zero-panic Rust cognitive kernel that unifies 14+ LLM providers, multi-account failover, local models, encrypted memory, and non-blocking multi-agent orchestration inside one single binary.**
 >
-> 🌐 **[🇪🇸 Leer en Español](README.es.md)** · **[🗺️ Architecture Map](docs/ARCHITECTURE_MAP.md)** · **[⚡ Router v3 Spec](docs/architecture/router_v3.md)** · **[🧪 Try the Brain in 30s (`agent_sandbox`)](tools/agent_sandbox/README.md)** · **[🤝 Contribute](CONTRIBUTING.md)**
+> 🌐 **[🇪🇸 Leer en Español](README.es.md)** · **[🗺️ Architecture Map](docs/ARCHITECTURE_MAP.md)** · **[⚡ Router v3 Spec](docs/architecture/router_v3.md)** · **[🛠️ Autonomous Engineering](docs/architecture/autonomous_engineering.md)** · **[🧪 Try the Brain in 30s (`agent_sandbox`)](tools/agent_sandbox/README.md)** · **[🤝 Contribute](CONTRIBUTING.md)**
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Build & Test](https://github.com/Gustavo324234/Aegis-Core/actions/workflows/publish-native.yml/badge.svg)](https://github.com/Gustavo324234/Aegis-Core/actions)
@@ -20,11 +20,11 @@ Most open-source AI assistants are fragile Python wrappers glued to a single LLM
 
 | Core Pillar | What It Solves in Production | Key Engineering Highlights |
 | :--- | :--- | :--- |
-| **🧠 Cognitive Router v3 (`EPIC 72`)** | Free/low-cost APIs hit `429`, `402`, or stall mid-task — and multi-account keys normally block each other. | **14+ OpenAI-compat providers** (Gemini, Groq, Cerebras, SambaNova, GitHub Models, Mistral, DeepSeek, OpenRouter, Anthropic, OpenAI, xAI, Ollama, Ollama Cloud) + **opt-in local CLI harnesses** (`claude`, `opencode`, `freebuff`, `codex`, `gemini`). Per-account `KeyHealthMatrix`, proactive `x-ratelimit-*` cooldowns, 60s TPM window, `8s` Fast-TTFT multi-iteration failover, and live benchmark + Bayesian calibration. |
-| **⚖️ Hybrid Local / Cloud Inference (`EPIC 71`)** | Teams need privacy-first local models when offline or sensitive, and cloud frontier power when needed. | Explicit `LocalOnly`, `Hybrid`, and `CloudOnly` modes persisted end-to-end, Free-First Intelligent banding (Band 0 free → Band 1 ultra-low-cost → Band 2 frontier/CLI), deterministic context compaction, and anti-loop guards. |
-| **🛡️ Zero-Panic Rust Kernel & Citadel Privacy** | Personal and developer data (keys, finances, repos, messages) cannot sit in plaintext or crash on panics. | Single native binary (`ank-server`) with `clippy::unwrap_used` denied at CI, per-tenant SQLCipher encrypted enclaves, auth/owner-gated MCP routes (`SEC-01`), TLS private-key hardening (`chmod 600`), and centralized secret redaction. |
-| **⚡ Non-Blocking Multi-Agent Orchestration** | Single-thread chat loops freeze while coding, auditing repos, or running shell commands. | Hierarchical Supervisor/Specialist workers (`read_file`, `write_file`, `execute_command`, `git`, `web_search`) with `FileOwnershipRegistry` preventing parallel write conflicts and automatic `Co-Authored-By: Aegis OS` git attribution. |
-| **📚 Infinite Memory & 24/7 Proactive Engine** | Stateless threads forget preferences, commitments, and ongoing projects. | Layered L1/L2/L3 (LanceDB) memory, semantic personal ledger, `Chronos` idle consolidation daemon, and non-intrusive Radar proactive action cards. |
+| **🧠 Cognitive Router v3** | Free/low-cost APIs hit `429`, `402`, or stall mid-task — and multi-account keys normally block each other. | **14+ OpenAI-compat providers** (Gemini, Groq, Cerebras, SambaNova, GitHub Models, Mistral, DeepSeek, OpenRouter, Anthropic, OpenAI, xAI, Ollama, Ollama Cloud) + **opt-in local CLI harnesses** (`claude`, `opencode`, `freebuff`, `codex`, `gemini`). Per-account `KeyHealthMatrix`, proactive `x-ratelimit-*` cooldowns, 60s TPM window, `8s` Fast-TTFT multi-iteration failover, and live benchmark + Bayesian calibration. |
+| **⚖️ Hybrid Local / Cloud Inference** | Teams need privacy-first local models when offline or sensitive, and cloud frontier power when needed. | Explicit `LocalOnly`, `Hybrid`, and `CloudOnly` modes persisted end-to-end, Free-First Intelligent banding (Band 0 free → Band 1 ultra-low-cost → Band 2 frontier/CLI), deterministic context compaction, and anti-loop guards. |
+| **🛡️ Zero-Panic Rust Kernel & Citadel Privacy** | Personal and developer data (keys, finances, repos, messages) cannot sit in plaintext or crash on panics. | Single native binary (`ank-server`) with `clippy::unwrap_used` and `clippy::expect_used` denied at CI, per-tenant SQLCipher encrypted enclaves, auth/owner-gated MCP routes, TLS private-key hardening (`chmod 600`), and centralized secret redaction. |
+| **⚡ Autonomous Engineering Pipeline** | Single-thread chat loops freeze while coding, auditing repos, or running shell commands — and unchecked edits break builds. | 4-stage `engineering_pipeline.rs` (`planning` → isolated reusable Git worktrees `slot-0`/`slot-1` → execute/verify/cross-model adversarial review → PR & safe auto-merge), mechanical runtime guards (`check_truncated_write`, `shell_mismatch_hint`, `NoProgressDetector`, `sccache` detection), evolutionary `ProjectLedger` v2, and `Co-Authored-By: Aegis OS <aegisos@orioncrea.com>` attribution. |
+| **📚 Infinite Memory & 24/7 Proactive Engine** | Stateless threads forget preferences, commitments, and ongoing projects. | Layered L1/L2/L3 (LanceDB) memory, semantic personal ledger, `Chronos` idle consolidation & Night Shift governance (`MorningBriefing`), and non-intrusive Radar proactive action cards. |
 | **🌐 Omnichannel & Extensible** | Assistants locked inside one web tab are hard to use daily. | Embedded React UI + **Router v3 Inspector**, Aegis Connect WSS relay + mobile app, WhatsApp (Baileys) & native Telegram bot, Siren Voice, Integrated Chromium CDP Browser, MCP client, and Wasm plugin SDK. |
 
 ---
@@ -332,7 +332,7 @@ aegis-core/
 │   └── antigravity_bridge/ Python SDK worker & IDE hooks for Antigravity agent delegation
 ├── app/             Mobile client — React Native / Expo (Satellite and Cloud modes)
 ├── installer/       Deployment — install.sh, install.ps1, aegis CLI, systemd service
-├── docs/            ARCHITECTURE_MAP.md, architecture/router_v3.md, guides & benchmarks
+├── docs/            ARCHITECTURE_MAP.md, architecture/{router_v3,autonomous_engineering}.md, guides & benchmarks
 ├── governance/      Tickets (TICKETS_MASTER.md), active epics, architecture docs
 ├── run_sandbox.bat  Windows sandbox launcher (test web server + interactive CLI)
 └── distro/          NixOS immutable Linux distribution flake

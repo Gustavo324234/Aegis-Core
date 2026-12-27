@@ -90,7 +90,14 @@ impl FailureClass {
             let retry_after_secs = extract_retry_secs(&lc).unwrap_or(60);
             return Self::AccountRateLimit429 { retry_after_secs };
         }
-        if lc.contains("timed out") || lc.contains("timeout") || lc.contains("ttft") {
+        if lc.contains("timed out")
+            || lc.contains("timeout")
+            || lc.contains("ttft")
+            || lc.contains("stream interrupted")
+            || lc.contains("error decoding response body")
+            || lc.contains("connection reset")
+            || lc.contains("unexpected eof")
+        {
             return Self::TtftTimeout;
         }
         if lc.contains("503")
@@ -387,11 +394,21 @@ impl KeyHealthMatrix {
                         .key_model_cooldowns
                         .insert(pair, now + Duration::from_secs(86_400));
                 }
-                FailureClass::ModelIncompatible400
-                | FailureClass::UpstreamOutage5xx
-                | FailureClass::TtftTimeout
-                | FailureClass::PayloadTooLarge413
-                | FailureClass::Other => {}
+                FailureClass::ModelIncompatible400 => {
+                    state
+                        .key_model_cooldowns
+                        .insert(pair, now + Duration::from_secs(3600));
+                }
+                FailureClass::UpstreamOutage5xx | FailureClass::TtftTimeout => {
+                    let mult = 1u64
+                        .checked_shl(streak.saturating_sub(1).min(4))
+                        .unwrap_or(16);
+                    let secs = 180u64.saturating_mul(mult).min(1800);
+                    state
+                        .key_model_cooldowns
+                        .insert(pair, now + Duration::from_secs(secs));
+                }
+                FailureClass::PayloadTooLarge413 | FailureClass::Other => {}
             }
         }
         class.trips_provider_circuit()
@@ -657,5 +674,25 @@ mod tests {
         assert_eq!(parse_duration_secs("2m5.2s"), Some(126));
         assert_eq!(parse_duration_secs("45"), Some(45));
         assert_eq!(parse_duration_secs(""), None);
+    }
+
+    #[tokio::test]
+    async fn stream_interrupted_ejects_flaky_model_on_key() {
+        let err = "Hardware Failure: Stream Interrupted: error decoding response body";
+        let class = FailureClass::classify(err);
+        assert_eq!(class, FailureClass::TtftTimeout);
+
+        let matrix = KeyHealthMatrix::new();
+        matrix
+            .record_failure(
+                Some("or-1"),
+                "openrouter",
+                "nvidia/nemotron-3.5-lightning:free",
+                class,
+            )
+            .await;
+        let snap = matrix.snapshot().await;
+        assert!(!snap.is_key_model_healthy("or-1", "nvidia/nemotron-3.5-lightning:free"));
+        assert!(snap.is_key_model_healthy("or-1", "openai/gpt-oss-20b"));
     }
 }

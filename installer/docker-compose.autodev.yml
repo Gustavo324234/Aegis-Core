@@ -1,0 +1,41 @@
+services:
+  aegis-autodev:
+    build:
+      context: ..
+      dockerfile: installer/Dockerfile.autodev
+    restart: unless-stopped
+    ports:
+      # Bind to localhost only; access via SSH tunnel or reverse proxy.
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - aegis_autodev_data:/data
+      - aegis_autodev_repo:/workspace/repo
+      - aegis_cargo_cache:/usr/local/cargo/registry
+    environment:
+      AEGIS_ROOT_KEY: ${AEGIS_ROOT_KEY:?Set AEGIS_ROOT_KEY in .env.autodev}
+      AEGIS_DATA_DIR: /data
+      AEGIS_AUTODEV_ENABLED: "true"
+      AEGIS_AUTODEV_BRANCH: ${AEGIS_AUTODEV_BRANCH:-aegis/autodev}
+      AEGIS_AUTODEV_REPO_PATH: /workspace/repo
+      AEGIS_AUTODEV_REPO_URL: ${AEGIS_AUTODEV_REPO_URL:-https://github.com/Gustavo324234/Aegis-Core.git}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      # Optional LLM provider keys (set at least one in .env.autodev)
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f -k https://localhost:8000/health || curl -f http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  aegis_autodev_data:
+    driver: local
+  aegis_autodev_repo:
+    driver: local
+  aegis_cargo_cache:
+    driver: local

@@ -15,6 +15,37 @@ interface CompositeActionCardProps {
     tenantId: string;
     sessionKey: string;
     onResolved: (proposalId?: number | null) => void;
+    compactByDefault?: boolean;
+}
+
+function humanizeStepKind(raw: string): string {
+    switch (raw) {
+        case 'reschedule_calendar_event':
+            return 'Reprogramar evento en agenda';
+        case 'send_whatsapp':
+            return 'Enviar mensaje por WhatsApp';
+        case 'log_expense':
+            return 'Registrar gasto';
+        case 'create_reminder':
+            return 'Crear recordatorio';
+        case 'reschedule_reminder':
+        case 'reminder_reschedule':
+            return 'Reprogramar recordatorio';
+        case 'track_open_loop':
+            return 'Registrar seguimiento';
+        case 'prepare_briefing':
+            return 'Preparar resumen';
+        default:
+            return raw;
+    }
+}
+
+function cleanPreviewText(text?: string): string {
+    if (!text) return '';
+    if (text.trim().toLowerCase().startsWith('seguimiento anticipatorio:')) {
+        return 'Reprogramación sugerida';
+    }
+    return text.trim();
 }
 
 interface StepEdit {
@@ -35,6 +66,7 @@ export const CompositeActionCard: React.FC<CompositeActionCardProps> = ({
     tenantId,
     sessionKey,
     onResolved,
+    compactByDefault = false,
 }) => {
     const { t } = useTranslation();
     const steps: CompositeStep[] = useMemo(
@@ -42,6 +74,7 @@ export const CompositeActionCard: React.FC<CompositeActionCardProps> = ({
         [item.composite_plan],
     );
     const [now, setNow] = useState(() => Date.now());
+    const [isEditing, setIsEditing] = useState(!compactByDefault);
     const [edits, setEdits] = useState<Record<number, StepEdit>>(() => {
         const initial: Record<number, StepEdit> = {};
         steps.forEach((step, index) => {
@@ -148,18 +181,30 @@ export const CompositeActionCard: React.FC<CompositeActionCardProps> = ({
                         const timeKey = stepTimeKey(step);
                         const edit = edits[index] ?? {};
                         const label = step.label || step.kind;
+                        const displayLabel = compactByDefault ? humanizeStepKind(label) : label;
+                        const previewText = cleanPreviewText(edit.text);
                         return (
                             <li
                                 key={`${step.kind}-${index}`}
                                 className="rounded-lg bg-black/30 border border-white/10 px-2.5 py-2 space-y-1.5"
                             >
-                                <div className="text-[11px] font-mono text-indigo-200">
-                                    {index + 1}. {label}
-                                    {typeof payload.amount === 'number' || typeof payload.amount === 'string' ? (
-                                        <span className="text-white/70"> · ${String(payload.amount)}</span>
-                                    ) : null}
+                                <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-indigo-200">
+                                    <span className="truncate">
+                                        {index + 1}. {displayLabel}
+                                        {typeof payload.amount === 'number' || typeof payload.amount === 'string' ? (
+                                            <span className="text-white/70"> · ${String(payload.amount)}</span>
+                                        ) : null}
+                                    </span>
+                                    {!isEditing && timeKey && edit.time && (
+                                        <span className="text-[10px] font-mono text-white/55 shrink-0">
+                                            {edit.time}
+                                        </span>
+                                    )}
                                 </div>
-                                {textKey && (
+                                {!isEditing && textKey && previewText && (
+                                    <p className="text-[11px] text-white/65 truncate">{previewText}</p>
+                                )}
+                                {isEditing && textKey && (
                                     <textarea
                                         aria-label={`${label}: ${t('radar_step_text_label')}`}
                                         data-testid={`composite-step-text-${item.id}-${index}`}
@@ -170,7 +215,7 @@ export const CompositeActionCard: React.FC<CompositeActionCardProps> = ({
                                         className="w-full rounded-md bg-black/50 border border-white/10 px-2 py-1 text-[11px] text-white/85 focus:border-indigo-400/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 disabled:opacity-60"
                                     />
                                 )}
-                                {timeKey && (
+                                {isEditing && timeKey && (
                                     <input
                                         aria-label={`${label}: ${t('radar_step_time_label')}`}
                                         data-testid={`composite-step-time-${item.id}-${index}`}
@@ -231,6 +276,15 @@ export const CompositeActionCard: React.FC<CompositeActionCardProps> = ({
                             )}
                             {t('radar_execute_plan')}
                         </button>
+                        {compactByDefault && steps.some((s) => stepTextKey(s) || stepTimeKey(s)) && (
+                            <button
+                                type="button"
+                                onClick={() => setIsEditing((prev) => !prev)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-white/70 hover:text-white text-[11px] transition-colors"
+                            >
+                                {isEditing ? 'Ocultar edición' : 'Editar'}
+                            </button>
+                        )}
                         <button
                             type="button"
                             disabled={!canExecute}

@@ -122,7 +122,7 @@ pub fn execute_native_module_tool(
 
     let result = match module_id {
         "aegis.domain.creator" => creator::execute_creator_tool(&db, tool_name, &args)?,
-        "aegis.domain.dev" => dev::execute_dev_tool(&db, tool_name, &args)?,
+        "aegis.domain.dev" => dev::execute_dev_tool(&db, tenant_id, tool_name, &args)?,
         "aegis.domain.business" => business::execute_business_tool(&db, tool_name, &args)?,
         _ => {
             return Err(format!(

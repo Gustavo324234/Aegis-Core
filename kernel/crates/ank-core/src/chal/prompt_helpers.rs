@@ -531,7 +531,11 @@ impl CognitiveHAL {
                 chars.next();
             }
             let slice = &text[start..end];
-            if is_ws {
+            if is_ws
+                || slice.contains("[AEGIS_PROJECT_OPTIONS:")
+                || slice.contains("[AEGIS_FOLLOWUPS:")
+                || slice.contains("[AEGIS_VIDEO_CARD:")
+            {
                 out.push_str(slice);
             } else {
                 let clean = slice.trim_matches(|c: char| {
@@ -540,10 +544,15 @@ impl CognitiveHAL {
                         '"' | '\'' | '`' | ',' | '.' | ';' | ':' | '(' | ')' | '[' | ']'
                     )
                 });
-                if Self::is_likely_api_key_token(clean)
-                    || (clean.len() >= 30
-                        && (clean.contains('.') || clean.chars().all(|c| c.is_ascii_hexdigit())))
-                {
+                let is_hex_secret =
+                    clean.len() >= 30 && clean.chars().all(|c| c.is_ascii_hexdigit());
+                let is_jwt_token = clean.len() >= 36
+                    && clean.starts_with("eyJ")
+                    && !clean.contains('/')
+                    && !clean.contains('\\')
+                    && !clean.contains("://")
+                    && clean.matches('.').count() == 2;
+                if Self::is_likely_api_key_token(clean) || is_hex_secret || is_jwt_token {
                     out.push_str(&slice.replace(clean, &Self::mask_single_key(clean)));
                 } else {
                     out.push_str(slice);

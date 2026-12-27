@@ -4,6 +4,7 @@ use axum::{
     Router,
 };
 
+mod daily_hub;
 mod devices;
 mod mobile_ingest;
 mod panels;
@@ -28,6 +29,7 @@ pub use summary_facts::{get_chronos_events, ChronosEventsQuery, UpdateFactReques
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/summary", get(summary_facts::get_personal_summary))
+        .route("/daily-hub", get(daily_hub::get_daily_hub))
         .route(
             "/facts/:id",
             delete(summary_facts::delete_fact).put(summary_facts::update_fact),

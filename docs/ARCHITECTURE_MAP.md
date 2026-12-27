@@ -16,7 +16,10 @@
 | `app/` | React Native / Expo mobile client |
 | `tools/` | `whatsapp_bridge/` (Node.js Baileys `:8100`), `agent_sandbox/`, `sync_tickets_master.py` |
 | `governance/` | `TICKETS_MASTER.md`, `EPIC_*.md`, `Tickets/CORE-NNN.md`, `AEGIS_MASTER_CODEX.md` |
-| `docs/architecture/` | Deep design specs (e.g. `router_v3.md`) |
+| `docs/architecture/` | Deep design specs (`router_v3.md`, `autonomous_engineering.md`) |
+| `docs/SESSION_HANDOFF.md` | Latest branch summary, sandbox startup invariants, and next-session handoff notes |
+| `AGENTS.md` | Root contract for coding agents & contributors (zero-panic clippy, tenant isolation, commit trailer, PowerShell notes) |
+| `installer/docker-compose.autodev.yml` | 24/7 VPS AutoDev deployment stack (paired with `Dockerfile.autodev` and `deploy-autodev-vps.sh`) pushing to `aegis/autodev` |
 
 ---
 
@@ -46,21 +49,24 @@
 | `context_builder.rs` | Prompt assembly, tool selection (`select_chat_tool_names`), piggyback guards |
 | `drivers/cloud.rs` | `CloudProxyDriver`, split `TTFT`/`stream_idle` timeouts, `x-ratelimit-*` cb, `provider_display_name`, Groq TPM truncation, Gemini tool history sanitizer |
 | `drivers/cli_harness.rs` | Opt-in `CliHarnessDriver` (`claude`, `opencode`, `freebuff`, `codex`, `gemini`) + `PATH` detection |
+| `runtime_guards.rs` | Mechanical guards: `check_truncated_write`, `shell_mismatch_hint`, `NoProgressDetector`, cached `has_sccache` probe |
 | `tools/channels_users.rs` | WhatsApp & user-channel tools |
 
 ### Other Core Subsystems (`ank-core/src/`)
-- `agents/` — `orchestrator.rs`, `ownership.rs` (parallel file ownership registry), `instructions.rs`
+- `agents/` — `orchestrator.rs`, `ownership.rs` (parallel file ownership registry), `instructions.rs`, `project_ledger.rs` (`ProjectLedger` v2: backlog, playbook rules, Night Shift config, Morning Briefings)
+- `agents/orchestrator/engineering_pipeline.rs` — Autonomous 4-stage pipeline (`planning` → isolated worktree → execute/verify/cross-model adversarial review → PR & safe auto-merge)
+- `workspace/scout.rs` — Proactive read-only `ProjectScout` feeding unapproved proposals into `ProjectLedger.backlog`
 - `enclave/` — `master.rs`, `TenantDB` (SQLCipher per-tenant encryption)
 - `whatsapp/manager.rs` — Node.js bridge lifecycle & logging (`<data_dir>/logs/whatsapp_bridge.log`)
-- `git/bridge.rs` — Git operations + `Co-Authored-By: Aegis OS` trailer, protected-branch guards, and `manage_git_pr` agent tool
-- `components/settings/WorkspaceGitHubCard.tsx` — UI for configuring tenant `project_root`, `github_repo`, and encrypted `github_token`
-- `scheduler/` & `chronos/` — PCB scheduling, persistence, anticipatory daemon
+- `git/bridge.rs` — Git operations, `WorktreeGuard` reusable slots (`slot-0`, `slot-1`), `Co-Authored-By: Aegis OS <aegisos@orioncrea.com>` trailer, protected-branch guards, and `manage_git_pr` agent tool
+- `scheduler/` & `chronos/` — PCB scheduling, persistence, anticipatory daemon, and `chronos/night_shift.rs` (24/7 idle/overnight mission scheduler & Morning Briefings)
 
 ### `ank-http/src/routes/` & `ank-server/`
 - `router_api.rs` — `/api/router/{keys/*,models,sync,status,stats,v3/inspector,inference-mode,modules/*}`
 - `mcp_api.rs` — Auth/owner-gated MCP server registration & tool routes (`SEC-01`)
 - `music_api.rs` — Spotify search/related (`limit=10`)
 - `system_config_api.rs` — TLS key handling (`chmod 600`, `SEC-04`)
+- `ank-http/src/routes/personal/daily_hub.rs` — Personal Daily Hub API endpoints aggregating daily summary, tasks, and quick actions
 - `ank-server/src/main.rs` — Unified HTTP + gRPC server, `.env` global key seeding
 
 ---
@@ -73,6 +79,12 @@
 | `components/settings/MotorAiTab.tsx` | Engine settings tab (mounts `InferenceModeSelector` & `RouterInspector`) |
 | `components/settings/InferenceModeSelector.tsx` | `LocalOnly` / `Hybrid` / `CloudOnly` selector (`GET/PUT /api/router/inference-mode`) |
 | `components/settings/RouterInspector.tsx` | Router v3 Inspector UI (`GET /api/router/v3/inspector`) |
+| `components/settings/WorkspaceGitHubCard.tsx` | UI for configuring tenant `project_root`, `github_repo`, and encrypted `github_token` |
+| `components/chat/MissionControlCard.tsx` | Live `MissionProgress` stage/attempt card for autonomous engineering runs |
+| `components/chat/ProjectOptionsCard.tsx` | Project selector and quick workspace action card in chat |
+| `components/chat/FollowupChips.tsx` | Contextual 1-click follow-up action chips rendered below assistant responses |
+| `components/proactive/NightShiftCard.tsx` | Night Shift window, mission budget, and Morning Briefing approval UI |
+| `components/proactive/DailyCommandBar.tsx` | Proactive Daily Command Bar widget for quick daily hub actions |
 | `components/MusicPlayer.tsx` | Playback, shuffle, seek, mute, Spotify embed dedupe |
 | `store/slices/chatSlice.ts` | Chat WS state & `[CONTEXT: ...]` history sanitizer |
 

@@ -15,9 +15,22 @@ opening up to the community — contributions of any kind are genuinely apprecia
 
 ---
 
-## 🎯 Active Project Focus: EPIC 58 — Personal Assistant Experience & Zero-Friction UX
+## 🎯 Active Contributor Workflow & 24/7 AutoDev
 
-Our current top priority is **[EPIC 58](governance/EPIC_58_PERSONAL_ASSISTANT_UX_AND_COMMUNITY.md)**: making Aegis the ultimate **single-infinite-chat personal assistant** with instant personal tools (semantic expense tracking, reminders, long-term memory), `Chronos` nightly memory consolidation, and a **1-step Zero-Friction Onboarding UX** that anyone can install and use in under 60 seconds.
+Before picking up a task or writing code:
+
+1. Read **[AGENTS.md](AGENTS.md)** for zero-panic rules, security invariants, commit attribution, and verification commands.
+2. Read **[docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md)** first to locate exact crates, routes, and UI components without broad searches.
+3. Discover real **`Good First Issues`** via **Aegis Dev Studio → Colaboradores & Onboarding**, where `dev_sync_scout_issues` generates up-to-date starter issues directly from the live repository scan.
+
+### How the 24/7 AutoDev Branch Works (`aegis/autodev`)
+
+Aegis can run an autonomous improvement loop continuously on a VPS using the deployment kit in `installer/` (`Dockerfile.autodev`, `docker-compose.autodev.yml`, `deploy-autodev-vps.sh`).
+
+- Autonomous changes **never** merge or push directly to `main` / `master`.
+- Each candidate change is verified (formatting, strict Clippy, targeted tests, and UI checks where relevant), cross-reviewed, and pushed to **`origin/aegis/autodev`**.
+- Human maintainers inspect and promote verified batches to `main` via the GitHub compare URL:
+  `https://github.com/Gustavo324234/Aegis-Core/compare/main...aegis/autodev?expand=1`
 
 ---
 
@@ -38,25 +51,22 @@ Once a prompt or tool flow passes 100% in `tools/agent_sandbox/`, it can be port
 
 ---
 
-## 🌟 Open Tickets & `Good First Issues` ([EPIC 58](governance/EPIC_58_PERSONAL_ASSISTANT_UX_AND_COMMUNITY.md))
+## 🌟 Finding `Good First Issues` & Open Work
 
-If you are looking to make your first contribution, pick any of these open tickets or consult [governance/TICKETS_MASTER.md](governance/TICKETS_MASTER.md):
+Instead of maintaining a static table that quickly goes stale, Aegis generates starter tasks directly from the live repository:
 
-| Ticket | Area | Difficulty | Description |
-| :--- | :--- | :--- | :--- |
-| **[CORE-378](governance/Tickets/CORE-378.md)** | `shell/ui` (React/TS) | 🟢 **Good First Issue** | Persist `sessionKey` in `sessionStorage` so refreshing the browser (`F5`) does not force a logout in `App.tsx`. |
-| **[CORE-379](governance/Tickets/CORE-379.md)** | `shell/ui` (React/TS) | 🟢 **Good First Issue** | Replace kernel jargon (*"Operator"*, *"Executing Syscall"*) in `ChatTerminal.tsx` with friendly personal assistant labels and add a **Memory / Expenses / Background Jobs** side panel. |
-| **[CORE-377](governance/Tickets/CORE-377.md)** | `shell/ui` + `ank-http` | 🟡 **Medium** | Create a **1-Step Personal Onboarding Wizard** on `localhost` (*Name + Password + API Key/Ollama*) so new users skip the 6-step enterprise setup flow. |
-| **[CORE-375](governance/Tickets/CORE-375.md)** | `ank-core` (Rust) | 🟡 **Medium** | Port the instant personal tools (`log_expense_or_entry`, `query_ledger`, `remember_fact`, `manage_reminder`) from the Sandbox into `tool_registry.rs` and `orchestrator.rs`. |
-| **[CORE-376](governance/Tickets/CORE-376.md)** | `ank-core` (Rust) | 🟡 **Medium** | Connect `ChronosDaemon` (`chronos/mod.rs`) to real tenant conversation history instead of static test text to extract implicit long-term memories. |
+1. Open **Aegis Dev Studio → Colaboradores & Onboarding** and trigger **`dev_sync_scout_issues`** to sync fresh `Good First Issues` grounded in the current codebase.
+2. For broader roadmap context and active epics, check [governance/TICKETS_MASTER.md](governance/TICKETS_MASTER.md).
+3. Review recent verified autonomous commits on the `aegis/autodev` branch if you want to help test, polish, or split improvements into focused PRs.
 
 ---
 
 ## Before You Start
 
-1. Check [governance/TICKETS_MASTER.md](governance/TICKETS_MASTER.md) and [governance/EPIC_58_PERSONAL_ASSISTANT_UX_AND_COMMUNITY.md](governance/EPIC_58_PERSONAL_ASSISTANT_UX_AND_COMMUNITY.md) for open tickets
-2. If your change maps to an open ticket, mention its `CORE-XXX` ID in your PR
-3. If you're building something new, open an Issue first so we can discuss scope
+1. Read [AGENTS.md](AGENTS.md) and [docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md).
+2. Check **Aegis Dev Studio → Colaboradores & Onboarding** (`dev_sync_scout_issues`) or [governance/TICKETS_MASTER.md](governance/TICKETS_MASTER.md) for open work.
+3. If your change maps to an open ticket, mention its `CORE-XXX` ID in your PR.
+4. If you're building something new, open an Issue first so we can discuss scope.
 
 ---
 
@@ -161,6 +171,12 @@ The release pipeline reads commit types to generate version bumps:
 - `fix:` → patch
 - `feat:` → minor
 - `chore:` → no bump
+
+Append the Aegis co-author trailer to every commit (required for autonomous and agent-assisted commits):
+
+```text
+Co-Authored-By: Aegis OS <aegisos@orioncrea.com>
+```
 
 ---
 

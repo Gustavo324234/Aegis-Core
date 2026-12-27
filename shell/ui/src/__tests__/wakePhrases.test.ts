@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
     detectPersonaTone,
     isFarewellUtterance,
+    matchFuzzyWakeTranscript,
     pickWakeFarewell,
     pickWakeGreeting,
 } from '../audio/wakePhrases';
@@ -46,5 +47,33 @@ describe('wakePhrases', () => {
 
         expect(isFarewellUtterance('¿Qué hora es?')).toBe(false);
         expect(isFarewellUtterance('Gracias, ¿podés decirme el clima?')).toBe(false);
+    });
+
+    it('matches phonetic variants and mid-sentence wake words over background music', () => {
+        expect(matchFuzzyWakeTranscript('Yarvis', 'Jarvis')).toEqual({
+            matched: true,
+            wakeOnly: true,
+            command: '',
+        });
+        expect(matchFuzzyWakeTranscript('Charvis poné Las Pastillas', 'Jarvis')).toEqual({
+            matched: true,
+            wakeOnly: false,
+            command: 'poné Las Pastillas',
+        });
+        expect(matchFuzzyWakeTranscript('de música ligera Jarvis', 'Jarvis')).toEqual({
+            matched: true,
+            wakeOnly: true,
+            command: '',
+        });
+        expect(matchFuzzyWakeTranscript('Jarbis escuchame, qué hora es', 'Jarvis')).toEqual({
+            matched: true,
+            wakeOnly: false,
+            command: 'qué hora es',
+        });
+        expect(matchFuzzyWakeTranscript('hola marcos cómo estás', 'Jarvis')).toEqual({
+            matched: false,
+            wakeOnly: false,
+            command: '',
+        });
     });
 });
