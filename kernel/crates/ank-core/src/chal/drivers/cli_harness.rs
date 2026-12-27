@@ -254,23 +254,23 @@ fn is_harness_in_cooldown(id: &str) -> bool {
 /// RAII guard that kills the entire spawned process tree on Windows if the
 /// stream is dropped before the child process exits cleanly.
 struct ChildProcessTreeGuard {
+    #[cfg_attr(not(windows), allow(dead_code))]
     pid: Option<u32>,
     completed: bool,
 }
 
 impl Drop for ChildProcessTreeGuard {
     fn drop(&mut self) {
-        if self.completed {
-            return;
-        }
-        #[cfg(windows)]
-        if let Some(pid) = self.pid {
-            let _ = std::process::Command::new("taskkill")
-                .args(["/F", "/T", "/PID", &pid.to_string()])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+        if !self.completed {
+            #[cfg(windows)]
+            if let Some(pid) = self.pid {
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/F", "/T", "/PID", &pid.to_string()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
         }
     }
 }

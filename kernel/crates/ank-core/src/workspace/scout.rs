@@ -127,7 +127,7 @@ impl ProjectScout {
             &mut rust_files_without_tests,
         );
 
-        file_sizes.sort_by(|a, b| b.lines.cmp(&a.lines));
+        file_sizes.sort_by_key(|a| std::cmp::Reverse(a.lines));
         let largest_files: Vec<FileHotspot> = file_sizes.into_iter().take(5).collect();
         todos.truncate(10);
 
