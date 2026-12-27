@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.43.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.42.0...shell-ui-v1.43.0) (2026-12-27)
+
+
+### Features
+
+* Aegis OS co-author, zero-config workspace, git worktrees, auto-delegation, and multi-OS CI ([#465](https://github.com/Gustavo324234/Aegis-Core/issues/465)) ([51e1ace](https://github.com/Gustavo324234/Aegis-Core/commit/51e1acefc95595f0bfb20bf215bacf5b24ae479b))
+
 ## [1.42.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.41.0...shell-ui-v1.42.0) (2026-12-25)
 
 
