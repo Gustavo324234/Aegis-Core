@@ -325,6 +325,16 @@ impl CognitiveHAL {
                 match orchestrator_opt {
                     None => "{\"error\":\"AgentOrchestrator not configured\"}".to_string(),
                     Some(orchestrator) => {
+                        let caller_tenant = pcb.tenant_id.as_deref().unwrap_or("");
+                        let owns_agent = {
+                            let tree = orchestrator.tree.read().await;
+                            tree.get(&agent_uuid).is_some_and(|n| {
+                                !caller_tenant.is_empty() && n.tenant_id == caller_tenant
+                            })
+                        };
+                        if !owns_agent {
+                            return "{\"error\":\"forbidden\"}".to_string();
+                        }
                         if orchestrator.answer_user_question(agent_uuid, answer).await {
                             "{\"status\":\"answer_delivered\"}".to_string()
                         } else {
@@ -345,9 +355,11 @@ impl CognitiveHAL {
                 };
 
                 let project_id = {
+                    let caller_tenant = pcb.tenant_id.as_deref().unwrap_or("");
                     let tree = orchestrator.tree.read().await;
                     tree.all_nodes()
                         .iter()
+                        .filter(|n| !caller_tenant.is_empty() && n.tenant_id == caller_tenant)
                         .filter_map(|n| {
                             if let crate::agents::node::AgentRole::ProjectSupervisor {
                                 name, ..

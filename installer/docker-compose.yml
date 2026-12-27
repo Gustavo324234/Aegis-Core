@@ -3,13 +3,13 @@ services:
     image: ghcr.io/gustavo324234/aegis-core:latest
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${AEGIS_HTTP_HOST_BIND:-127.0.0.1}:8000:8000"
       - "${AEGIS_GRPC_HOST_BIND:-127.0.0.1}:50051:50051"
     volumes:
       - aegis_data:/data
       - /etc/aegis:/etc/aegis:ro
     environment:
-      AEGIS_ROOT_KEY: ${AEGIS_ROOT_KEY}
+      AEGIS_ROOT_KEY: ${AEGIS_ROOT_KEY:?AEGIS_ROOT_KEY is required}
       AEGIS_DATA_DIR: /data
       AEGIS_GRPC_BIND: ${AEGIS_GRPC_BIND:-0.0.0.0}
       AEGIS_MTLS_STRICT: ${AEGIS_MTLS_STRICT:-false}

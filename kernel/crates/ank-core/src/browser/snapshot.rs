@@ -36,7 +36,9 @@ pub const SNAPSHOT_EXTRACT_JS: &str = r#"(() => {
     const tag = el.tagName.toLowerCase();
     const role = el.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'input' || tag === 'textarea' ? 'textbox' : tag === 'select' ? 'select' : 'button');
     const label = (el.getAttribute('aria-label') || el.innerText || el.getAttribute('placeholder') || el.getAttribute('name') || el.getAttribute('value') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
-    const val = (typeof el.value === 'string' ? el.value : '').slice(0, 60);
+    const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+    const isSensitive = el.type === 'password' || ac.includes('password') || ac.includes('one-time-code') || ac.includes('cc-');
+    const val = isSensitive ? '' : (typeof el.value === 'string' ? el.value : '').slice(0, 60);
     el.setAttribute('data-aegis-ref', String(idx));
     refs.push({
       ref_id: idx,

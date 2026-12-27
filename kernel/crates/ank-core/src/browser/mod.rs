@@ -628,8 +628,8 @@ impl BrowserManager {
             "click" => {
                 let r = target_ref.ok_or_else(|| anyhow!("ref_id inválido o no encontrado"))?;
                 let js = format!(
-                    "(() => {{ const el = document.querySelector('{}'); if (!el) return false; el.click(); return true; }})()",
-                    r.selector.replace('\'', "\\'")
+                    "(() => {{ const el = document.querySelector({}); if (!el) return false; el.click(); return true; }})()",
+                    serde_json::to_string(&r.selector)?
                 );
                 cdp.call(Some(&sid), "Runtime.evaluate", json!({ "expression": js }))
                     .await?;
@@ -638,8 +638,8 @@ impl BrowserManager {
                 let r = target_ref.ok_or_else(|| anyhow!("ref_id inválido o no encontrado"))?;
                 let val = text.unwrap_or("");
                 let js = format!(
-                    "(() => {{ const el = document.querySelector('{}'); if (!el) return false; el.focus(); el.value = {}; el.dispatchEvent(new Event('input', {{ bubbles: true }})); return true; }})()",
-                    r.selector.replace('\'', "\\'"),
+                    "(() => {{ const el = document.querySelector({}); if (!el) return false; el.focus(); el.value = {}; el.dispatchEvent(new Event('input', {{ bubbles: true }})); return true; }})()",
+                    serde_json::to_string(&r.selector)?,
                     serde_json::to_string(val)?
                 );
                 cdp.call(Some(&sid), "Runtime.evaluate", json!({ "expression": js }))
@@ -724,10 +724,9 @@ impl BrowserManager {
             "click" => {
                 let sel = resolved_selector
                     .ok_or_else(|| anyhow!("No se encontró el selector de la acción web"))?;
-                let escaped = sel.replace('\'', "\\'");
                 let js = format!(
-                    "(() => {{ const el = document.querySelector('{}'); if (!el) return false; el.click(); return true; }})()",
-                    escaped
+                    "(() => {{ const el = document.querySelector({}); if (!el) return false; el.click(); return true; }})()",
+                    serde_json::to_string(&sel)?
                 );
                 cdp.call(Some(&sid), "Runtime.evaluate", json!({ "expression": js }))
                     .await?;

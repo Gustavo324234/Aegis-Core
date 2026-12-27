@@ -252,7 +252,8 @@ fn payload_person_ids(payload: &Value) -> Vec<i64> {
 /// Evalúa `conditions_json` contra el payload/entidades de la oportunidad.
 pub fn conditions_match(conditions: &Value, payload: &Value, params: &Value) -> bool {
     let Some(cond) = conditions.as_object() else {
-        return true;
+        // Fail closed if standing order conditions are corrupted or not a JSON object.
+        return false;
     };
     if let Some(max_amount) = cond.get("max_amount").and_then(|v| v.as_f64()) {
         match params

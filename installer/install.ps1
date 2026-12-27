@@ -220,8 +220,11 @@ function Verify-FileHash {
         [string]$expectedHash
     )
     if (-not $expectedHash) {
-        Write-Warn "Suma de comprobacion SHA256 no encontrada para $(Split-Path $filePath -Leaf) — procediendo con advertencia."
-        return
+        if ($env:AEGIS_ALLOW_UNVERIFIED_INSTALL -eq "1") {
+            Write-Warn "Suma de comprobacion SHA256 no encontrada para $(Split-Path $filePath -Leaf) — procediendo por AEGIS_ALLOW_UNVERIFIED_INSTALL=1."
+            return
+        }
+        Write-Fail "ERROR CRITICO DE SEGURIDAD: No se encontro la suma SHA256 para $(Split-Path $filePath -Leaf). Abortando (usá AEGIS_ALLOW_UNVERIFIED_INSTALL=1 solo para desarrollo)."
     }
     
     $cleanExpected = $expectedHash.Split()[0].Trim().ToLower()

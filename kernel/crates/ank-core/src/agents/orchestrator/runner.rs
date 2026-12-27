@@ -554,9 +554,14 @@ impl AgentOrchestrator {
                     // CORE-384: Si AntigravityRunner está activo y no resolvió un CLI harness, delegar al SDK
                     if agy_completed.is_none() && agy_runner.is_enabled() {
                         let orch_opt = hal.agent_orchestrator.read().await.clone();
+                        let scoped_agy_session = if !node_tenant_id.trim().is_empty() {
+                            format!("{}:{}", node_tenant_id.trim(), project_id_for_agy)
+                        } else {
+                            project_id_for_agy.clone()
+                        };
                         match agy_runner
                             .dispatch_turn(
-                                &project_id_for_agy,
+                                &scoped_agy_session,
                                 &system_prompt,
                                 &effective_task,
                                 |desc| {
@@ -1216,7 +1221,13 @@ pub(super) fn extract_verify_branch_marker(task: &str) -> (String, Option<String
     let cleaned = format!("{}{}", &task[..start], &after[end_rel + 1..])
         .trim()
         .to_string();
+    let safe_ref_chars = raw_branch
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'));
     let valid_branch = (!raw_branch.is_empty()
+        && !raw_branch.starts_with('-')
+        && !raw_branch.contains("..")
+        && safe_ref_chars
         && !crate::git::bridge::GitHubBridge::is_protected_branch(raw_branch))
     .then(|| raw_branch.to_string());
     (cleaned, valid_branch)

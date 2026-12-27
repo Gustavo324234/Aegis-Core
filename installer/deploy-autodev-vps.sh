@@ -50,14 +50,31 @@ EOF
   exit 0
 fi
 
-# Load variables safely to construct the compare URL and run basic checks.
-set -a
-# shellcheck source=/dev/null
-source "$ENV_FILE"
-set +a
+# Load variables literally (without executing shell code) to construct the compare URL and run basic checks.
+while IFS= read -r raw_line || [ -n "$raw_line" ]; do
+  line="${raw_line%$'\r'}"
+  case "$line" in
+    ""|\#*) continue ;;
+  esac
+  if [[ "$line" == *=* ]]; then
+    key="${line%%=*}"
+    val="${line#*=}"
+    if [[ "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+      if [[ "$val" =~ ^\"(.*)\"$ ]] || [[ "$val" =~ ^\'(.*)\'$ ]]; then
+        val="${BASH_REMATCH[1]}"
+      fi
+      export "${key}=${val}"
+    fi
+  fi
+done < "$ENV_FILE"
 
 AUTODEV_BRANCH="${AEGIS_AUTODEV_BRANCH:-aegis/autodev}"
 REPO_URL="${AEGIS_AUTODEV_REPO_URL:-https://github.com/Gustavo324234/Aegis-Core.git}"
+
+if [ "$AUTODEV_BRANCH" = "main" ] || [ "$AUTODEV_BRANCH" = "master" ]; then
+  echo "Error: Refusing to run AutoDev on protected branch '${AUTODEV_BRANCH}'." >&2
+  exit 1
+fi
 
 if [ -z "${AEGIS_ROOT_KEY:-}" ] || [ "${AEGIS_ROOT_KEY}" = "CHANGE_ME_GENERATE_WITH_OPENSSL_RAND_HEX_32" ]; then
   echo "Error: Please set a real AEGIS_ROOT_KEY in ${ENV_FILE}." >&2

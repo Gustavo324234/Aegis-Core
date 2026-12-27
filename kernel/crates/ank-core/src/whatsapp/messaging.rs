@@ -156,21 +156,32 @@ pub fn cancel_pending_messages(db: &TenantDB, target: Option<&str>) -> Result<us
     Ok(removed)
 }
 
-fn load_send_log(db: &TenantDB, now: u64) -> Vec<SendLogEntry> {
+fn load_send_log(db: &TenantDB, now: u64) -> Result<Vec<SendLogEntry>, String> {
     let cutoff = now.saturating_sub(86_400);
-    db.get_kv(KV_SEND_LOG)
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str::<Vec<SendLogEntry>>(&raw).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|e| e.ts >= cutoff)
-        .collect()
+    let raw = db.get_kv(KV_SEND_LOG).map_err(|e| {
+        format!(
+            "No se pudo leer el historial de envíos (fail-closed): {}",
+            e
+        )
+    })?;
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+    if raw.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let parsed = serde_json::from_str::<Vec<SendLogEntry>>(&raw).map_err(|e| {
+        format!(
+            "Historial de envíos corrupto (fail-closed para proteger anti-spam): {}",
+            e
+        )
+    })?;
+    Ok(parsed.into_iter().filter(|e| e.ts >= cutoff).collect())
 }
 
 pub fn get_rate_usage(db: &TenantDB) -> RateUsageStats {
     let now = now_epoch();
-    let log = load_send_log(db, now);
+    let log = load_send_log(db, now).unwrap_or_default();
     let config = get_rate_config(db);
     RateUsageStats {
         sent_last_minute: log.iter().filter(|e| now.saturating_sub(e.ts) < 60).count(),
@@ -194,7 +205,7 @@ pub(crate) fn check_rate_limit_at(
     now: u64,
 ) -> Result<(), String> {
     let cfg = get_rate_config(db);
-    let log = load_send_log(db, now);
+    let log = load_send_log(db, now)?;
     let msg_hash = hash_message(to_jid, text);
 
     if let Some(last) = log.iter().max_by_key(|e| e.ts) {
@@ -277,7 +288,7 @@ pub(crate) fn record_outbound_send_at(
     text: &str,
     now: u64,
 ) -> Result<()> {
-    let mut log = load_send_log(db, now);
+    let mut log = load_send_log(db, now).map_err(|e| anyhow!(e))?;
     log.push(SendLogEntry {
         ts: now,
         to_jid: to_jid.to_string(),

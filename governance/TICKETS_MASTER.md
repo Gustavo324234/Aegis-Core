@@ -36,7 +36,7 @@
 | EPIC 70 | Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad | ✅ Completa | 100% (5/5 Done — PR #410) |
 | EPIC 71 | Inferencia Local/Híbrida y Modo Gratuito sin Publicidad | ✅ Done | 100% (12/12 Done — CORE-490, CORE-491, CORE-492, CORE-493, CORE-494, CORE-495, CORE-496, CORE-497, CORE-498, CORE-499, CORE-500, CORE-501) |
 | EPIC 72 | Cognitive Router v3: Universal Multi-Account, Fast-TTFT & Live Quality Intelligence | ✅ Completa | 100% (9/9 Done — CORE-511..519) |
-| EPIC 73 | Comprehensive Security Hardening & Code Audit Remediation | 🚧 En Curso | 67% (8/12 Done — CORE-520..527) |
+| EPIC 73 | Comprehensive Security Hardening & Code Audit Remediation | ✅ Completa | 100% (12/12 Done — CORE-520..531) |
 
 ## EPIC 49 — Cognitive Loop
 
@@ -472,10 +472,10 @@
 | CORE-525 | security | Auth, OAuth, Relay & Secret Exposure Hardening | ✅ Done | Alta | Kernel Engineer |
 | CORE-526 | security | Voice Biometrics Gate Consistency & Siren Hardening | ✅ Done | Alta | Kernel Engineer |
 | CORE-527 | security | Frontend Web Security (shell/ui) | ✅ Done | Alta | Frontend Engineer |
-| CORE-528 | security | SSRF, Lock-Across-Await & File Upload Hardening | 📥 Todo | Alta | Kernel Engineer |
-| CORE-529 | security | Multi-Tenant Isolation in Agents, Scheduler, DAG & Orchestrator | 📥 Todo | Alta | Kernel Engineer |
-| CORE-530 | security | Prompt Injection Mitigations, Rate-Limiting & Cryptographic Hygiene | 📥 Todo | Media | Kernel Engineer |
-| CORE-531 | chore | Infrastructure, Docker, Installers & Bridge Hardening | 📥 Todo | Media | DevSecOps / SRE |
+| CORE-528 | security | SSRF, Lock-Across-Await & File Upload Hardening | ✅ Done | Alta | Kernel Engineer |
+| CORE-529 | security | Multi-Tenant Isolation in Agents, Scheduler, DAG & Orchestrator | ✅ Done | Alta | Kernel Engineer |
+| CORE-530 | security | Prompt Injection Mitigations, Rate-Limiting & Cryptographic Hygiene | ✅ Done | Media | Kernel Engineer |
+| CORE-531 | chore | Infrastructure, Docker, Installers & Bridge Hardening | ✅ Done | Media | DevSecOps / SRE |
 
 ## EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad
 

@@ -107,6 +107,14 @@ verify_sha256() {
     local file="$1"
     local expected_hash="$2"
     local actual_hash=""
+
+    if [[ -z "$expected_hash" ]]; then
+        if [[ "${AEGIS_ALLOW_UNVERIFIED_INSTALL:-0}" == "1" ]]; then
+            warn "SHA256 checksum missing for $file — continuing due to AEGIS_ALLOW_UNVERIFIED_INSTALL=1."
+            return 0
+        fi
+        error "SHA256 checksum missing for $file. Refusing unverified install (set AEGIS_ALLOW_UNVERIFIED_INSTALL=1 to override)."
+    fi
     
     if command -v sha256sum &>/dev/null; then
         actual_hash=$(sha256sum "$file" | awk '{print $1}')
@@ -115,8 +123,11 @@ verify_sha256() {
     elif command -v openssl &>/dev/null; then
         actual_hash=$(openssl dgst -sha256 "$file" | awk '{print $2}')
     else
-        warn "Neither sha256sum, shasum, nor openssl found. Skipping hash verification."
-        return 0
+        if [[ "${AEGIS_ALLOW_UNVERIFIED_INSTALL:-0}" == "1" ]]; then
+            warn "No SHA256 tool found — continuing due to AEGIS_ALLOW_UNVERIFIED_INSTALL=1."
+            return 0
+        fi
+        error "Neither sha256sum, shasum, nor openssl found. Refusing unverified install (set AEGIS_ALLOW_UNVERIFIED_INSTALL=1 to override)."
     fi
     
     if [[ "$expected_hash" != "$actual_hash" ]]; then

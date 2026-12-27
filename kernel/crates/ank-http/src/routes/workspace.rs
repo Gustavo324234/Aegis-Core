@@ -183,7 +183,13 @@ async fn upload(
         }
     }
 
+    const MAX_UPLOAD_BYTES: usize = 20 * 1024 * 1024;
     let file_data = file_data.ok_or_else(|| AegisHttpError::BadRequest("Missing file".into()))?;
+    if file_data.len() > MAX_UPLOAD_BYTES {
+        return Err(AegisHttpError::BadRequest(
+            "File exceeds maximum upload size (20 MB)".into(),
+        ));
+    }
     let original_name =
         original_name.ok_or_else(|| AegisHttpError::BadRequest("Missing filename".into()))?;
 
@@ -202,6 +208,8 @@ async fn upload(
         return Err(AegisHttpError::BadRequest("Invalid filename format".into()));
     }
 
+    ank_core::enclave::validate_tenant_id(&auth.tenant_id)
+        .map_err(|_| AegisHttpError::BadRequest("Invalid tenant_id".into()))?;
     let base = state
         .config
         .data_dir
@@ -213,9 +221,20 @@ async fn upload(
         .await
         .map_err(|e| AegisHttpError::Internal(anyhow::Error::from(e)))?;
 
-    let file_path = base.join(&safe_name);
+    let base_canon = fs::canonicalize(&base)
+        .await
+        .map_err(|e| AegisHttpError::Internal(anyhow::Error::from(e)))?;
+    let file_path = base_canon.join(&safe_name);
 
-    if !file_path.starts_with(&base) {
+    if let Ok(meta) = fs::symlink_metadata(&file_path).await {
+        if meta.file_type().is_symlink() {
+            return Err(AegisHttpError::BadRequest(
+                "Refusing to overwrite symlink".into(),
+            ));
+        }
+    }
+
+    if !file_path.starts_with(&base_canon) {
         return Err(AegisHttpError::BadRequest("Path traversal detected".into()));
     }
 

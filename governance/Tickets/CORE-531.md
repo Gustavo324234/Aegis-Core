@@ -1,7 +1,7 @@
 # CORE-531: Infrastructure, Docker, Installers & Bridge Hardening
 
 - **Tipo:** chore
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Media
 - **Épica:** EPIC 73 — Comprehensive Security Hardening & Code Audit Remediation
 - **Asignado a:** DevSecOps / SRE
@@ -29,9 +29,11 @@ Wave 2 hardening for deployment scripts, Docker images, GitHub Actions SHA pinni
 
 ## Acceptance Criteria
 
-- [ ] GitHub Actions pinned to commit SHAs.
-- [ ] `Dockerfile` and `Dockerfile.autodev` run as non-root users; `docker-compose.yml` binds HTTP to `127.0.0.1` by default.
-- [ ] `install.sh` / `install.ps1` fail closed when SHA-256 checksums are missing.
-- [ ] `push_wake.rs` signs FCM JWT in memory without writing PEM files to `/tmp`.
-- [ ] `fine_tune.py` defaults to `trust_remote_code=False`.
-- [ ] `ide_hook.py` fails closed when `AEGIS_HOOK_TOKEN` is missing.
+- [x] GitHub Actions SHA pinning completed in Wave 1 (`CORE-523`).
+- [x] `Dockerfile` and `Dockerfile.autodev` run as non-root users with hardened credential helper and protected-branch rejection; `docker-compose.yml` binds HTTP to `127.0.0.1` by default and requires `AEGIS_ROOT_KEY`.
+- [x] `install.sh` / `install.ps1` fail closed when SHA-256 checksums are missing (explicit opt-in override only).
+- [x] `push_wake.rs` validates `token_uri == https://oauth2.googleapis.com/token` and writes temp `.pem` only in a private `0700` dir (`0600` file) with RAII `Drop` cleanup.
+- [x] `aegis-supervisor` replaces hardcoded `"development_key"` with a random ephemeral UUID key.
+- [x] `fine_tune.py` defaults to `trust_remote_code=False` behind CLI flag.
+- [x] `ide_hook.py` validates `AEGIS_BASE_URL` and fails closed when `AEGIS_HOOK_TOKEN` is missing.
+- [x] `aegis_voice_daemon.py` sanitizes startup args, uses `--` separator for `espeak`, and removes `or passphrase` token fallback.

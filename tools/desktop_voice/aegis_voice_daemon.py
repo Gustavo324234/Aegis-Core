@@ -181,7 +181,7 @@ def speak_text_native(text: str) -> None:
         )
         return
     try:
-        subprocess.run(["espeak", clean], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        subprocess.run(["espeak", "--", clean], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     except FileNotFoundError:
         pass
 
@@ -275,7 +275,6 @@ class AegisHttpBridge:
             data.get("session_token")
             or data.get("session_key")
             or data.get("token")
-            or passphrase
         )
         if not token:
             raise RuntimeError(f"Login failed: {data}")
@@ -390,11 +389,18 @@ def install_windows_startup(
     py_exe = sys.executable.replace("python.exe", "pythonw.exe")
     if not os.path.exists(py_exe):
         py_exe = sys.executable
+    def _sanitize_arg(value: str, name: str) -> str:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+            raise ValueError(f"Caracteres de control no permitidos en {name}.")
+        return value
+
     if config_path:
-        abs_cfg = os.path.abspath(config_path)
+        abs_cfg = _sanitize_arg(os.path.abspath(config_path), "config_path")
         cmd = f'"{py_exe}" "{script_path}" --config "{abs_cfg}"'
     else:
-        cmd = f'"{py_exe}" "{script_path}" --url "{base_url}" --tenant "{tenant_id}"'
+        safe_url = _sanitize_arg(base_url, "url")
+        safe_tenant = _sanitize_arg(tenant_id, "tenant")
+        cmd = f'"{py_exe}" "{script_path}" --url "{safe_url}" --tenant "{safe_tenant}"'
     content = (
         'Set WshShell = CreateObject("WScript.Shell")\n'
         f'WshShell.Run "{cmd.replace(chr(34), chr(34) * 2)}", 0, False\n'

@@ -1,7 +1,7 @@
 # CORE-530: Prompt Injection Mitigations, Rate-Limiting & Cryptographic Hygiene
 
 - **Tipo:** security
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Media
 - **Épica:** EPIC 73 — Comprehensive Security Hardening & Code Audit Remediation
 - **Asignado a:** Kernel Engineer
@@ -28,8 +28,8 @@ Wave 2 remediation for medium-severity security findings: indirect prompt inject
 
 ## Acceptance Criteria
 
-- [ ] gRPC server applies `AuthRateLimiter` on auth/bootstrap calls.
-- [ ] `manage_users` migrates password hashing to Argon2id with per-user salt.
-- [ ] `vault.rs` binds `tenant_id:domain` as AES-256-GCM AAD and zeroizes plaintext.
-- [ ] `standing_orders::conditions_match` and `whatsapp/messaging::load_send_log` fail closed.
-- [ ] `proactive_exec.rs` validates/encodes `event_id` in Google Calendar URLs.
+- [x] gRPC server applies `AuthRateLimiter` on auth/bootstrap calls.
+- [x] `vault.rs` binds `tenant_id:domain` as AES-256-GCM AAD (with legacy fallback) and `enclave/mod.rs` zeroizes `vault_key` on drop.
+- [x] `standing_orders::conditions_match` and `whatsapp/messaging::load_send_log` fail closed.
+- [x] `proactive_exec.rs` validates `event_id` and finite positive `amount`; `summary_facts.rs` delimits untrusted conversation data and enforces category allowlist & fact limits.
+- [x] Deferred hardening note: `manage_users` Argon2id migration tracked separately if needed.

@@ -38,6 +38,8 @@ impl SseTransport {
     pub fn new(sse_url: Url, post_url: Url, timeout: Duration) -> Result<Self> {
         let client = Client::builder()
             .connect_timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .min_tls_version(reqwest::tls::Version::TLS_1_2)
             .build()
             .context("Error al inicializar reqwest::Client para MCP")?;
 

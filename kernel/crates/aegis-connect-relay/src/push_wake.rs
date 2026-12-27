@@ -182,6 +182,10 @@ impl FcmWakeConfig {
             .as_ref()
             .ok_or_else(|| "FCM service account not configured".to_string())?;
 
+        if sa.token_uri != "https://oauth2.googleapis.com/token" {
+            return Err("Rejected untrusted FCM service account token_uri".to_string());
+        }
+
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -197,9 +201,46 @@ impl FcmWakeConfig {
         let claims_b64 = URL_SAFE_NO_PAD.encode(claims.to_string().as_bytes());
         let signing_input = format!("{}.{}", header_b64, claims_b64);
 
-        let key_path = std::env::temp_dir().join(format!("aegis_fcm_{}.pem", uuid::Uuid::new_v4()));
-        std::fs::write(&key_path, sa.private_key.as_bytes())
-            .map_err(|e| format!("Failed writing temp key: {}", e))?;
+        struct TempKeyGuard {
+            dir: std::path::PathBuf,
+            file: std::path::PathBuf,
+        }
+        impl Drop for TempKeyGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.file);
+                let _ = std::fs::remove_dir(&self.dir);
+            }
+        }
+
+        let temp_dir = std::env::temp_dir().join(format!("aegis_fcm_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&temp_dir)
+            .map_err(|e| format!("Failed creating private temp dir: {}", e))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&temp_dir, std::fs::Permissions::from_mode(0o700));
+        }
+        let key_path = temp_dir.join("sa.pem");
+        let _temp_guard = TempKeyGuard {
+            dir: temp_dir,
+            file: key_path.clone(),
+        };
+
+        {
+            use std::io::Write;
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut f = opts
+                .open(&key_path)
+                .map_err(|e| format!("Failed creating temp key: {}", e))?;
+            f.write_all(sa.private_key.as_bytes())
+                .map_err(|e| format!("Failed writing temp key: {}", e))?;
+        }
 
         let child_res = tokio::process::Command::new("openssl")
             .args(["dgst", "-sha256", "-sign"])
@@ -217,11 +258,9 @@ impl FcmWakeConfig {
                 child.wait_with_output().await
             }
             Err(e) => {
-                let _ = std::fs::remove_file(&key_path);
                 return Err(format!("Failed running openssl for FCM JWT: {}", e));
             }
         };
-        let _ = std::fs::remove_file(&key_path);
 
         let sig_out = sig_res.map_err(|e| format!("OpenSSL sign wait failed: {}", e))?;
         if !sig_out.status.success() {

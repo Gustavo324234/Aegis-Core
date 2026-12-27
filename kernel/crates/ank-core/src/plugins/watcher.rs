@@ -63,13 +63,25 @@ pub async fn watch_plugins_dir(
 
             info!("Change detected in plugin: {}", path_str);
 
-            // 1. Verificar firma Ed25519 ANTES de invocar Cranelift JIT (CORE-363)
+            // 1. Leer una sola vez y verificar firma Ed25519 en memoria ANTES de JIT (CORE-363/529)
+            let wasm_bytes = match std::fs::read(&wasm_path) {
+                Ok(b) if b.len() <= 64 * 1024 * 1024 => b,
+                Ok(_) => {
+                    warn!("Hot-Reload blocked for {}: exceeds 64 MiB limit", path_str);
+                    continue;
+                }
+                Err(e) => {
+                    warn!("Hot-Reload failed to read {}: {}", path_str, e);
+                    continue;
+                }
+            };
+
             let (engine, signer) = {
                 let pm = plugin_manager.read().await;
                 (pm.engine().clone(), pm.signer().clone())
             };
 
-            if let Err(e) = signer.verify_plugin(&wasm_path) {
+            if let Err(e) = signer.verify_plugin_bytes(&wasm_path, &wasm_bytes) {
                 warn!(
                     "Hot-Reload deferred/blocked for {} until valid signature is present: {}",
                     path_str, e
@@ -77,8 +89,8 @@ pub async fn watch_plugins_dir(
                 continue;
             }
 
-            // 2. Compilar fuera del write lock una vez autenticada la firma
-            match Module::from_file(&engine, path_str) {
+            // 2. Compilar desde los bytes verificados en memoria (sin TOCTOU)
+            match Module::new(&engine, &wasm_bytes) {
                 Ok(module) => {
                     // 3. Obtain Write Lock for Atomic Hot-Swap
                     let mut pm_write = plugin_manager.write().await;

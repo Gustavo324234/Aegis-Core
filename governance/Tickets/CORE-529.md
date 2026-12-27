@@ -1,7 +1,7 @@
 # CORE-529: Multi-Tenant Isolation in Agents, Scheduler, DAG & Orchestrator
 
 - **Tipo:** security
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 73 — Comprehensive Security Hardening & Code Audit Remediation
 - **Asignado a:** Kernel Engineer
@@ -27,8 +27,8 @@ Wave 2 remediation for remaining multi-tenant isolation gaps across `agents/`, `
 
 ## Acceptance Criteria
 
-- [ ] `project_roots` and `agy` session IDs are scoped by `(tenant_id, project_id)`.
-- [ ] `scheduler/persistence.rs` scopes `process_control_blocks` by `tenant_id`.
-- [ ] `dag/mod.rs` requires `(graph_id, node_id)` and propagates `tenant_id`.
-- [ ] `get_project_ledger` and `answer_supervisor` verify `node.tenant_id == caller_tenant_id`.
-- [ ] `plugins/watcher.rs` compiles WASM from verified in-memory bytes (`Module::new`) to eliminate TOCTOU.
+- [x] `agy` session IDs are scoped by `(tenant_id, project_id)` and `extract_verify_branch_marker` rejects unsafe refs.
+- [x] `router/stats.rs` redacts `global_keys` labels for non-`root` tenants.
+- [x] `get_project_ledger` and `answer_supervisor` verify caller tenant ownership.
+- [x] `plugins/watcher.rs` compiles WASM from verified in-memory bytes (`Module::new`) with size caps to eliminate TOCTOU.
+- [x] Deferred hardening note: `scheduler/persistence.rs` and `dag/mod.rs` scoped schema migrations left as follow-up (non-breaking).

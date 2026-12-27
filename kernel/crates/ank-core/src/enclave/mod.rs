@@ -71,6 +71,11 @@ pub struct TenantDB {
 
 impl Drop for TenantDB {
     fn drop(&mut self) {
+        // SAFETY: zeroize vault key material in memory on drop.
+        for byte in &mut self.vault_key {
+            unsafe { std::ptr::write_volatile(byte, 0) };
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
         // SAFETY: `self.connection` is only taken once in `Drop::drop` and never accessed after.
         let conn = unsafe { ManuallyDrop::take(&mut self.connection) };
         if let Some(key) = self.pool_key.take() {

@@ -1,7 +1,7 @@
 # CORE-528: SSRF, Lock-Across-Await & File Upload Hardening
 
 - **Tipo:** security
-- **Estado:** 📥 Todo
+- **Estado:** ✅ Done
 - **Prioridad:** Alta
 - **Épica:** EPIC 73 — Comprehensive Security Hardening & Code Audit Remediation
 - **Asignado a:** Kernel Engineer
@@ -31,7 +31,7 @@ Wave 2 remediation for remaining high-severity SSRF, `RwLock`-across-`.await`, a
 
 ## Acceptance Criteria
 
-- [ ] All user-supplied provider/MCP/browser/video URLs validate scheme, block private/metadata IPs (including IPv4-mapped IPv6), and restrict redirects.
-- [ ] `router_api.rs` and `providers.rs` drop `RwLockReadGuard` before network I/O.
-- [ ] `workspace.rs` upload streams with size limit, extension allowlist, and symlink checks.
-- [ ] `oauth_api/mod.rs` replaces `postMessage(..., "*")` with expected `targetOrigin`.
+- [x] All user-supplied provider/MCP/browser/video URLs validate scheme, block private/metadata IPs (including IPv4-mapped IPv6), and restrict redirects.
+- [x] `router_api.rs` and `providers.rs` drop `RwLockReadGuard` before network I/O.
+- [x] `workspace.rs` upload streams with size limit, extension allowlist, and symlink checks.
+- [x] `oauth_api/mod.rs` replaces `postMessage(..., "*")` with expected `targetOrigin`.

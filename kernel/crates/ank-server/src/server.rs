@@ -190,7 +190,24 @@ impl AnkRpcServer {
             .get::<CitadelAuth>()
             .cloned()
             .ok_or_else(|| Status::unauthenticated("Citadel Protocol context missing"))?;
+        let client_ip = request
+            .remote_addr()
+            .map(|a| a.ip())
+            .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+        if let ank_http::rate_limiter::RateLimitOutcome::Blocked { retry_after_secs } = self
+            .state
+            .auth_rate_limiter
+            .check_and_record_failed(client_ip, &auth.tenant_id)
+        {
+            return Err(Status::resource_exhausted(format!(
+                "Too many authentication attempts. Retry after {}s",
+                retry_after_secs
+            )));
+        }
         let is_master = self.validate_auth(&auth).await?;
+        self.state
+            .auth_rate_limiter
+            .reset(client_ip, &auth.tenant_id);
         Ok((auth, is_master))
     }
 }
@@ -394,7 +411,21 @@ impl KernelService for AnkRpcServer {
         &self,
         request: Request<AdminSetupRequest>,
     ) -> Result<Response<AdminSetupResponse>, Status> {
+        let client_ip = request
+            .remote_addr()
+            .map(|a| a.ip())
+            .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
         let req = request.into_inner();
+        if let ank_http::rate_limiter::RateLimitOutcome::Blocked { retry_after_secs } = self
+            .state
+            .auth_rate_limiter
+            .check_and_record_failed(client_ip, "grpc_bootstrap")
+        {
+            return Err(Status::resource_exhausted(format!(
+                "Too many setup attempts. Retry after {}s",
+                retry_after_secs
+            )));
+        }
         let citadel = self.state.citadel.lock().await;
         bootstrap_grpc_master(
             &citadel.enclave,
@@ -403,6 +434,9 @@ impl KernelService for AnkRpcServer {
             &req.setup_token,
         )
         .await?;
+        self.state
+            .auth_rate_limiter
+            .reset(client_ip, "grpc_bootstrap");
 
         Ok(Response::new(AdminSetupResponse {
             success: true,
