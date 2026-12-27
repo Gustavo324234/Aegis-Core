@@ -185,6 +185,7 @@ mod tests {
 
     #[test]
     fn classify_inbound_ignores_newsletter_and_group_jids() {
+        let _env = crate::enclave::ScopedTestDataDir::new().expect("scoped test dir");
         let db = TenantDB::open("t_wa_inbound_filter", "key_wa_inbound_filter_123")
             .expect("open test db");
         let newsletter = classify_inbound_whatsapp(
