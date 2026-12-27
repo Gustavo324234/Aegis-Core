@@ -24,7 +24,7 @@ mod sanitizer;
 mod stream_collector;
 #[cfg(test)]
 mod tests;
-mod tools;
+pub(crate) mod tools;
 mod types;
 
 use context_builder::select_chat_tool_names;
@@ -412,12 +412,13 @@ impl CognitiveHAL {
                     .await;
                 if is_permanent_model_failure(e) {
                     tracker.record_model_unavailable(model_id).await;
-                    router.invalidate_all_sticky().await;
                 }
+                router.invalidate_all_sticky().await;
             } else {
                 tracker
                     .record_failure_for_task(model_id, provider, task)
                     .await;
+                router.invalidate_all_sticky().await;
             }
         }
     }
@@ -436,6 +437,7 @@ impl CognitiveHAL {
             let tracker = router.tracker_ref();
             tracker.record_empty_response(model_id).await;
             tracker.record_model_failure_for_task(model_id, task).await;
+            router.invalidate_all_sticky().await;
         }
     }
 

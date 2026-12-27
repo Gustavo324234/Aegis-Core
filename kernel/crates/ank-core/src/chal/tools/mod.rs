@@ -9,10 +9,42 @@ use super::{CognitiveHAL, ExecutionError, ToolCallRecord};
 use crate::pcb::PCB;
 use std::sync::Arc;
 
+static AGENT_WORKSPACE_OVERRIDES: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<uuid::Uuid, std::path::PathBuf>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+pub(crate) struct AgentWorkspaceOverrideGuard(uuid::Uuid);
+
+impl AgentWorkspaceOverrideGuard {
+    pub(crate) fn new(agent_id: uuid::Uuid, path: std::path::PathBuf) -> Self {
+        if let Ok(mut map) = AGENT_WORKSPACE_OVERRIDES.lock() {
+            map.insert(agent_id, path);
+        }
+        Self(agent_id)
+    }
+}
+
+impl Drop for AgentWorkspaceOverrideGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = AGENT_WORKSPACE_OVERRIDES.lock() {
+            map.remove(&self.0);
+        }
+    }
+}
+
 impl CognitiveHAL {
     // --- CORE-275: Filesystem helpers ---
 
     pub(super) fn get_tenant_workspace(pcb: &PCB) -> std::path::PathBuf {
+        if let Some(agent_id) = pcb.agent_id {
+            if let Ok(map) = AGENT_WORKSPACE_OVERRIDES.lock() {
+                if let Some(override_dir) = map.get(&agent_id) {
+                    if override_dir.is_dir() {
+                        return override_dir.clone();
+                    }
+                }
+            }
+        }
         if let (Some(tenant_id), Some(session_key)) =
             (pcb.tenant_id.as_deref(), Self::valid_pcb_session_key(pcb))
         {

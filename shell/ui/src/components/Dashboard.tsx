@@ -29,10 +29,10 @@ import {
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore, AgentNodeSummary, AgentRole, ProjectSummary, AgentNodeState, RoutingInfo } from '../store/useAegisStore';
 import { useTranslation } from '../i18n';
-import type { ModuleSummary } from './modules/types';
 import { RemindersCalendarView } from './RemindersCalendarView';
-import { ProactiveTray } from './proactive/ProactiveTray';
 import { RadarPanel } from './proactive/RadarPanel';
+import { DailyCommandBar } from './proactive/DailyCommandBar';
+import { NightShiftCard } from './proactive/NightShiftCard';
 import { CustomPanelsGrid } from './panels/CustomPanelsGrid';
 import type { ChronosEventItem } from '../utils/reminderCalendar';
 import { clsx, type ClassValue } from 'clsx';
@@ -332,7 +332,6 @@ const Dashboard: React.FC = () => {
     // Personal summary data (adaptive, zero empty box clutter)
     const [summary, setSummary] = useState<PersonalSummaryData | null>(null);
     const [chronosUrgencyMap, setChronosUrgencyMap] = useState<Map<string, 'high' | 'normal'>>(new Map());
-    const [modules, setModules] = useState<ModuleSummary[]>([]);
     const [loadingSummary, setLoadingSummary] = useState(false);
     const [isConsolidating, setIsConsolidating] = useState(false);
     const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
@@ -348,19 +347,14 @@ const Dashboard: React.FC = () => {
         setLoadingSummary(true);
         try {
             const headers = { 'x-citadel-tenant': tenantId, 'x-citadel-key': sessionKey };
-            const [sumRes, modRes, chronosRes] = await Promise.all([
+            const [sumRes, chronosRes] = await Promise.all([
                 fetch('/api/personal/summary', { headers }),
-                fetch('/api/router/modules', { headers }),
                 fetch('/api/chronos/events?limit=50', { headers }).catch(() => null),
             ]);
             if (sumRes.ok) {
                 setSummary((await sumRes.json()) as PersonalSummaryData);
             } else {
                 setSummary({ ledger: { total: 0, totals_by_category: {}, recent_entries: [] }, facts: [], reminders: [] });
-            }
-            if (modRes.ok) {
-                const modData = (await modRes.json()) as { modules?: ModuleSummary[] };
-                setModules(modData.modules || []);
             }
             if (chronosRes && chronosRes.ok) {
                 const chronosData = (await chronosRes.json()) as { events?: ChronosEventItem[] };
@@ -468,21 +462,18 @@ const Dashboard: React.FC = () => {
     const facts = summary?.facts ?? [];
     const reminders = summary?.reminders ?? [];
     const pendingReminders = reminders.filter((r) => r.status !== 'completed');
-    const activeModules = modules.filter((m) => m.active);
+    const runningAgents = agentTree.filter((n) => n.state === 'Running');
     const { backlog, active, verified } = mapProjectsToCards(activeProjects, agentTree);
 
-    const hasReminders = reminders.length > 0;
-    const hasFacts = facts.length > 0;
     const hasExpenses = totalAmount > 0 || recentExpenses.length > 0;
-    const hasAgents = agentTree.length > 0;
-    const hasActiveModules = activeModules.length > 0;
-    const isEverythingEmpty = !hasReminders && !hasFacts && !hasExpenses && !hasAgents && !hasActiveModules;
+    const isEverythingEmpty =
+        pendingReminders.length === 0 && !hasExpenses && runningAgents.length === 0 && facts.length === 0;
 
-    const showRemindersCard = summaryFocus === 'reminders' || (summaryFocus === 'smart' && hasReminders);
-    const showFactsCard = summaryFocus === 'memory' || (summaryFocus === 'smart' && hasFacts);
+    const showRemindersCard =
+        summaryFocus === 'reminders' || (summaryFocus === 'smart' && pendingReminders.length > 0);
+    const showFactsCard = summaryFocus === 'memory';
     const showExpensesCard = summaryFocus === 'expenses' || (summaryFocus === 'smart' && hasExpenses);
-    const showAgentsCard = summaryFocus === 'smart' && hasAgents;
-    const showActiveModulesCard = summaryFocus === 'smart' && hasActiveModules;
+    const showAgentsCard = summaryFocus === 'smart' && runningAgents.length > 0;
 
     return (
         <div className="h-full w-full flex flex-col bg-black text-white overflow-hidden">
@@ -592,7 +583,7 @@ const Dashboard: React.FC = () => {
                                     ))}
                                 </div>
 
-                                {(summaryFocus === 'memory' || hasFacts) && (
+                                {summaryFocus === 'memory' && (
                                     <button
                                         onClick={() => { void handleConsolidateChronos(); }}
                                         disabled={isConsolidating}
@@ -609,8 +600,31 @@ const Dashboard: React.FC = () => {
                                     {feedbackMsg}
                                 </div>
                             )}
-                            <ProactiveTray />
-                            <RadarPanel />
+                            <DailyCommandBar
+                                onOpenCalendar={() => setSummaryFocus('reminders')}
+                                onOpenDevStudio={() => {
+                                    setSelectedModuleView('aegis.domain.dev');
+                                    setActiveSection('apps');
+                                    if (tenantId && sessionKey) {
+                                        void fetch('/api/router/modules/aegis.domain.dev/enable', {
+                                            method: 'POST',
+                                            headers: {
+                                                'Content-Type': 'application/json',
+                                                'x-citadel-tenant': tenantId,
+                                                'x-citadel-key': sessionKey,
+                                            },
+                                            body: JSON.stringify({ enabled: true }),
+                                        }).catch(() => {});
+                                    }
+                                }}
+                                onOpenSettings={() => {
+                                    setCurrentView('chat');
+                                    window.setTimeout(() => {
+                                        window.dispatchEvent(new CustomEvent('aegis-open-settings'));
+                                    }, 80);
+                                }}
+                            />
+                            <RadarPanel compact />
                             <CustomPanelsGrid />
 
                             {/* Calm Minimalist Empty State when user hasn't used widgets yet */}
@@ -654,52 +668,59 @@ const Dashboard: React.FC = () => {
                                 </div>
                             ) : (
                                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                                    {/* Active Mini-Apps Quick Strip */}
-                                    {showActiveModulesCard && (
-                                        <div className="lg:col-span-12 glass p-4 rounded-2xl border border-white/10 flex flex-wrap items-center justify-between gap-3">
-                                            <div className="flex items-center gap-2 text-xs font-mono text-white/60">
-                                                <Puzzle className="w-4 h-4 text-aegis-cyan" />
-                                                <span>{t('active_mini_apps')}</span>
-                                            </div>
-                                            <div className="flex flex-wrap gap-2">
-                                                {activeModules.map((mod) => (
-                                                    <button
-                                                        key={mod.module_id}
-                                                        onClick={() => {
-                                                            setSelectedModuleView(mod.module_id);
-                                                            setActiveSection('apps');
-                                                        }}
-                                                        className="px-3 py-1.5 rounded-lg bg-aegis-cyan/10 hover:bg-aegis-cyan/20 border border-aegis-cyan/30 text-xs font-mono text-aegis-cyan transition-colors"
-                                                    >
-                                                        {mod.display_name.replace('Aegis ', '')}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    )}
-
                                     {/* Reminders Card */}
                                     {showRemindersCard && (
                                         <div className={cn('glass p-5 rounded-2xl border border-white/10 space-y-4', summaryFocus === 'reminders' ? 'lg:col-span-12' : 'lg:col-span-6')}>
-                                            <div className="flex items-center justify-between">
+                                            <div className="flex items-center justify-between gap-2">
                                                 <div className="flex items-center gap-2.5">
                                                     <Calendar className="w-4 h-4 text-aegis-cyan" />
                                                     <h3 className="text-sm font-semibold text-white">
                                                         {t('reminders_title', { count: String(pendingReminders.length) })}
                                                     </h3>
                                                 </div>
+                                                {summaryFocus === 'smart' && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setSummaryFocus('reminders')}
+                                                        className="text-[11px] font-mono text-aegis-cyan/80 hover:text-aegis-cyan transition-colors"
+                                                    >
+                                                        Ver calendario →
+                                                    </button>
+                                                )}
                                             </div>
-                                            {reminders.length === 0 ? (
-                                                <p className="text-xs text-white/45 font-mono py-4">
-                                                    {t('reminders_empty')}
-                                                </p>
-                                            ) : (
+                                            {summaryFocus === 'reminders' ? (
                                                 <RemindersCalendarView
                                                     reminders={reminders}
                                                     chronosUrgencyMap={chronosUrgencyMap}
                                                     onComplete={handleCompleteReminder}
                                                     onDelete={handleDeleteReminder}
                                                 />
+                                            ) : (
+                                                <div className="space-y-2">
+                                                    {pendingReminders.slice(0, 4).map((rem) => (
+                                                        <div
+                                                            key={rem.id}
+                                                            className="p-2.5 rounded-xl bg-white/[0.03] border border-white/5 flex items-center justify-between gap-2 text-xs"
+                                                        >
+                                                            <div className="min-w-0 flex-1">
+                                                                <p className="text-white/90 truncate">{rem.description}</p>
+                                                                {(rem.remind_at || rem.due_date) && (
+                                                                    <p className="text-[10px] font-mono text-white/45 mt-0.5">
+                                                                        {rem.remind_at || rem.due_date}
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => { void handleCompleteReminder(rem.id); }}
+                                                                className="p-1.5 rounded-lg text-white/45 hover:text-emerald-400 hover:bg-emerald-500/10 transition-colors shrink-0"
+                                                                title="Marcar completado"
+                                                            >
+                                                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                                            </button>
+                                                        </div>
+                                                    ))}
+                                                </div>
                                             )}
                                         </div>
                                     )}
@@ -818,7 +839,28 @@ const Dashboard: React.FC = () => {
                                                 </span>
                                             </div>
 
-                                            {recentExpenses.length === 0 ? (
+                                            {summaryFocus === 'smart' ? (
+                                                <div className="space-y-2">
+                                                    {recentExpenses.slice(0, 3).map((exp, idx) => (
+                                                        <div key={exp.id || idx} className="p-2.5 rounded-xl bg-white/[0.03] border border-white/5 flex items-center justify-between gap-2 text-xs">
+                                                            <div className="min-w-0 flex-1">
+                                                                <div className="text-white/90 truncate">{exp.description}</div>
+                                                                <div className="text-[10px] font-mono text-white/40 uppercase">{exp.category}</div>
+                                                            </div>
+                                                            <span className="font-mono font-bold text-emerald-400 shrink-0">-${exp.amount.toLocaleString()}</span>
+                                                        </div>
+                                                    ))}
+                                                    <div className="flex justify-end pt-1">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setSummaryFocus('expenses')}
+                                                            className="text-[11px] font-mono text-aegis-cyan/80 hover:text-aegis-cyan transition-colors"
+                                                        >
+                                                            Ver desglose →
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            ) : recentExpenses.length === 0 ? (
                                                 <p className="text-xs text-white/45 font-mono py-4">
                                                     {t('expenses_empty')}
                                                 </p>
@@ -886,11 +928,11 @@ const Dashboard: React.FC = () => {
                                                 </button>
                                             </div>
                                             <div className="space-y-2">
-                                                {agentTree.map((node) => (
+                                                {runningAgents.map((node) => (
                                                     <div key={node.id} className="p-3 rounded-xl bg-white/[0.04] border border-white/5 flex items-center justify-between text-xs">
                                                         <span className="font-medium text-white/85 truncate">{roleName(node.role)}</span>
                                                         <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-aegis-purple/15 text-aegis-purple">
-                                                            {typeof node.state === 'string' ? node.state : 'Failed'}
+                                                            Running
                                                         </span>
                                                     </div>
                                                 ))}
@@ -968,6 +1010,7 @@ const Dashboard: React.FC = () => {
 
                             {advancedSubTab === 'agents' ? (
                                 <div className="space-y-6">
+                                    <NightShiftCard />
                                     <ApiCostWidget lastRoutingInfo={lastRoutingInfo} />
 
                                     <Suspense fallback={null}>

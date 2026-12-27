@@ -483,6 +483,10 @@ struct UpdateNightShiftBody {
     max_missions_per_night: Option<u32>,
     idle_minutes_trigger: Option<u64>,
     auto_discover: Option<bool>,
+    continuous_24_7: Option<bool>,
+    cadence_minutes: Option<u32>,
+    verification_branch: Option<String>,
+    push_to_verification_branch: Option<bool>,
 }
 
 async fn update_night_shift(
@@ -512,13 +516,31 @@ async fn update_night_shift(
         ledger.night_shift_config.end_hour_local = v.min(23);
     }
     if let Some(v) = body.max_missions_per_night {
-        ledger.night_shift_config.max_missions_per_night = v.clamp(1, 10);
+        ledger.night_shift_config.max_missions_per_night = v.clamp(1, 24);
     }
     if let Some(v) = body.idle_minutes_trigger {
         ledger.night_shift_config.idle_minutes_trigger = v.clamp(5, 240);
     }
     if let Some(v) = body.auto_discover {
         ledger.night_shift_config.auto_discover = v;
+    }
+    if let Some(v) = body.continuous_24_7 {
+        ledger.night_shift_config.continuous_24_7 = v;
+    }
+    if let Some(v) = body.cadence_minutes {
+        ledger.night_shift_config.cadence_minutes = v.clamp(10, 720);
+    }
+    if let Some(ref b) = body.verification_branch {
+        let trimmed = b.trim();
+        if trimmed.is_empty() || ank_core::git::bridge::GitHubBridge::is_protected_branch(trimmed) {
+            return Err(AegisHttpError::BadRequest(
+                "verification_branch cannot be empty or a protected branch (main/master)".into(),
+            ));
+        }
+        ledger.night_shift_config.verification_branch = trimmed.to_string();
+    }
+    if let Some(v) = body.push_to_verification_branch {
+        ledger.night_shift_config.push_to_verification_branch = v;
     }
 
     persistence

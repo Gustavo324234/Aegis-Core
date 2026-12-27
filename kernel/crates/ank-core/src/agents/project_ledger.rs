@@ -125,6 +125,14 @@ pub struct NightShiftConfig {
     pub idle_minutes_trigger: u64,
     #[serde(default = "default_true")]
     pub auto_discover: bool,
+    #[serde(default)]
+    pub continuous_24_7: bool,
+    #[serde(default = "default_cadence_minutes")]
+    pub cadence_minutes: u32,
+    #[serde(default = "default_verification_branch")]
+    pub verification_branch: String,
+    #[serde(default = "default_true")]
+    pub push_to_verification_branch: bool,
 }
 
 fn default_true() -> bool {
@@ -142,6 +150,12 @@ fn default_max_missions() -> u32 {
 fn default_idle_minutes() -> u64 {
     30
 }
+fn default_cadence_minutes() -> u32 {
+    45
+}
+fn default_verification_branch() -> String {
+    "aegis/autodev".to_string()
+}
 
 impl Default for NightShiftConfig {
     fn default() -> Self {
@@ -152,6 +166,10 @@ impl Default for NightShiftConfig {
             max_missions_per_night: 3,
             idle_minutes_trigger: 30,
             auto_discover: true,
+            continuous_24_7: false,
+            cadence_minutes: 45,
+            verification_branch: "aegis/autodev".to_string(),
+            push_to_verification_branch: true,
         }
     }
 }

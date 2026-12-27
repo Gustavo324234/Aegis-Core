@@ -343,6 +343,9 @@ impl AgentOrchestrator {
                         Some(AgentRole::ProjectSupervisor { .. })
                     );
                     let is_night_discovery = task_description.contains("[AEGIS_NIGHT_DISCOVERY]");
+                    let (clean_task_desc, verify_branch_override) =
+                        extract_verify_branch_marker(&task_description);
+                    let task_description = clean_task_desc;
                     if is_project_supervisor && is_code_or_pr_task {
                         if let Some(ref ws_dir) = workspace_dir {
                             let pipeline_req = super::engineering_pipeline::PipelineRequest {
@@ -355,7 +358,8 @@ impl AgentOrchestrator {
                                 base_system_prompt: system_prompt.clone(),
                                 workspace_dir: ws_dir.clone(),
                                 workspace_settings: workspace_settings.clone(),
-                                target_branch_override: None,
+                                target_branch_override: verify_branch_override.clone(),
+                                push_verification_branch_only: verify_branch_override.is_some(),
                                 night_unapproved_discovery: is_night_discovery,
                             };
                             if let Some(outcome) =
@@ -1197,6 +1201,25 @@ pub(super) async fn publish_worktree_changes_as_pr(
             }
         }
     }
+}
+
+pub(super) fn extract_verify_branch_marker(task: &str) -> (String, Option<String>) {
+    const PREFIX: &str = "[AEGIS_VERIFY_BRANCH:";
+    let Some(start) = task.find(PREFIX) else {
+        return (task.to_string(), None);
+    };
+    let after = &task[start + PREFIX.len()..];
+    let Some(end_rel) = after.find(']') else {
+        return (task.to_string(), None);
+    };
+    let raw_branch = after[..end_rel].trim();
+    let cleaned = format!("{}{}", &task[..start], &after[end_rel + 1..])
+        .trim()
+        .to_string();
+    let valid_branch = (!raw_branch.is_empty()
+        && !crate::git::bridge::GitHubBridge::is_protected_branch(raw_branch))
+    .then(|| raw_branch.to_string());
+    (cleaned, valid_branch)
 }
 
 pub(super) fn task_requests_merge(task_description: &str) -> bool {

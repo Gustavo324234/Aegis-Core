@@ -17,6 +17,8 @@
 | `tools/` | `whatsapp_bridge/` (Node.js Baileys `:8100`), `agent_sandbox/`, `sync_tickets_master.py` |
 | `governance/` | `TICKETS_MASTER.md`, `EPIC_*.md`, `Tickets/CORE-NNN.md`, `AEGIS_MASTER_CODEX.md` |
 | `docs/architecture/` | Deep design specs (`router_v3.md`, `autonomous_engineering.md`) |
+| `AGENTS.md` | Root contract for coding agents & contributors (zero-panic clippy, tenant isolation, commit trailer, PowerShell notes) |
+| `installer/docker-compose.autodev.yml` | 24/7 VPS AutoDev deployment stack (paired with `Dockerfile.autodev` and `deploy-autodev-vps.sh`) pushing to `aegis/autodev` |
 
 ---
 
@@ -63,6 +65,7 @@
 - `mcp_api.rs` — Auth/owner-gated MCP server registration & tool routes (`SEC-01`)
 - `music_api.rs` — Spotify search/related (`limit=10`)
 - `system_config_api.rs` — TLS key handling (`chmod 600`, `SEC-04`)
+- `ank-http/src/routes/personal/daily_hub.rs` — Personal Daily Hub API endpoints aggregating daily summary, tasks, and quick actions
 - `ank-server/src/main.rs` — Unified HTTP + gRPC server, `.env` global key seeding
 
 ---
@@ -80,6 +83,7 @@
 | `components/chat/ProjectOptionsCard.tsx` | Project selector and quick workspace action card in chat |
 | `components/chat/FollowupChips.tsx` | Contextual 1-click follow-up action chips rendered below assistant responses |
 | `components/proactive/NightShiftCard.tsx` | Night Shift window, mission budget, and Morning Briefing approval UI |
+| `components/proactive/DailyCommandBar.tsx` | Proactive Daily Command Bar widget for quick daily hub actions |
 | `components/MusicPlayer.tsx` | Playback, shuffle, seek, mute, Spotify embed dedupe |
 | `store/slices/chatSlice.ts` | Chat WS state & `[CONTEXT: ...]` history sanitizer |
 

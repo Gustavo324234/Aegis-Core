@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BookOpen, FolderGit2, Loader2, Moon, Play, RefreshCw } from 'lucide-react';
+import { BookOpen, ExternalLink, FolderGit2, Loader2, Moon, Play, RefreshCw } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore } from '../../store/useAegisStore';
 
@@ -8,6 +8,8 @@ interface NightShiftConfig {
     start_hour_local?: number;
     end_hour_local?: number;
     max_missions_per_night?: number;
+    continuous_24_7?: boolean;
+    verification_branch?: string;
 }
 
 interface BacklogQueuedTask {
@@ -15,6 +17,7 @@ interface BacklogQueuedTask {
     title: string;
     category?: string;
     priority?: string;
+    status?: string;
     queue_for_night?: boolean;
 }
 
@@ -22,9 +25,16 @@ interface ScoutResponse {
     repo_name?: string;
     project_root?: string;
     github_repo?: string | null;
+    report?: {
+        repo_name?: string;
+        github_repo?: string | null;
+        project_root?: string;
+    } | null;
     night_shift_config?: NightShiftConfig;
+    backlog?: BacklogQueuedTask[];
     queued_tasks?: BacklogQueuedTask[];
     backlog_queued?: BacklogQueuedTask[];
+    playbook_rules?: unknown[];
     playbook_rules_count?: number;
     playbook_count?: number;
 }
@@ -86,10 +96,29 @@ export const NightShiftCard: React.FC = () => {
         end_hour_local: 7,
     };
     const enabled = Boolean(config.enabled);
-    const scheduleLabel = `${formatHour(config.start_hour_local, 1)}–${formatHour(config.end_hour_local, 7)}`;
-    const queuedTasks = data?.queued_tasks ?? data?.backlog_queued ?? [];
-    const playbookCount = data?.playbook_rules_count ?? data?.playbook_count ?? 0;
-    const repoLabel = data?.github_repo || data?.repo_name || data?.project_root || 'Sin repo activo';
+    const continuous247 = Boolean(config.continuous_24_7);
+    const verifBranch = config.verification_branch || 'aegis/autodev';
+    const scheduleLabel = continuous247
+        ? `24/7 · ${verifBranch}`
+        : `${formatHour(config.start_hour_local, 1)}–${formatHour(config.end_hour_local, 7)}`;
+    const repoSlug = data?.report?.github_repo || data?.github_repo || null;
+    const compareUrl = repoSlug
+        ? `https://github.com/${repoSlug}/compare/main...${verifBranch}?expand=1`
+        : null;
+    const queuedTasks = Array.isArray(data?.backlog)
+        ? data.backlog.filter((t) => t.status === 'queued_for_night' || t.status === 'in_progress')
+        : (data?.queued_tasks ?? data?.backlog_queued ?? []);
+    const playbookCount = Array.isArray(data?.playbook_rules)
+        ? data.playbook_rules.length
+        : (data?.playbook_rules_count ?? data?.playbook_count ?? 0);
+    const repoLabel =
+        data?.report?.github_repo ||
+        data?.github_repo ||
+        data?.report?.repo_name ||
+        data?.repo_name ||
+        data?.report?.project_root ||
+        data?.project_root ||
+        'Sin repo activo';
 
     const handleToggleEnabled = async () => {
         if (toggling) return;
@@ -255,8 +284,19 @@ export const NightShiftCard: React.FC = () => {
                 ) : (
                     <Play className="w-3 h-3" />
                 )}
-                <span>🌙 Ejecutar ciclo nocturno ahora</span>
+                <span>{continuous247 ? 'Ejecutar ciclo AutoDev ahora' : '🌙 Ejecutar ciclo nocturno ahora'}</span>
             </button>
+            {compareUrl && (
+                <a
+                    href={compareUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[10px] font-mono text-purple-200 hover:text-white transition-colors"
+                >
+                    <span>Revisar rama {verifBranch}</span>
+                    <ExternalLink className="w-3 h-3" />
+                </a>
+            )}
         </section>
     );
 };

@@ -144,6 +144,12 @@ const ChatTerminal: React.FC = () => {
         }
     }, [messages.length]);
 
+    useEffect(() => {
+        const onOpenSettings = () => setShowSettings(true);
+        window.addEventListener('aegis-open-settings', onOpenSettings);
+        return () => window.removeEventListener('aegis-open-settings', onOpenSettings);
+    }, []);
+
     const handleScroll = () => {
         if (!scrollRef.current || isAdjustingScrollRef.current) return;
         const { scrollTop, scrollHeight, clientHeight } = scrollRef.current;

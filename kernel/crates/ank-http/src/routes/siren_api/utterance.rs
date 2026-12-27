@@ -114,7 +114,13 @@ pub(super) async fn process_utterance(
     let (matched_speaker, score, threshold) = if !profiles.is_empty() {
         if let Some(ref pcm) = pcm_16k {
             let (accepted, matched_label, score, thresh) = verify_multi(pcm, &profiles);
-            if gate_enabled && !accepted {
+            let short_wake_clip = mode == "wakeword" && pcm.len() < 16_000 * 2 * 22 / 10;
+            let allowed = if short_wake_clip {
+                accepted || score >= (thresh - 0.14).max(0.55)
+            } else {
+                accepted
+            };
+            if gate_enabled && !allowed {
                 return Ok(Json(json!({
                     "accepted": false,
                     "reason": "speaker_mismatch",
@@ -169,6 +175,14 @@ pub(super) async fn process_utterance(
         }
         Err(e) => return Err(AegisHttpError::BadRequest(e.to_string())),
     };
+
+    tracing::info!(
+        tenant = %auth.tenant_id,
+        mode = %mode,
+        engine = %stt_engine,
+        transcript = %transcript,
+        "Siren utterance transcribed"
+    );
 
     if transcript.trim().is_empty() {
         return Ok(Json(json!({

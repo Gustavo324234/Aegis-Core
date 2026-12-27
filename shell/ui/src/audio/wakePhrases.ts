@@ -244,3 +244,152 @@ export function isFarewellUtterance(text: string): boolean {
 
     return FAREWELL_EXACT_SET.has(withoutTail);
 }
+
+export interface FuzzyWakeMatch {
+    matched: boolean;
+    wakeOnly: boolean;
+    command: string;
+}
+
+const WAKE_CUE_WORDS = new Set(['escuchame', 'escucha', 'atendeme', 'decime']);
+
+function foldWord(raw: string): string {
+    return raw
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]/g, '');
+}
+
+function spanishPhoneticSkeleton(word: string): string {
+    let s = foldWord(word).replace(/v/g, 'b');
+    if (s.startsWith('ll')) {
+        s = 'y' + s.slice(2);
+    } else if (s.startsWith('ch') || s.startsWith('sh')) {
+        s = 'y' + s.slice(2);
+    } else if (s.startsWith('j') || s.startsWith('h') || s.startsWith('g')) {
+        s = 'y' + s.slice(1);
+    }
+    return s;
+}
+
+function levenshtein(a: string, b: string): number {
+    if (a === b) return 0;
+    if (!a.length) return b.length;
+    if (!b.length) return a.length;
+    const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    const curr = new Array<number>(b.length + 1);
+    for (let i = 1; i <= a.length; i++) {
+        curr[0] = i;
+        for (let j = 1; j <= b.length; j++) {
+            const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+            curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+        }
+        for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
+    }
+    return prev[b.length];
+}
+
+function matchesWakeToken(spoken: string, targets: string[]): boolean {
+    if (!spoken) return false;
+    const spokenSkel = spanishPhoneticSkeleton(spoken);
+    for (const target of targets) {
+        if (spoken === target) return true;
+        const targetSkel = spanishPhoneticSkeleton(target);
+        if (spokenSkel === targetSkel) return true;
+        if (target.length >= 5 && Math.abs(spoken.length - target.length) <= 1) {
+            if (levenshtein(spoken, target) <= 1 || levenshtein(spokenSkel, targetSkel) <= 1) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * Recovers wake-word calls over background music when Whisper transcribes
+ * phonetic variants (e.g. "Yarvis", "Charvis", "Jarbis") or prepends 1–4 words
+ * of ambient song lyrics before the assistant's name.
+ */
+export function matchFuzzyWakeTranscript(
+    transcript: string,
+    agentName: string,
+    customWakePhrase?: string | null,
+): FuzzyWakeMatch {
+    const trimmed = transcript.trim();
+    if (!trimmed) return { matched: false, wakeOnly: false, command: '' };
+
+    const words: Array<{ start: number; end: number; norm: string }> = [];
+    const re = /[\p{L}\p{N}]+/gu;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(trimmed)) !== null) {
+        const norm = foldWord(m[0]);
+        if (norm) {
+            words.push({ start: m.index, end: m.index + m[0].length, norm });
+        }
+    }
+    if (words.length === 0) return { matched: false, wakeOnly: false, command: '' };
+
+    const customTokens = (customWakePhrase || '')
+        .split(/\s+/)
+        .map(foldWord)
+        .filter(Boolean);
+
+    const targets = new Set<string>(['aegis', 'eyis', 'egis', 'ayis', 'hegis', 'ejis']);
+    const nameFolded = foldWord(agentName);
+    if (nameFolded) targets.add(nameFolded);
+    if (nameFolded === 'jarvis') {
+        for (const v of ['yarvis', 'charvis', 'sharvis', 'jarbis', 'yarbis', 'harvis', 'garvis', 'arvis', 'llarvis']) {
+            targets.add(v);
+        }
+    }
+    const targetList = Array.from(targets);
+
+    let matchedEndIdx = -1;
+    const maxScanStart = Math.max(0, words.length - 12);
+
+    if (customTokens.length > 0) {
+        for (let s = maxScanStart; s + customTokens.length <= words.length; s++) {
+            const ok = customTokens.every((tok, offset) => {
+                const w = words[s + offset].norm;
+                return w === tok || (tok === 'aegis' ? matchesWakeToken(w, ['aegis', 'eyis', 'egis', 'ayis', 'hegis', 'ejis']) : matchesWakeToken(w, [tok]));
+            });
+            if (ok) {
+                matchedEndIdx = s + customTokens.length - 1;
+                break;
+            }
+        }
+    }
+
+    if (matchedEndIdx < 0) {
+        for (let i = maxScanStart; i < words.length; i++) {
+            if (matchesWakeToken(words[i].norm, targetList)) {
+                matchedEndIdx = i;
+                break;
+            }
+        }
+    }
+
+    if (matchedEndIdx < 0) {
+        return { matched: false, wakeOnly: false, command: '' };
+    }
+
+    let endIdx = matchedEndIdx;
+    if (endIdx + 1 < words.length && WAKE_CUE_WORDS.has(words[endIdx + 1].norm)) {
+        endIdx += 1;
+    }
+    if (endIdx + 2 < words.length && words[endIdx + 1].norm === 'por' && words[endIdx + 2].norm === 'favor') {
+        endIdx += 2;
+    }
+
+    const tail = trimmed
+        .slice(words[endIdx].end)
+        .replace(/^[,.:;!?¿¡\-—\s]+/, '')
+        .trim();
+
+    return {
+        matched: true,
+        wakeOnly: tail.length === 0,
+        command: tail,
+    };
+}

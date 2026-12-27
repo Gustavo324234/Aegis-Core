@@ -27,6 +27,7 @@ interface SpotifyPlayerInstance {
     resume: () => Promise<void>;
     seek: (positionMs: number) => Promise<void>;
     setVolume: (vol: number) => Promise<void>;
+    activateElement?: () => Promise<void>;
 }
 
 declare global {
@@ -79,6 +80,7 @@ const MusicPlayer: React.FC = () => {
     const spotifyDeviceIdRef = useRef<string | null>(null);
     const spotifyWasPlayingRef = useRef(false);
     const spotifyEndedLockRef = useRef(false);
+    const needsPlayActivationRef = useRef(false);
     const [isMinimized, setIsMinimized] = useState(false);
     const prevVolumeRef = useRef(volume > 0 ? volume : 80);
     const [resolvedTitle, setResolvedTitle] = useState('');
@@ -175,39 +177,131 @@ const MusicPlayer: React.FC = () => {
         const token = await fetchSpotifyToken();
         if (!token) {
             setSpotifySdkFailed(true);
+            setPlayerReady(true);
             return;
         }
-        const uri = rawTrackId.startsWith('spotify:track:')
-            ? rawTrackId
-            : `spotify:track:${rawTrackId}`;
-        try {
-            const res = await fetch(
-                `https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(deviceId)}`,
-                {
-                    method: 'PUT',
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                        'Content-Type': 'application/json',
+        const trackId = rawTrackId.replace('spotify:track:', '');
+        const uri = `spotify:track:${trackId}`;
+
+        // Retry with backoff while Spotify's cluster propagates a brand-new device_id.
+        const retryDelays = [0, 450, 900, 1600];
+        let started = false;
+        let lastStatus = 0;
+
+        for (let attempt = 0; attempt < retryDelays.length; attempt += 1) {
+            const delay = retryDelays[attempt];
+            if (delay > 0) {
+                await new Promise((resolve) => window.setTimeout(resolve, delay));
+            }
+            try {
+                const res = await fetch(
+                    `https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(deviceId)}`,
+                    {
+                        method: 'PUT',
+                        headers: {
+                            Authorization: `Bearer ${token}`,
+                            'Content-Type': 'application/json',
+                        },
+                        body: JSON.stringify({ uris: [uri] }),
                     },
-                    body: JSON.stringify({ uris: [uri] }),
-                },
-            );
-            if (!res.ok && res.status !== 204) {
+                );
+                lastStatus = res.status;
+                if (res.ok || res.status === 204) {
+                    started = true;
+                    break;
+                }
+                if (![404, 429, 502, 503].includes(res.status)) {
+                    break;
+                }
+            } catch {
+                // Transient network glitch; continue retrying.
+            }
+        }
+
+        if (!started) {
+            // Only downgrade to iframe on real auth/account failures; keep native controls otherwise.
+            if (lastStatus === 401 || lastStatus === 403) {
                 setSpotifySdkFailed(true);
             } else {
-                setPlayerReady(true);
-                setPlaying(true);
+                needsPlayActivationRef.current = true;
+                setPlaying(false);
             }
-        } catch {
-            setSpotifySdkFailed(true);
+            setPlayerReady(true);
+            return;
+        }
+
+        needsPlayActivationRef.current = false;
+        setSpotifySdkFailed(false);
+        setPlayerReady(true);
+        setPlaying(true);
+
+        // Eagerly populate duration/title/thumb on Track #1 without waiting for a state push.
+        const syncSpotifyState = async () => {
+            try {
+                const st = await spotifyPlayerRef.current?.getCurrentState?.();
+                if (!st) return;
+                if (typeof st.position === 'number') setPositionMs(st.position);
+                if (typeof st.duration === 'number' && st.duration > 0) setDurationMs(st.duration);
+                const tr = st.track_window?.current_track;
+                if (tr?.name) {
+                    const artist = tr.artists?.[0]?.name || '';
+                    setResolvedTitle(artist ? `${artist} — ${tr.name}` : tr.name);
+                    const img = tr.album?.images?.[0]?.url;
+                    if (img) setSpotifyThumb(img);
+                }
+            } catch {
+                // Ignore transient state-poll failure.
+            }
+        };
+
+        window.setTimeout(() => { void syncSpotifyState(); }, 350);
+        window.setTimeout(() => { void syncSpotifyState(); }, 1000);
+
+        if (trackId) {
+            void fetch(`https://api.spotify.com/v1/tracks/${encodeURIComponent(trackId)}`, {
+                headers: { Authorization: `Bearer ${token}` },
+            })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((meta: { name?: string; duration_ms?: number; artists?: { name?: string }[]; album?: { images?: { url?: string }[] } } | null) => {
+                    if (!meta) return;
+                    if (typeof meta.duration_ms === 'number' && meta.duration_ms > 0) {
+                        setDurationMs((prev) => (prev > 0 ? prev : meta.duration_ms ?? 0));
+                    }
+                    if (meta.name) {
+                        const artist = meta.artists?.[0]?.name || '';
+                        setResolvedTitle((prev) => prev || (artist ? `${artist} — ${meta.name}` : meta.name ?? ''));
+                    }
+                    const img = meta.album?.images?.[0]?.url;
+                    if (img) setSpotifyThumb((prev) => prev || img);
+                })
+                .catch(() => {});
         }
     };
 
     useEffect(() => {
-        if (window.YT) return;
-        const tag = document.createElement('script');
-        tag.src = 'https://www.youtube.com/iframe_api';
-        document.head.appendChild(tag);
+        if (!window.YT) {
+            const tag = document.createElement('script');
+            tag.src = 'https://www.youtube.com/iframe_api';
+            document.head.appendChild(tag);
+        }
+        // Preload Spotify Web Playback SDK so Track #1 does not hit a cold-load race.
+        if (!window.Spotify?.Player && !document.getElementById('aegis-spotify-sdk')) {
+            const sdkTag = document.createElement('script');
+            sdkTag.id = 'aegis-spotify-sdk';
+            sdkTag.src = 'https://sdk.scdn.co/spotify-player.js';
+            sdkTag.async = true;
+            document.head.appendChild(sdkTag);
+        }
+
+        const unlockAutoplay = () => {
+            void spotifyPlayerRef.current?.activateElement?.().catch(() => {});
+        };
+        window.addEventListener('pointerdown', unlockAutoplay, { passive: true });
+        window.addEventListener('keydown', unlockAutoplay, { passive: true });
+        return () => {
+            window.removeEventListener('pointerdown', unlockAutoplay);
+            window.removeEventListener('keydown', unlockAutoplay);
+        };
     }, []);
 
     useEffect(() => () => {
@@ -259,7 +353,7 @@ const MusicPlayer: React.FC = () => {
                     setSpotifySdkFailed(true);
                     setPlayerReady(true);
                 }
-            }, 7000);
+            }, 15000);
 
             const initSpotifySdk = () => {
                 if (!window.Spotify?.Player) {
@@ -335,10 +429,18 @@ const MusicPlayer: React.FC = () => {
                     'initialization_error',
                     'authentication_error',
                     'account_error',
-                    'playback_error',
                 ]) {
                     spPlayer.addListener(errEvt, () => {
                         setSpotifySdkFailed(true);
+                        setPlayerReady(true);
+                    });
+                }
+
+                // Autoplay/playback hiccups should keep native Aegis controls ready for 1-click Play.
+                for (const softEvt of ['playback_error', 'autoplay_failed']) {
+                    spPlayer.addListener(softEvt, () => {
+                        needsPlayActivationRef.current = true;
+                        setPlaying(false);
                         setPlayerReady(true);
                     });
                 }
@@ -485,7 +587,17 @@ const MusicPlayer: React.FC = () => {
         }
     }, [replayNonce, currentTrack?.provider, playerReady, spotifySdkFailed]);
 
-    const togglePlay = () => setPlaying(!isPlaying);
+    const togglePlay = () => {
+        if (currentTrack?.provider === 'spotify' && !spotifySdkFailed && spotifyPlayerRef.current) {
+            void spotifyPlayerRef.current.activateElement?.().catch(() => {});
+            if (!isPlaying && needsPlayActivationRef.current && spotifyDeviceIdRef.current) {
+                needsPlayActivationRef.current = false;
+                void playSpotifyOnDevice(spotifyDeviceIdRef.current, currentTrack.videoId);
+                return;
+            }
+        }
+        setPlaying(!isPlaying);
+    };
 
     const handleNext = () => {
         const res = nextTrack(false);
@@ -616,20 +728,21 @@ const MusicPlayer: React.FC = () => {
                                         </div>
                                     )}
 
-                                    {durationMs > 0 && !isSpotifyEmbed && (
+                                    {!isSpotifyEmbed && (
                                         <div className="mb-3">
                                             <input
                                                 type="range"
                                                 min="0"
-                                                max={durationMs}
-                                                value={Math.min(positionMs, durationMs)}
+                                                max={durationMs > 0 ? durationMs : 1}
+                                                value={durationMs > 0 ? Math.min(positionMs, durationMs) : 0}
+                                                disabled={durationMs <= 0}
                                                 onChange={handleSeek}
                                                 aria-label="Progreso de reproducción"
-                                                className="w-full h-1 accent-aegis-cyan cursor-pointer"
+                                                className="w-full h-1 accent-aegis-cyan cursor-pointer disabled:opacity-40 disabled:cursor-default"
                                             />
                                             <div className="flex justify-between text-[9px] font-mono text-white/35 mt-1">
                                                 <span>{formatTime(positionMs)}</span>
-                                                <span>{formatTime(durationMs)}</span>
+                                                <span>{durationMs > 0 ? formatTime(durationMs) : '--:--'}</span>
                                             </div>
                                         </div>
                                     )}
@@ -738,16 +851,6 @@ const MusicPlayer: React.FC = () => {
                                             <span className="text-[9px] font-mono text-white/30 w-6 text-right">
                                                 {volume}
                                             </span>
-                                        </div>
-                                    )}
-
-                                    {isPlaying && !isSpotifyEmbed && (
-                                        <div className="mt-3 h-0.5 bg-white/10 rounded-full overflow-hidden">
-                                            <motion.div
-                                                className="h-full bg-aegis-cyan rounded-full"
-                                                animate={{ width: ['0%', '100%'] }}
-                                                transition={{ duration: 300, repeat: Infinity, ease: 'linear' }}
-                                            />
                                         </div>
                                     )}
                                 </div>

@@ -828,6 +828,16 @@ fn test_mask_api_keys_in_text_preserves_multiline_markdown() {
 }
 
 #[test]
+fn test_mask_api_keys_preserves_paths_and_markers_but_masks_jwt() {
+    let input = "File kernel/crates/ank-core/src/git/bridge.rs and [AEGIS_PROJECT_OPTIONS:abc.def] token eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
+    let masked = CognitiveHAL::mask_api_keys_in_text(input);
+
+    assert!(masked.contains("kernel/crates/ank-core/src/git/bridge.rs"));
+    assert!(masked.contains("[AEGIS_PROJECT_OPTIONS:abc.def]"));
+    assert!(!masked.contains("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0"));
+}
+
+#[test]
 fn test_dynamic_tool_gating_reduces_token_footprint() {
     use crate::agents::node::AgentRole;
     use crate::agents::tool_registry::{ProviderKind, ToolRegistry};

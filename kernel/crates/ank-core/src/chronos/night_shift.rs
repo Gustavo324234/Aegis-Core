@@ -38,7 +38,23 @@ pub fn is_within_night_window(hour: u8, cfg: &NightShiftConfig) -> bool {
     }
 }
 
+static AUTODEV_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct AutodevFlightGuard;
+
+impl Drop for AutodevFlightGuard {
+    fn drop(&mut self) {
+        AUTODEV_RUNNING.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
 pub fn resolve_project_root_for_tenant(tenant_id: &str, session_key: &str) -> Option<PathBuf> {
+    if let Ok(env_root) = std::env::var("AEGIS_AUTODEV_REPO_PATH") {
+        let p = PathBuf::from(env_root.trim());
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
     if !session_key.trim().is_empty() && session_key != "default" {
         if let Ok(db) = crate::enclave::TenantDB::open(tenant_id, session_key) {
             if let Ok(settings) = crate::workspace::config::WorkspaceConfig::load_all(&db) {
@@ -120,6 +136,25 @@ pub async fn run_night_shift_for_tenant(
     outbox_router: Option<&Arc<ProactiveOutboxRouter>>,
     force_run_now: bool,
 ) -> NightShiftCycleSummary {
+    if AUTODEV_RUNNING
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        )
+        .is_err()
+    {
+        return NightShiftCycleSummary {
+            project_id: "busy".to_string(),
+            dispatched_task_title: None,
+            source: None,
+            approved_by_user: false,
+            skipped_reason: Some("autodev_already_running".to_string()),
+        };
+    }
+    let _flight_guard = AutodevFlightGuard;
+
     let Some(project_root) = resolve_project_root_for_tenant(tenant_id, session_key) else {
         return NightShiftCycleSummary {
             project_id: "unknown".to_string(),
@@ -130,15 +165,32 @@ pub async fn run_night_shift_for_tenant(
         };
     };
 
+    let env_autodev = std::env::var("AEGIS_AUTODEV_ENABLED")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+    let env_branch = std::env::var("AEGIS_AUTODEV_BRANCH")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && !crate::git::bridge::GitHubBridge::is_protected_branch(s));
+
     let project_id = project_id_for_root(&project_root);
     let persistence = AgentPersistence::from_env();
     let mut ledger = persistence
         .load_or_create_ledger(tenant_id, &project_id, &project_id)
         .unwrap_or_else(|_| ProjectLedger::new(project_id.clone(), project_id.clone()));
 
+    let continuous_mode = ledger.night_shift_config.continuous_24_7 || env_autodev;
+    let effective_verif_branch = env_branch
+        .or_else(|| {
+            let b = ledger.night_shift_config.verification_branch.trim();
+            (!b.is_empty() && !crate::git::bridge::GitHubBridge::is_protected_branch(b))
+                .then(|| b.to_string())
+        })
+        .unwrap_or_else(|| "aegis/autodev".to_string());
+
     let now_local = Local::now();
     if !force_run_now {
-        if !ledger.night_shift_config.enabled {
+        if !ledger.night_shift_config.enabled && !env_autodev {
             return NightShiftCycleSummary {
                 project_id,
                 dispatched_task_title: None,
@@ -147,7 +199,25 @@ pub async fn run_night_shift_for_tenant(
                 skipped_reason: Some("night_shift_disabled".to_string()),
             };
         }
-        if !is_within_night_window(now_local.hour() as u8, &ledger.night_shift_config) {
+        if continuous_mode {
+            let min_cadence = i64::from(ledger.night_shift_config.cadence_minutes.max(10)) * 60;
+            if !session_key.trim().is_empty() && session_key != "default" {
+                let last_epoch = crate::enclave::TenantDB::open(tenant_id, session_key)
+                    .ok()
+                    .and_then(|db| db.get_kv("autodev_last_run_epoch").ok().flatten())
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .unwrap_or(0);
+                if last_epoch > 0 && (Utc::now().timestamp() - last_epoch) < min_cadence {
+                    return NightShiftCycleSummary {
+                        project_id,
+                        dispatched_task_title: None,
+                        source: None,
+                        approved_by_user: false,
+                        skipped_reason: Some("cadence_cooldown".to_string()),
+                    };
+                }
+            }
+        } else if !is_within_night_window(now_local.hour() as u8, &ledger.night_shift_config) {
             return NightShiftCycleSummary {
                 project_id,
                 dispatched_task_title: None,
@@ -169,7 +239,12 @@ pub async fn run_night_shift_for_tenant(
         0
     };
 
-    if !force_run_now && runs_today >= ledger.night_shift_config.max_missions_per_night {
+    let daily_cap = if continuous_mode {
+        ledger.night_shift_config.max_missions_per_night.max(8)
+    } else {
+        ledger.night_shift_config.max_missions_per_night
+    };
+    if !force_run_now && runs_today >= daily_cap {
         return NightShiftCycleSummary {
             project_id,
             dispatched_task_title: None,
@@ -223,7 +298,13 @@ pub async fn run_night_shift_for_tenant(
     } else {
         "\n[AEGIS_NIGHT_DISCOVERY]"
     };
-    let scope = format!("{}{marker}", task.scope);
+    let branch_marker = if ledger.night_shift_config.push_to_verification_branch || continuous_mode
+    {
+        format!("\n[AEGIS_VERIFY_BRANCH:{effective_verif_branch}]")
+    } else {
+        String::new()
+    };
+    let scope = format!("{}{marker}{branch_marker}", task.scope);
     let _ = persistence.save_ledger(tenant_id, &project_id, &ledger);
 
     let agent_res = orchestrator
@@ -259,6 +340,10 @@ pub async fn run_night_shift_for_tenant(
             if !session_key.trim().is_empty() && session_key != "default" {
                 if let Ok(db) = crate::enclave::TenantDB::open(tenant_id, session_key) {
                     let _ = db.set_kv(&today_key, &(runs_today + 1).to_string());
+                    let _ = db.set_kv(
+                        "autodev_last_run_epoch",
+                        &Utc::now().timestamp().to_string(),
+                    );
                 }
             }
 

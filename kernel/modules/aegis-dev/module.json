@@ -87,10 +87,20 @@
     },
     {
       "name": "dev_get_overview",
-      "description": "Obtiene todo el estado de Aegis Dev Studio: proyectos, tablero Kanban de tareas/bugs y biblioteca de snippets.",
+      "description": "Obtiene todo el estado de Aegis Dev Studio: proyectos, tablero Kanban de tareas/bugs, biblioteca de snippets, live scout, configuración AutoDev 24/7 y Playbook.",
       "parameters": {
         "type": "object",
         "properties": {}
+      }
+    },
+    {
+      "name": "dev_sync_scout_issues",
+      "description": "Escanea el repositorio activo con ProjectScout y genera tareas/issues reales para colaboradores (Good First Issues) dentro del Kanban de Aegis Dev Studio.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "repo_path": { "type": "string", "description": "Ruta local opcional del repositorio a escanear." }
+        }
       }
     }
   ],

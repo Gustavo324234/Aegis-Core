@@ -193,6 +193,109 @@ impl ProjectScout {
         }
     }
 
+    pub fn extract_local_dir_from_prompt(prompt: &str) -> Option<std::path::PathBuf> {
+        let stripped = strip_leading_context_prefix(prompt);
+        for raw_tok in stripped.split_whitespace() {
+            let trimmed = raw_tok
+                .trim_matches(['`', '"', '\'', '(', ')', '[', ']', '<', '>'])
+                .trim_end_matches(['.', ',', ';', ':', '!', '?']);
+            if trimmed.len() < 3 {
+                continue;
+            }
+            let bytes = trimmed.as_bytes();
+            let is_windows_drive = bytes.len() >= 3
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && (bytes[2] == b'\\' || bytes[2] == b'/');
+            let is_unix_abs = bytes[0] == b'/' && trimmed.matches('/').count() >= 2;
+            if !is_windows_drive && !is_unix_abs {
+                continue;
+            }
+            let candidate = Path::new(trimmed);
+            if candidate.is_dir() {
+                let resolved = candidate
+                    .canonicalize()
+                    .map(|p| {
+                        let s = p.to_string_lossy();
+                        if let Some(clean) = s.strip_prefix(r"\\?\") {
+                            std::path::PathBuf::from(clean)
+                        } else {
+                            p
+                        }
+                    })
+                    .unwrap_or_else(|_| candidate.to_path_buf());
+                return Some(resolved);
+            }
+        }
+        None
+    }
+
+    pub fn is_proactive_discovery_prompt(prompt: &str, has_local_dir_in_prompt: bool) -> bool {
+        let stripped = strip_leading_context_prefix(prompt);
+        let lower = stripped.to_lowercase();
+        let mutation_orders = [
+            "agregá un test",
+            "agrega un test",
+            "añadí un test",
+            "anadi un test",
+            "creá una rama",
+            "crea una rama",
+            "abrí el pr",
+            "abri el pr",
+            "abrir el pr",
+            "mergealo",
+            "mergeá",
+            "corré cargo",
+            "corre cargo",
+            "ejecutá cargo",
+            "ejecuta cargo",
+            "modificá el archivo",
+            "modifica el archivo",
+            "arreglá el bug",
+            "arregla el bug",
+        ];
+        if mutation_orders.iter().any(|k| lower.contains(k)) {
+            return false;
+        }
+        let direct_discovery = [
+            "qué podemos mejorar",
+            "que podemos mejorar",
+            "qué se puede mejorar",
+            "que se puede mejorar",
+            "qué mejorarías",
+            "que mejorarias",
+            "qué opciones",
+            "que opciones",
+            "qué hacemos con",
+            "que hacemos con",
+            "qué hacemos en",
+            "que hacemos en",
+            "oportunidades de mejora",
+            "puntos débiles",
+            "puntos debiles",
+            "puntos fuertes y",
+            "analizá el proyecto",
+            "analiza el proyecto",
+            "auditá el proyecto",
+            "audita el proyecto",
+            "revisá el proyecto",
+            "revisa el proyecto",
+            "escaneá el proyecto",
+            "escanea el proyecto",
+        ];
+        if direct_discovery.iter().any(|k| lower.contains(k)) {
+            return true;
+        }
+        let mentions_project = has_local_dir_in_prompt
+            || ["proyecto", "repositorio", "repo", "workspace", "carpeta"]
+                .iter()
+                .any(|k| lower.contains(k));
+        let discovery_verbs = [
+            "mejorar", "mejoras", "opciones", "auditar", "auditá", "audita", "backlog", "veamos",
+        ];
+        mentions_project && discovery_verbs.iter().any(|k| lower.contains(k))
+    }
+
     pub fn format_summary_markdown(report: &ProjectScoutReport) -> String {
         let mut out = format!(
             "### Diagnóstico de `{}`\n- **Stack:** {}\n- **Rama actual:** `{}` ({} archivo(s) modificados)\n- **Archivos fuente:** {} · **Archivos de test:** {}\n- **Mapa de arquitectura:** {} · **CI Workflows:** {}",
@@ -245,6 +348,26 @@ impl ProjectScout {
     }
 }
 
+fn should_skip_dir(name: &str) -> bool {
+    if name.is_empty() {
+        return true;
+    }
+    if name.starts_with('.') && name != ".github" {
+        return true;
+    }
+    if SKIP_DIRS.contains(&name) {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    lower.contains("venv")
+        || lower.contains("site-packages")
+        || lower.contains("node_modules")
+        || lower.contains("server_data")
+        || lower.contains("dev_data")
+        || lower == "target"
+        || lower == "__pycache__"
+}
+
 #[allow(clippy::too_many_arguments)]
 fn walk_repo(
     root: &Path,
@@ -273,6 +396,9 @@ fn walk_repo(
             continue;
         }
         if path.is_dir() {
+            if should_skip_dir(name) {
+                continue;
+            }
             walk_repo(
                 root,
                 &path,
@@ -482,6 +608,18 @@ fn build_options(
     options
 }
 
+fn strip_leading_context_prefix(prompt: &str) -> &str {
+    let mut s = prompt.trim();
+    while s.starts_with("[CONTEXT:") {
+        if let Some(end) = s.find(']') {
+            s = s[end + 1..].trim_start();
+        } else {
+            break;
+        }
+    }
+    s
+}
+
 fn short_basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
@@ -525,5 +663,47 @@ mod tests {
         assert!(!report.todos.is_empty());
         assert!(!report.options.is_empty());
         assert!(ProjectScout::encode_options_marker(&report).starts_with("[AEGIS_PROJECT_OPTIONS:"));
+    }
+
+    #[test]
+    fn scout_ignores_custom_venv_and_server_data_dirs() {
+        let dir = tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
+
+        std::fs::create_dir_all(dir.path().join(".venv-agy/Lib/site-packages/click")).unwrap();
+        std::fs::write(
+            dir.path().join(".venv-agy/Lib/site-packages/click/core.py"),
+            "# TODO: vendor\n",
+        )
+        .unwrap();
+
+        std::fs::create_dir_all(dir.path().join("tools/agent_sandbox/server_data")).unwrap();
+        std::fs::write(
+            dir.path().join("tools/agent_sandbox/server_data/foo.py"),
+            "# runtime data\n",
+        )
+        .unwrap();
+
+        let report = ProjectScout::scan(dir.path(), None);
+        assert_eq!(report.source_file_count, 1);
+        assert!(report.todos.is_empty());
+    }
+
+    #[test]
+    fn extract_local_dir_and_proactive_discovery_intent() {
+        let dir = tempdir().unwrap();
+        let dir_str = dir.path().to_string_lossy().to_string();
+        let prompt = format!(
+            "[CONTEXT: Currently playing \"Song\"] Veamos qué podemos mejorar en {dir_str}"
+        );
+        let found = ProjectScout::extract_local_dir_from_prompt(&prompt);
+        assert!(found.is_some());
+        assert!(ProjectScout::is_proactive_discovery_prompt(&prompt, true));
+
+        let mutation = format!("Trabajemos en {dir_str}. Agregá un test unitario y abrí el PR.");
+        assert!(!ProjectScout::is_proactive_discovery_prompt(
+            &mutation, true
+        ));
     }
 }

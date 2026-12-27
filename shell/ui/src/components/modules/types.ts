@@ -81,6 +81,9 @@ export interface DevTask {
     status: string;
     file_refs: string;
     notes: string;
+    difficulty?: string;
+    verification_cmd?: string;
+    execution_prompt?: string;
 }
 
 export interface DevSnippet {
@@ -90,6 +93,30 @@ export interface DevSnippet {
     code: string;
     tags: string;
     description: string;
+}
+
+export interface DevScoutOption {
+    id: string;
+    title: string;
+    category: string;
+    rationale: string;
+    impact: string;
+    effort: string;
+    execution_prompt: string;
+    done_check?: string | null;
+}
+
+export interface DevAutodevConfig {
+    enabled: boolean;
+    start_hour_local: number;
+    end_hour_local: number;
+    max_missions_per_night: number;
+    idle_minutes_trigger: number;
+    auto_discover: boolean;
+    continuous_24_7?: boolean;
+    cadence_minutes?: number;
+    verification_branch?: string;
+    push_to_verification_branch?: boolean;
 }
 
 export interface DevOverview {
@@ -103,6 +130,19 @@ export interface DevOverview {
         bugs_count: number;
         total_snippets: number;
     };
+    live_scout?: {
+        repo_name: string;
+        project_root: string;
+        github_repo?: string | null;
+        current_branch?: string | null;
+        source_file_count: number;
+        test_file_count: number;
+        options: DevScoutOption[];
+    };
+    playbook_rules?: Array<{ id?: string; category: string; rule: string; learned_from?: string }>;
+    autodev_config?: DevAutodevConfig;
+    morning_briefings?: Array<{ id?: string; date?: string; summary?: string; discovered_proposals?: string[] }>;
+    compare_url?: string | null;
 }
 
 export interface BizProduct {

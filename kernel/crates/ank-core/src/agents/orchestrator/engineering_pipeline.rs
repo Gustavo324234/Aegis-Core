@@ -67,6 +67,7 @@ pub struct PipelineRequest {
     pub workspace_dir: PathBuf,
     pub workspace_settings: Option<WorkspaceSettings>,
     pub target_branch_override: Option<String>,
+    pub push_verification_branch_only: bool,
     pub night_unapproved_discovery: bool,
 }
 
@@ -112,9 +113,6 @@ pub(super) async fn run_engineering_pipeline(
 ) -> Option<PipelineOutcome> {
     let candidate_harnesses =
         crate::chal::drivers::cli_harness::ordered_enabled_harnesses_for_task(TaskType::Code);
-    if candidate_harnesses.is_empty() && !agy_runner.is_enabled() {
-        return None;
-    }
 
     let persistence = AgentPersistence::from_env();
     let tenant_for_ledger = if req.tenant_id.is_empty() {
@@ -152,22 +150,44 @@ pub(super) async fn run_engineering_pipeline(
     );
 
     // ── Stage 2: Isolated Worktree ───────────────────────────────────────────
-    let branch_name = match req.target_branch_override.as_deref() {
-        Some(existing) if !existing.trim().is_empty() => existing.trim().to_string(),
+    let (branch_name, start_ref) = match req.target_branch_override.as_deref() {
+        Some(existing)
+            if !existing.trim().is_empty()
+                && !crate::git::bridge::GitHubBridge::is_protected_branch(existing.trim()) =>
+        {
+            let verif = existing.trim().to_string();
+            let _ = super::runner::run_git_stdout(&req.workspace_dir, &["fetch", "origin", "main"])
+                .await;
+            let _ = super::runner::run_git_stdout(&req.workspace_dir, &["fetch", "origin", &verif])
+                .await;
+            let remote_ref = format!("origin/{verif}");
+            let base = if super::runner::run_git_stdout(
+                &req.workspace_dir,
+                &["rev-parse", "--verify", &remote_ref],
+            )
+            .await
+            .is_some()
+            {
+                verif.clone()
+            } else {
+                "main".to_string()
+            };
+            (verif, base)
+        }
         _ => {
             let short_id: String = req.agent_id.to_string().chars().take(8).collect();
             let slug = sanitize_slug(&plan.branch_slug, &req.task_description);
-            format!("aegis/{slug}-{short_id}")
+            (format!("aegis/{slug}-{short_id}"), "main".to_string())
         }
-    };
-    let start_ref = match req.target_branch_override.as_deref() {
-        Some(existing) if !existing.trim().is_empty() => existing.trim(),
-        _ => "main",
     };
 
     let _worktree_guard = if req.workspace_dir.join(".git").exists() {
-        match crate::git::bridge::WorktreeGuard::create(&req.workspace_dir, &branch_name, start_ref)
-            .await
+        match crate::git::bridge::WorktreeGuard::create(
+            &req.workspace_dir,
+            &branch_name,
+            &start_ref,
+        )
+        .await
         {
             Ok(wt) => {
                 info!(
@@ -365,6 +385,70 @@ pub(super) async fn run_engineering_pipeline(
             }
         }
 
+        // Headless fallback: native kernel ReAct loop inside the isolated worktree.
+        if executed.is_none() {
+            let mut code_pcb = crate::pcb::PCB::new(
+                format!("autodev_code_{}", req.agent_id),
+                6,
+                attempt_prompt.clone(),
+            );
+            code_pcb.task_type = TaskType::Code;
+            code_pcb.model_pref = crate::pcb::ModelPreference::HybridSmart;
+            code_pcb.agent_id = Some(req.agent_id);
+            if !req.tenant_id.is_empty() {
+                code_pcb.tenant_id = Some(req.tenant_id.clone());
+            }
+            if let Ok(dec) = router.read().await.decide(&code_pcb).await {
+                let prov_kind =
+                    crate::agents::tool_registry::ProviderKind::from_string(&dec.provider);
+                let role = crate::agents::node::AgentRole::Supervisor {
+                    name: req.role_label.clone(),
+                    scope: req.task_description.clone(),
+                };
+                let tools = dec.supports_tools.then(|| {
+                    crate::agents::tool_registry::ToolRegistry::tools_for(&role, &prov_kind)
+                });
+                let msgs = vec![
+                    ChatMessage {
+                        role: ChatRole::System,
+                        content: Some(worker_system_prompt.clone()),
+                        ..Default::default()
+                    },
+                    ChatMessage {
+                        role: ChatRole::User,
+                        content: Some(attempt_prompt.clone()),
+                        ..Default::default()
+                    },
+                ];
+                let _ws_override = crate::chal::tools::AgentWorkspaceOverrideGuard::new(
+                    req.agent_id,
+                    effective_dir.clone(),
+                );
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                let hal_clone = Arc::clone(hal);
+                let dec_model = dec.model_id.clone();
+                let agent_id = req.agent_id;
+                let loop_res = tokio::time::timeout(
+                    std::time::Duration::from_secs(420),
+                    hal_clone.execute_agent_loop(dec, msgs, tools, tx, agent_id),
+                )
+                .await;
+                let mut acc = String::new();
+                while let Ok(chunk) = rx.try_recv() {
+                    if let Ok(text) = chunk {
+                        acc.push_str(&text);
+                    }
+                }
+                let dirty_wt =
+                    super::runner::run_git_stdout(&effective_dir, &["status", "--porcelain"])
+                        .await
+                        .is_some_and(|s| !s.trim().is_empty());
+                if loop_res.is_ok() && (!acc.trim().is_empty() || dirty_wt) {
+                    executed = Some((acc, format!("native-react:{dec_model}")));
+                }
+            }
+        }
+
         let Some((worker_out, engine_used)) = executed else {
             warn!(
                 "[{}] No worker engine succeeded on attempt {attempt}",
@@ -495,7 +579,70 @@ pub(super) async fn run_engineering_pipeline(
         || req.target_branch_override.is_some()
         || req.night_unapproved_discovery;
 
-    if verification_passed && should_publish {
+    if verification_passed && review_approved && req.push_verification_branch_only {
+        emit_mission_progress(
+            hal,
+            req.agent_id,
+            &req.project_id,
+            "publishing",
+            &short_title,
+            &format!("Subiendo cambios verificados a la rama `{branch_name}`..."),
+            Some(last_engine.clone()),
+            attempts_run,
+            MAX_PIPELINE_ATTEMPTS,
+            None,
+        )
+        .await;
+
+        let dirty = super::runner::run_git_stdout(&effective_dir, &["status", "--porcelain"])
+            .await
+            .is_some_and(|s| !s.trim().is_empty());
+        if dirty {
+            let msg = format!(
+                "feat(autodev): {}",
+                plan.pr_title.trim_start_matches("feat:").trim()
+            );
+            let _ = crate::git::bridge::GitHubBridge::commit_local(&effective_dir, &[], &msg).await;
+        }
+        let pushed_ok = if let Some(ref settings) = req.workspace_settings {
+            if let Ok(bridge) = crate::git::bridge::GitHubBridge::new(settings) {
+                bridge.push(&branch_name).await.is_ok()
+            } else {
+                crate::git::bridge::GitHubBridge::push_local_origin(&effective_dir, &branch_name)
+                    .await
+                    .is_ok()
+            }
+        } else {
+            crate::git::bridge::GitHubBridge::push_local_origin(&effective_dir, &branch_name)
+                .await
+                .is_ok()
+        };
+
+        let repo_slug = req
+            .workspace_settings
+            .as_ref()
+            .and_then(|s| s.github_repo.clone())
+            .or_else(|| {
+                crate::workspace::config::detect_github_repo_from_git_config(&req.workspace_dir)
+            });
+        if let Some(repo) = repo_slug {
+            let url = format!("https://github.com/{repo}/compare/main...{branch_name}?expand=1");
+            if pushed_ok {
+                final_summary.push_str(&format!(
+                    "\n\n---\n✅ **Subido a rama de verificación `{branch_name}`** (sin tocar `main`).\nRevisar y aprobar cambios: {url}"
+                ));
+            } else {
+                final_summary.push_str(&format!(
+                    "\n\n---\n⚠️ Cambios verificados localmente en `{branch_name}`, pero no se pudo pushear a `origin`. Revisá credenciales Git/GitHub."
+                ));
+            }
+            pr_url = Some(url);
+        } else if pushed_ok {
+            final_summary.push_str(&format!(
+                "\n\n---\n✅ **Subido a rama de verificación `{branch_name}`** (sin tocar `main`)."
+            ));
+        }
+    } else if verification_passed && should_publish {
         emit_mission_progress(
             hal,
             req.agent_id,

@@ -139,7 +139,10 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         "banda ",
         "artista",
     ];
-    if has_any(&recent_window, &music_kws) {
+    if has_any(&recent_window, &music_kws)
+        || prompt.contains("[CONTEXT: Currently playing")
+        || recent_window.contains("[music_play:")
+    {
         push_unique("play_music");
     }
     // 3. WhatsApp & contacts

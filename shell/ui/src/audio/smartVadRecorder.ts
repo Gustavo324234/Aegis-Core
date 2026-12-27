@@ -331,6 +331,7 @@ export function startBreathAwareUtteranceCapture(opts: {
  */
 export function startContinuousWakeMonitor(opts: {
     getHangoverMs: () => number;
+    getMaxSegmentMs?: () => number;
     isPaused: () => boolean;
     onReady?: () => void;
     onSpeechStateChange?: (speaking: boolean) => void;
@@ -350,6 +351,7 @@ export function startContinuousWakeMonitor(opts: {
     const MAX_PREROLL_SAMPLES = 8000;
     let preRollSamples = 0;
     let noiseEma = 0.005;
+    let peakSpeechRms = 0;
     let consecutiveSpeech = 0;
     let speechStartAt = 0;
     let lastSpeechAt = 0;
@@ -371,6 +373,7 @@ export function startContinuousWakeMonitor(opts: {
         inSpeech = false;
         speechChunks = [];
         consecutiveSpeech = 0;
+        peakSpeechRms = 0;
     };
 
     navigator.mediaDevices
@@ -406,7 +409,7 @@ export function startContinuousWakeMonitor(opts: {
                 const rms = Math.sqrt(sq / Math.max(1, data.length));
                 const pcm16 = downsampleTo16k(data, ctx ? ctx.sampleRate : 16000);
                 const now = Date.now();
-                const threshold = Math.max(0.009, noiseEma * 2.2);
+                const threshold = Math.max(0.008, Math.min(0.045, noiseEma * 2.0));
 
                 if (!inSpeech) {
                     preRollChunks.push(pcm16);
@@ -418,28 +421,34 @@ export function startContinuousWakeMonitor(opts: {
 
                     if (rms > threshold) {
                         consecutiveSpeech++;
-                        if (consecutiveSpeech >= 2) {
+                        if (consecutiveSpeech >= 2 || rms > threshold * 1.45) {
                             inSpeech = true;
                             speechStartAt = now;
                             lastSpeechAt = now;
+                            peakSpeechRms = rms;
                             speechChunks = [...preRollChunks];
                             opts.onSpeechStateChange?.(true);
                         }
                     } else {
                         consecutiveSpeech = 0;
-                        noiseEma = noiseEma * 0.95 + rms * 0.05;
+                        const alpha = rms < noiseEma ? 0.12 : 0.02;
+                        noiseEma = Math.min(0.026, noiseEma * (1 - alpha) + rms * alpha);
                     }
                 } else {
                     speechChunks.push(pcm16);
-                    if (rms > threshold * 0.85) {
+                    if (rms > peakSpeechRms) {
+                        peakSpeechRms = rms;
+                    }
+                    if (rms > Math.max(threshold * 0.92, peakSpeechRms * 0.38)) {
                         lastSpeechAt = now;
                     }
                     const hangoverMs = opts.getHangoverMs();
-                    if (now - lastSpeechAt >= hangoverMs || now - speechStartAt >= 30000) {
+                    const maxSegmentMs = opts.getMaxSegmentMs ? opts.getMaxSegmentMs() : 30000;
+                    if (now - lastSpeechAt >= hangoverMs || now - speechStartAt >= maxSegmentMs) {
                         const merged = concatInt16Chunks(speechChunks);
                         const durationMs = Math.round((merged.length / 16000) * 1000);
                         resetSpeech();
-                        if (durationMs >= 450) {
+                        if (durationMs >= 260) {
                             opts.onSegmentReady({
                                 pcmB64: int16ToBase64(merged),
                                 sampleRate: 16000,

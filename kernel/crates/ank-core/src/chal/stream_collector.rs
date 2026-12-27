@@ -167,7 +167,8 @@ impl CognitiveHAL {
                 }
                 Err(e) => {
                     let sys_err = SystemError::HardwareFailure(format!("{}", e));
-                    self.note_model_failure(
+                    self.note_model_failure_for_key(
+                        active_key_id.as_deref(),
                         active_model_id.as_str(),
                         active_provider.as_str(),
                         pcb.task_type,
@@ -341,7 +342,8 @@ impl CognitiveHAL {
                             }
                         }
                         Err(e) => {
-                            self.note_model_failure(
+                            self.note_model_failure_for_key(
+                                active_key_id.as_deref(),
                                 active_model_id.as_str(),
                                 active_provider.as_str(),
                                 pcb.task_type,
@@ -440,7 +442,8 @@ impl CognitiveHAL {
                             }
                         }
                         Err(e) => {
-                            self.note_model_failure(
+                            self.note_model_failure_for_key(
+                                fb.key_id.as_deref(),
                                 &fb.model_id,
                                 &fb.provider,
                                 pcb.task_type,
@@ -542,7 +545,8 @@ impl CognitiveHAL {
                                 }
                             }
                             Err(e) => {
-                                self.note_model_failure(
+                                self.note_model_failure_for_key(
+                                    dyn_dec.key_id.as_deref(),
                                     &dyn_dec.model_id,
                                     &dyn_dec.provider,
                                     pcb.task_type,

@@ -562,6 +562,67 @@ fn is_aegis_phonetic(tok: &str) -> bool {
     )
 }
 
+fn spanish_phonetic_skeleton(word: &str) -> String {
+    let mut s = fold_spanish_token(word).replace('v', "b");
+    if let Some(rest) = s.strip_prefix("ll") {
+        s = format!("y{rest}");
+    } else if let Some(rest) = s.strip_prefix("ch") {
+        s = format!("y{rest}");
+    } else if let Some(rest) = s.strip_prefix("sh") {
+        s = format!("y{rest}");
+    } else if let Some(rest) = s
+        .strip_prefix('j')
+        .or_else(|| s.strip_prefix('h'))
+        .or_else(|| s.strip_prefix('g'))
+    {
+        s = format!("y{rest}");
+    }
+    s
+}
+
+fn levenshtein_le_one(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    let ac: Vec<char> = a.chars().collect();
+    let bc: Vec<char> = b.chars().collect();
+    let al = ac.len();
+    let bl = bc.len();
+    if al.abs_diff(bl) > 1 {
+        return false;
+    }
+    if al == bl {
+        return ac.iter().zip(bc.iter()).filter(|(x, y)| x != y).count() <= 1;
+    }
+    let (short, long) = if al < bl { (&ac, &bc) } else { (&bc, &ac) };
+    let (mut i, mut j, mut edits) = (0usize, 0usize, 0usize);
+    while i < short.len() && j < long.len() {
+        if short[i] == long[j] {
+            i += 1;
+            j += 1;
+        } else {
+            edits += 1;
+            if edits > 1 {
+                return false;
+            }
+            j += 1;
+        }
+    }
+    true
+}
+
+fn matches_wake_alias_fuzzy(spoken: &str, alias: &str) -> bool {
+    if spoken == alias || (alias == "aegis" && is_aegis_phonetic(spoken)) {
+        return true;
+    }
+    if alias.len() < 5 {
+        return false;
+    }
+    let s_skel = spanish_phonetic_skeleton(spoken);
+    let a_skel = spanish_phonetic_skeleton(alias);
+    s_skel == a_skel || levenshtein_le_one(spoken, alias) || levenshtein_le_one(&s_skel, &a_skel)
+}
+
 /// Checks whether a transcript begins with a dynamic wake phrase for `agent_name` or `"Aegis"`,
 /// e.g. `"Aegis escuchame, anotá $5000"`, `"Jarvis escuchame"`, `"Oye Jarvis ..."`.
 /// Preserves the original casing/punctuation of the remaining user command.
@@ -649,6 +710,8 @@ pub fn match_and_strip_custom_wake_phrase(
             }
         }
         let is_alias = |tok: &str| -> bool { aliases.iter().any(|a| a == tok) };
+        let is_fuzzy_alias =
+            |tok: &str| -> bool { aliases.iter().any(|a| matches_wake_alias_fuzzy(tok, a)) };
 
         // Optional single leading greeting ("hola aegis escuchame ..." or "oye jarvis ...")
         let start_idx = if words.len() >= 2 && greetings.contains(&words[0].2.as_str()) {
@@ -673,6 +736,21 @@ pub fn match_and_strip_custom_wake_phrase(
                 && is_alias(&words[start_idx + 1].2)
             {
                 matched_end_idx = Some(start_idx + 1);
+            }
+        }
+
+        // Pattern 3: mid-sentence / phonetic recovery over background music (last 12 tokens)
+        if matched_end_idx.is_none() {
+            let scan_from = words.len().saturating_sub(12);
+            for (idx, (_, _, tok)) in words.iter().enumerate().skip(scan_from) {
+                if is_fuzzy_alias(tok) {
+                    let mut end_i = idx;
+                    if end_i + 1 < words.len() && cue_words.contains(&words[end_i + 1].2.as_str()) {
+                        end_i += 1;
+                    }
+                    matched_end_idx = Some(end_i);
+                    break;
+                }
             }
         }
     }
@@ -865,6 +943,24 @@ mod tests {
             "Aegis",
             Some("Oye Titán"),
         );
+        assert!(!r4.matched);
+    }
+
+    #[test]
+    fn phonetic_and_mid_sentence_jarvis_matches() {
+        let r1 = match_and_strip_wake_phrase("Yarvis", "Jarvis");
+        assert!(r1.matched);
+        assert!(r1.wake_only);
+
+        let r2 = match_and_strip_wake_phrase("de música ligera Jarvis poné rock", "Jarvis");
+        assert!(r2.matched);
+        assert_eq!(r2.command, "poné rock");
+
+        let r3 = match_and_strip_wake_phrase("Charvis escuchame, qué hora es", "Jarvis");
+        assert!(r3.matched);
+        assert_eq!(r3.command, "qué hora es");
+
+        let r4 = match_and_strip_wake_phrase("Hola Marcos, ¿cómo estuvo tu día?", "Jarvis");
         assert!(!r4.matched);
     }
 }
