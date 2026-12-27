@@ -70,6 +70,16 @@ impl SirenEngine for EspeakEngine {
             return Ok(Vec::new());
         }
 
+        if self.voice.is_empty()
+            || self.voice.starts_with('-')
+            || !self
+                .voice
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+'))
+        {
+            return Err(anyhow!("Invalid espeak-ng voice identifier"));
+        }
+
         let clean_text = clean_for_tts(&text);
 
         // --stdout: output PCM raw a stdout
@@ -84,6 +94,7 @@ impl SirenEngine for EspeakEngine {
             "--stdout",
             "-b",
             "1",
+            "--",
             &clean_text,
         ])
         .kill_on_drop(true);

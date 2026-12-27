@@ -134,6 +134,18 @@ pub(super) async fn process_utterance(
                 })));
             }
             (matched_label, score, thresh)
+        } else if gate_enabled {
+            return Ok(Json(json!({
+                "accepted": false,
+                "reason": "speaker_verification_required",
+                "matched_speaker": serde_json::Value::Null,
+                "score": 0.0,
+                "threshold": DEFAULT_THRESHOLD,
+                "wake_only": false,
+                "command": "",
+                "transcript": "",
+                "agent_name": agent_name,
+            })));
         } else {
             (None, 1.0, DEFAULT_THRESHOLD)
         }
@@ -180,7 +192,7 @@ pub(super) async fn process_utterance(
         tenant = %auth.tenant_id,
         mode = %mode,
         engine = %stt_engine,
-        transcript = %transcript,
+        transcript_len = transcript.len(),
         "Siren utterance transcribed"
     );
 

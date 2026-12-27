@@ -73,7 +73,10 @@ const UsersTab: React.FC<{ tenantId: string | null; sessionKey: string | null }>
 
     const handleResetPassword = async (targetTenantId: string) => {
         if (!tenantId || !sessionKey) return;
-        const newPass = Math.random().toString(36).slice(-12);
+        const bytes = new Uint8Array(12);
+        crypto.getRandomValues(bytes);
+        const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+        const newPass = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
         const success = await resetPassword(targetTenantId, newPass);
         if (success) {
             setResetResult({ tenant_id: targetTenantId, key: newPass });

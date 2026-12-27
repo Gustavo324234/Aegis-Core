@@ -438,6 +438,7 @@ impl ChronosDaemon {
         role: &str,
         text: &str,
     ) -> anyhow::Result<()> {
+        crate::enclave::validate_tenant_id(tenant_id)?;
         let base_dir = std::env::var("AEGIS_DATA_DIR").unwrap_or_else(|_| ".".to_string());
         let path = std::path::Path::new(&base_dir)
             .join("users")
@@ -460,6 +461,7 @@ impl ChronosDaemon {
     }
 
     fn load_tenant_recent_chat_lines(tenant_id: &str) -> Option<String> {
+        crate::enclave::validate_tenant_id(tenant_id).ok()?;
         let base_dir = std::env::var("AEGIS_DATA_DIR").unwrap_or_else(|_| ".".to_string());
         let path = std::path::Path::new(&base_dir)
             .join("users")

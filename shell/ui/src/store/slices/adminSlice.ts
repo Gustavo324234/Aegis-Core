@@ -101,8 +101,14 @@ export const createAdminSlice = (set: StoreSet, get: StoreGet): AdminSlice => ({
             });
             if (res.ok) {
                 if (tenantId === targetId) {
-                    try { sessionStorage.setItem(TAB_SESSION_KEY, newPass); } catch { /* ignore */ }
-                    set({ sessionKey: newPass });
+                    const data = (await res.json().catch(() => ({}))) as { session_token?: string };
+                    if (data.session_token) {
+                        try { sessionStorage.setItem(TAB_SESSION_KEY, data.session_token); } catch { /* ignore */ }
+                        set({ sessionKey: data.session_token });
+                    } else {
+                        try { sessionStorage.removeItem(TAB_SESSION_KEY); } catch { /* ignore */ }
+                        set({ sessionKey: null, isAuthenticated: false });
+                    }
                 }
                 return true;
             }

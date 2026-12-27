@@ -190,7 +190,7 @@ pub async fn bootstrap_status(
     }))
 }
 
-fn client_ip(peer_addr: Option<SocketAddr>, headers: &HeaderMap) -> IpAddr {
+pub(crate) fn client_ip(peer_addr: Option<SocketAddr>, headers: &HeaderMap) -> IpAddr {
     let Some(addr) = peer_addr else {
         return IpAddr::V4(Ipv4Addr::UNSPECIFIED);
     };

@@ -114,7 +114,9 @@ pub fn scan_reminder_overlaps(db: &TenantDB, today: NaiveDate) -> Result<Vec<(i6
         if !remind_at.starts_with(&tomorrow_prefix) || remind_at.len() < 13 {
             continue;
         }
-        let hour_bucket = remind_at[..13].to_string(); // YYYY-MM-DD HH
+        let Some(hour_bucket) = remind_at.get(..13).map(str::to_string) else {
+            continue;
+        };
         let id = rem.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
         let desc = rem
             .get("description")
@@ -144,7 +146,8 @@ pub fn scan_reminder_overlaps(db: &TenantDB, today: NaiveDate) -> Result<Vec<(i6
                     .to_string()
             })
             .unwrap_or_else(|_| format!("{}:30", bucket));
-        let title = format!("Choque de agenda mañana ({}:00)", &bucket[11..13]);
+        let hour_part = bucket.get(11..13).unwrap_or("00");
+        let title = format!("Choque de agenda mañana ({}:00)", hour_part);
         let prop_id = db.create_proactive_proposal(
             "reschedule_reminder",
             &title,

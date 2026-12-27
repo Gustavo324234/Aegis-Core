@@ -237,7 +237,10 @@ pub(crate) async fn run_server_with_shutdown(
             let _ = ank_core::enclave::write_secret_file(&setup_url_file, setup_url.as_bytes());
             info!("╔══════════════════════════════════════════════════════════════╗");
             info!("║               AEGIS OS — FIRST TIME SETUP                    ║");
-            info!("║  URL: {} ║", setup_url);
+            info!(
+                "║  Setup token written to protected file: {} ║",
+                setup_url_file.display()
+            );
             info!("╚══════════════════════════════════════════════════════════════╝");
         } else {
             let _ = std::fs::remove_file(&setup_url_file);

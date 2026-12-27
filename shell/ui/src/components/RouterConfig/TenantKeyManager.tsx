@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from '../../i18n';
 import { PROVIDER_PRESETS, PROVIDER_SHORT_LABELS, ProviderType } from '../../constants/enginePresets';
 import { ProviderIcon } from './ProviderIcon';
+import { isSafeHttpUrl } from '../../utils/safeUrl';
 
 interface KeyInfo {
     key_id: string;
@@ -164,8 +165,8 @@ const KeyModal: React.FC<{
     const handleSave = async () => {
         setIsSaving(true);
         try {
-            const url = isEdit 
-                ? `/api/router/keys/tenant/${initialKey.key_id}?tenant_id=${encodeURIComponent(tenantId)}`
+            const url = isEdit
+                ? `/api/router/keys/tenant/${encodeURIComponent(initialKey.key_id)}?tenant_id=${encodeURIComponent(tenantId)}`
                 : '/api/router/keys/tenant';
             
             const res = await fetch(url, {
@@ -1025,12 +1026,12 @@ const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string; initial
                                             Copiar
                                         </button>
                                         <a
-                                            href={tunnelUrl || '#'}
-                                            target={tunnelUrl ? '_blank' : undefined}
+                                            href={isSafeHttpUrl(tunnelUrl) || '#'}
+                                            target={isSafeHttpUrl(tunnelUrl) ? '_blank' : undefined}
                                             rel="noopener noreferrer"
-                                            onClick={(e) => { if (!tunnelUrl) e.preventDefault(); }}
-                                            aria-disabled={!tunnelUrl}
-                                            className={`px-4 bg-aegis-cyan/20 border border-aegis-cyan/30 rounded-xl transition-colors text-[10px] font-mono text-aegis-cyan uppercase tracking-wider font-bold flex items-center justify-center ${tunnelUrl ? 'hover:bg-aegis-cyan/30' : 'opacity-40 pointer-events-none'}`}
+                                            onClick={(e) => { if (!isSafeHttpUrl(tunnelUrl)) e.preventDefault(); }}
+                                            aria-disabled={!isSafeHttpUrl(tunnelUrl)}
+                                            className={`px-4 bg-aegis-cyan/20 border border-aegis-cyan/30 rounded-xl transition-colors text-[10px] font-mono text-aegis-cyan uppercase tracking-wider font-bold flex items-center justify-center ${isSafeHttpUrl(tunnelUrl) ? 'hover:bg-aegis-cyan/30' : 'opacity-40 pointer-events-none'}`}
                                         >
                                             Acceder
                                         </a>

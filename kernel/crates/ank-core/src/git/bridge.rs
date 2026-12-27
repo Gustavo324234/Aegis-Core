@@ -308,18 +308,12 @@ impl GitHubBridge {
                 branch_name
             );
         }
-        // Token en URL — redactar en cualquier log que sea necesario
         let remote_url = format!(
-            "https://***@github.com/{}/{}",
+            "https://github.com/{}/{}.git",
             self.repo_owner, self.repo_name
         );
-        // Usar el token real para el push pero no loguearlo
-        let real_url = format!(
-            "https://{}@github.com/{}/{}",
-            self.github_token, self.repo_owner, self.repo_name
-        );
         tracing::debug!("Pushing to {}", remote_url);
-        self.git_with_url_push(&real_url, branch_name).await?;
+        self.git_with_url_push(&remote_url, branch_name).await?;
         Ok(())
     }
 
@@ -569,8 +563,17 @@ impl GitHubBridge {
     }
 
     async fn git_with_url_push(&self, remote_url: &str, branch: &str) -> anyhow::Result<()> {
+        use base64::Engine as _;
+        let basic = base64::engine::general_purpose::STANDARD
+            .encode(format!("x-access-token:{}", self.github_token));
         let status = tokio::process::Command::new("git")
             .args(["push", "-u", remote_url, branch])
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "http.https://github.com/.extraheader")
+            .env(
+                "GIT_CONFIG_VALUE_0",
+                format!("AUTHORIZATION: basic {}", basic),
+            )
             .current_dir(&self.project_root)
             .status()
             .await?;

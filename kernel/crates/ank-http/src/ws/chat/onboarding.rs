@@ -263,7 +263,7 @@ pub(super) fn extract_name_from_phrase(prompt: &str) -> Option<String> {
         if let Some(idx) = lower.find(pat) {
             // Take what's after the pattern, trim, and grab up to the first
             // sentence-ending punctuation (so we don't pull in "Aegis. Es muy lindo").
-            let after = &trimmed[idx + pat.len()..];
+            let after = &lower[idx + pat.len()..];
             let candidate = after
                 .split(['.', ',', '!', '?', '\n', ';', ':'])
                 .next()

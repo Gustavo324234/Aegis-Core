@@ -793,26 +793,13 @@ impl KeyPool {
         self.get_openrouter_key().await.is_some()
     }
 
-    /// Retrieve an available OpenRouter API key if present in global or tenant pools
+    /// Retrieve an available OpenRouter API key from the global pool only.
     pub async fn get_openrouter_key(&self) -> Option<String> {
         let global = self.global_keys.read().await;
-        if let Some(k) = global
+        global
             .iter()
             .find(|k| k.provider == "openrouter" && k.is_available())
-        {
-            return Some(k.api_key.clone());
-        }
-        drop(global);
-        let tenants = self.tenant_keys.read().await;
-        for keys in tenants.values() {
-            if let Some(k) = keys
-                .iter()
-                .find(|k| k.provider == "openrouter" && k.is_available())
-            {
-                return Some(k.api_key.clone());
-            }
-        }
-        None
+            .map(|k| k.api_key.clone())
     }
 
     pub(crate) async fn list_tenant_keys_unredacted(&self, tenant_id: &str) -> Vec<ApiKeyEntry> {
@@ -909,6 +896,9 @@ impl KeyPool {
             .hash_password_into(password.as_bytes(), &salt_bytes, &mut key_bytes)
             .map_err(|e| anyhow::anyhow!("Argon2 derivation failed: {}", e))?;
 
+        if nonce_bytes.len() != 12 {
+            anyhow::bail!("Invalid nonce length in backup (expected 12 bytes)");
+        }
         let cipher = Aes256Gcm::new_from_slice(&key_bytes)
             .map_err(|e| anyhow::anyhow!("AES-GCM key initialization failed: {}", e))?;
         let nonce = Nonce::from_slice(&nonce_bytes);

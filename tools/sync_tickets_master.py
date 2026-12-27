@@ -43,6 +43,7 @@ ACTIVE_SECTIONS = [
     "EPIC 70 — Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad",
     "EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad",
     "EPIC 72 — Cognitive Router v3: Universal Multi-Account, Fast-TTFT & Live Quality Intelligence",
+    "EPIC 73 — Comprehensive Security Hardening & Code Audit Remediation",
     "Governance & Tooling"
 ]
 

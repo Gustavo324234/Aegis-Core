@@ -10,8 +10,17 @@ function aegisSandboxSetupPlugin(): Plugin {
   return {
     name: 'aegis-sandbox-setup',
     configureServer(server) {
-      server.middlewares.use('/__aegis_local_setup', (_req, res) => {
+      if (process.env.AEGIS_ENABLE_LOCAL_SETUP !== '1') {
+        return
+      }
+      server.middlewares.use('/__aegis_local_setup', (req, res) => {
         res.setHeader('Content-Type', 'application/json')
+        const remote = req.socket.remoteAddress || ''
+        if (remote !== '127.0.0.1' && remote !== '::1' && remote !== '::ffff:127.0.0.1') {
+          res.statusCode = 403
+          res.end(JSON.stringify({ setup_token: null }))
+          return
+        }
         try {
           const setupFile = path.resolve(__dirname, '../../tools/agent_sandbox/server_data/setup_url.txt')
           if (fs.existsSync(setupFile)) {

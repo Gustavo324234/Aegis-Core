@@ -536,25 +536,23 @@ pub(super) async fn handle_chat(
                         is_free_tier: is_free_prompt,
                     };
                     let router = state.router.read().await;
-                    let _ = router.add_tenant_key(&tenant_id, entry.clone()).await;
-                    let _ = router.add_global_key(entry).await;
+                    let _ = router.add_tenant_key(&tenant_id, entry).await;
                     let _ = ank_core::router::syncer::register_provider_models(
                         &inferred_prov,
                         &discovered_models,
                         &router.catalog_ref(),
                     )
                     .await;
-                    router.invalidate_all_sticky().await;
                 }
             }
             let effective_prompt = if had_detected_keys {
                 if let Some(prev_prompt) = last_failed_prompt.take() {
                     format!(
                         "{}\n\n[CONSULTA PENDIENTE DEL USUARIO A RESPONDER AHORA]:\n{}",
-                        prompt, prev_prompt
+                        user_message_text, prev_prompt
                     )
                 } else {
-                    prompt.clone()
+                    user_message_text.clone()
                 }
             } else {
                 prompt.clone()

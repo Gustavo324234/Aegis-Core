@@ -7,6 +7,7 @@ import { Message } from '../../store/useAegisStore';
 import { useTranslation } from '../../i18n';
 import { AssistantAvatar } from '../AssistantAvatar';
 import { extractVideoCardsFromMessage } from '../../utils/videoCards';
+import { isSafeMarkdownHref } from '../../utils/safeUrl';
 import {
     extractFollowupsFromMessage,
     extractProjectOptionsFromMessage,
@@ -104,16 +105,22 @@ const MARKDOWN_COMPONENTS: Components = {
         <h3 className="mt-2 mb-1 text-xs font-bold uppercase tracking-wider text-white/90 first:mt-0">{children}</h3>
     ),
     hr: () => <hr className="my-3 border-white/10" />,
-    a: ({ href, children }) => (
-        <a
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-aegis-cyan underline decoration-aegis-cyan/40 underline-offset-2 hover:decoration-aegis-cyan"
-        >
-            {children}
-        </a>
-    ),
+    a: ({ href, children }) => {
+        const safeHref = isSafeMarkdownHref(href);
+        if (!safeHref) {
+            return <span className="text-white/70">{children}</span>;
+        }
+        return (
+            <a
+                href={safeHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-aegis-cyan underline decoration-aegis-cyan/40 underline-offset-2 hover:decoration-aegis-cyan"
+            >
+                {children}
+            </a>
+        );
+    },
     code: ({ className, children, ...props }) => {
         const isBlock = Boolean(className?.includes('language-'));
         if (isBlock) {

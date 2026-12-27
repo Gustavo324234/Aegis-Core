@@ -335,12 +335,22 @@ pub async fn delete_tenant_path(
 )]
 pub async fn delete_tenant_body(
     State(state): State<AppState>,
+    peer_addr: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<TenantDeleteAction>,
 ) -> Result<Json<TenantDeleteResponse>, AegisHttpError> {
     if body.target_tenant_id == body.admin_tenant_id {
         return Err(AegisHttpError::BadRequest(
             "Cannot delete active master admin account".into(),
         ));
+    }
+
+    let ip = crate::routes::auth::client_ip(peer_addr.map(|c| c.0), &headers);
+    if let crate::rate_limiter::RateLimitOutcome::Blocked { retry_after_secs } = state
+        .auth_rate_limiter
+        .check_and_record_failed(ip, &body.admin_tenant_id)
+    {
+        return Err(AegisHttpError::RateLimitExceeded(retry_after_secs));
     }
 
     let enclave = {
@@ -368,6 +378,7 @@ pub async fn delete_tenant_body(
     if !is_auth {
         return Err(AegisHttpError::Citadel(CitadelError::Unauthorized));
     }
+    state.auth_rate_limiter.reset(ip, &body.admin_tenant_id);
 
     if enclave
         .get_tenant_role(&body.target_tenant_id)

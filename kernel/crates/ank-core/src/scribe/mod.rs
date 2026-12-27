@@ -77,6 +77,8 @@ impl ScribeManager {
 
     /// Inicializa un repositorio Git local en el workspace del tenant si no existe.
     pub async fn init_repo(&self, tenant_id: &str) -> Result<(), ScribeError> {
+        crate::enclave::validate_tenant_id(tenant_id)
+            .map_err(|e| ScribeError::InvalidOperation(e.to_string()))?;
         let _lock = self.commit_lock.lock().await;
         let tenant_path = self.compute_tenant_path(tenant_id);
         let path = Path::new(&tenant_path);
@@ -195,6 +197,8 @@ impl ScribeManager {
 
     /// Realiza un hard reset del workspace del tenant.
     pub async fn hard_reset(&self, tenant_id: &str, commit_hash: &str) -> Result<(), ScribeError> {
+        crate::enclave::validate_tenant_id(tenant_id)
+            .map_err(|e| ScribeError::InvalidOperation(e.to_string()))?;
         let tenant_path = self.compute_tenant_path(tenant_id);
         let _lock = self.commit_lock.lock().await;
         let repo =

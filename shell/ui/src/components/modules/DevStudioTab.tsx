@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { isSafeHttpUrl } from '../../utils/safeUrl';
 import {
     Code2,
     Plus,
@@ -634,9 +635,9 @@ export const DevStudioTab: React.FC<DevStudioTabProps> = ({
                                     Aegis nunca modifica <code className="text-white/80">main</code> directamente: ejecuta mejoras verificadas con tests y revisión cruzada, y las sube a tu rama de verificación.
                                 </p>
                             </div>
-                            {devData.compare_url && (
+                            {isSafeHttpUrl(devData.compare_url) && (
                                 <a
-                                    href={devData.compare_url}
+                                    href={isSafeHttpUrl(devData.compare_url)!}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/40 text-xs font-mono text-purple-200"

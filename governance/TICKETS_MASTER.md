@@ -36,6 +36,7 @@
 | EPIC 70 | Inteligencia Anticipatoria, Resiliencia del Outbox y Aprendizaje de Utilidad | ✅ Completa | 100% (5/5 Done — PR #410) |
 | EPIC 71 | Inferencia Local/Híbrida y Modo Gratuito sin Publicidad | ✅ Done | 100% (12/12 Done — CORE-490, CORE-491, CORE-492, CORE-493, CORE-494, CORE-495, CORE-496, CORE-497, CORE-498, CORE-499, CORE-500, CORE-501) |
 | EPIC 72 | Cognitive Router v3: Universal Multi-Account, Fast-TTFT & Live Quality Intelligence | ✅ Completa | 100% (9/9 Done — CORE-511..519) |
+| EPIC 73 | Comprehensive Security Hardening & Code Audit Remediation | 🚧 En Curso | 67% (8/12 Done — CORE-520..527) |
 
 ## EPIC 49 — Cognitive Loop
 
@@ -463,6 +464,18 @@
 | CORE-471 | feat | Autonomía delegada (*Standing Orders* Nivel 3 con `Undo`), entrega escalonada (Ambiental / Contextual / Push) y aprendizaje de utilidad | ✅ Done | Alta | Kernel Engineer + AI Architect |
 | CORE-472 | feat | Experiencia UI y Móvil "Radar de Aegis": tarjetas compuestas de 1 clic, timeline de auto-ejecuciones con `[Deshacer]` y *Standing Orders* | ✅ Done | Media | Shell Engineer + Kernel Engineer |
 | CORE-477 | fix | N+1 del undo de Radar y observabilidad básica | ✅ Done | Alta | Backend Engineer |
+| CORE-520 | security | Cross-Tenant Isolation & Global KeyPool Protection | ✅ Done | Crítica | Kernel Engineer |
+| CORE-521 | security | Centralized tenant_id Validation & Path Traversal Defense | ✅ Done | Crítica | Kernel Engineer |
+| CORE-522 | security | Command Injection, Subprocess Env Isolation & Zero-Panic Fixes | ✅ Done | Crítica | Kernel Engineer |
+| CORE-523 | security | CI/CD Supply-Chain, Installer & Sandbox Hardening | ✅ Done | Crítica | DevSecOps / SRE |
+| CORE-524 | security | Mobile APK Updater Fail-Closed Integrity & Android Hardening | ✅ Done | Crítica | Mobile Engineer |
+| CORE-525 | security | Auth, OAuth, Relay & Secret Exposure Hardening | ✅ Done | Alta | Kernel Engineer |
+| CORE-526 | security | Voice Biometrics Gate Consistency & Siren Hardening | ✅ Done | Alta | Kernel Engineer |
+| CORE-527 | security | Frontend Web Security (shell/ui) | ✅ Done | Alta | Frontend Engineer |
+| CORE-528 | security | SSRF, Lock-Across-Await & File Upload Hardening | 📥 Todo | Alta | Kernel Engineer |
+| CORE-529 | security | Multi-Tenant Isolation in Agents, Scheduler, DAG & Orchestrator | 📥 Todo | Alta | Kernel Engineer |
+| CORE-530 | security | Prompt Injection Mitigations, Rate-Limiting & Cryptographic Hygiene | 📥 Todo | Media | Kernel Engineer |
+| CORE-531 | chore | Infrastructure, Docker, Installers & Bridge Hardening | 📥 Todo | Media | DevSecOps / SRE |
 
 ## EPIC 71 — Inferencia Local/Híbrida y Modo Gratuito sin Publicidad
 
@@ -494,6 +507,10 @@
 | CORE-517 | feat | Versioned Live Benchmark Feed (benchmarks_v3.json), Weekly GitHub Action & Bayesian Calibration | ✅ Done | Alta | Kernel Engineer |
 | CORE-518 | feat | Universal Opt-In CliHarnessDriver (claude, opencode, freebuff, codex, gemini CLI) | ✅ Done | Media | Kernel Engineer |
 | CORE-519 | feat | Router v3 Inspector API & Settings UI Panel | ✅ Done | Media | Kernel Engineer |
+
+## EPIC 73 — Comprehensive Security Hardening & Code Audit Remediation
+
+*(No hay tickets registrados)*
 
 ## Governance & Tooling
 

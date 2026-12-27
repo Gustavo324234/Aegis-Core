@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Activity, Download, ExternalLink, Loader2, LogIn, Power, RefreshCw, Terminal } from 'lucide-react';
+import { isSafeHttpUrl } from '../../utils/safeUrl';
 
 interface KeyInspectorEntry {
     key_id: string;
@@ -435,9 +436,9 @@ export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sess
                                         Código: <span className="font-bold select-all">{loginResult.device_code}</span>
                                     </p>
                                 )}
-                                {loginResult.auth_url && (
+                                {isSafeHttpUrl(loginResult.auth_url) && (
                                     <a
-                                        href={loginResult.auth_url}
+                                        href={isSafeHttpUrl(loginResult.auth_url)!}
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-aegis-cyan/50 bg-aegis-cyan/20 text-aegis-cyan hover:bg-aegis-cyan/30 transition"

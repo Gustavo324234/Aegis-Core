@@ -457,7 +457,7 @@ impl TelegramManager {
             .json(&body)
             .send()
             .await
-            .map_err(|e| anyhow!("Telegram sendMessage failed: {}", e))?;
+            .map_err(|e| anyhow!("Telegram sendMessage failed: {}", e.without_url()))?;
         if !resp.status().is_success() {
             let status = resp.status();
             let err_body = resp.text().await.unwrap_or_default();
@@ -590,7 +590,7 @@ impl TelegramManager {
                     continue;
                 }
                 Err(e) => {
-                    warn!(tenant = %tenant_id, error = %e, "Telegram getUpdates network error");
+                    warn!(tenant = %tenant_id, error = %e.without_url(), "Telegram getUpdates network error");
                     tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
                     backoff_secs = (backoff_secs * 2).min(60);
                     continue;

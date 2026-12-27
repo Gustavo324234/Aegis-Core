@@ -367,7 +367,7 @@ pub(super) fn extract_name_from_fact(fact: &str) -> Option<String> {
         "telefono de ",
     ] {
         if let Some(pos) = lower.find(marker) {
-            let tail = &fact[pos + marker.len()..];
+            let tail = &lower[pos + marker.len()..];
             if let Some(word) = tail
                 .split(|c: char| !c.is_alphanumeric())
                 .find(|w| !w.is_empty())

@@ -3,6 +3,7 @@ import { GitPullRequest, RefreshCw, Merge, Zap, ZapOff } from 'lucide-react';
 import { usePrStore, ManagedPr, PrStatus } from '../../store/prStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore } from '../../store/useAegisStore';
+import { isSafeHttpUrl } from '../../utils/safeUrl';
 
 const statusColors: Record<PrStatus, string> = {
     open: 'text-white/50 bg-white/5',
@@ -32,14 +33,20 @@ const PrRow: React.FC<{ pr: ManagedPr; tenantId: string; sessionKey: string }> =
         <div className="flex flex-col gap-2 p-3 rounded-xl bg-white/[0.03] border border-white/[0.05] hover:border-white/10 transition-colors">
             <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                    <a
-                        href={pr.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-[11px] font-medium text-white/80 hover:text-aegis-cyan transition-colors truncate block"
-                    >
-                        #{pr.pr_number} {pr.title}
-                    </a>
+                    {isSafeHttpUrl(pr.url) ? (
+                        <a
+                            href={isSafeHttpUrl(pr.url)!}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[11px] font-medium text-white/80 hover:text-aegis-cyan transition-colors truncate block"
+                        >
+                            #{pr.pr_number} {pr.title}
+                        </a>
+                    ) : (
+                        <span className="text-[11px] font-medium text-white/80 truncate block">
+                            #{pr.pr_number} {pr.title}
+                        </span>
+                    )}
                     <p className="text-[9px] font-mono text-white/30 mt-0.5">
                         {pr.branch} → {pr.base_branch}
                     </p>

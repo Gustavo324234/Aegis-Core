@@ -192,9 +192,10 @@ async fn ide_notify(
         .project_name
         .filter(|s| !s.trim().is_empty())
         .or_else(|| {
-            body.conversation_id
-                .as_ref()
-                .map(|cid| format!("Antigravity ({})", &cid[..cid.len().min(8)]))
+            body.conversation_id.as_ref().map(|cid| {
+                let short: String = cid.chars().take(8).collect();
+                format!("Antigravity ({})", short)
+            })
         })
         .unwrap_or_else(|| "Antigravity IDE".to_string());
 

@@ -10,7 +10,7 @@ on:
     - cron: '0 2 * * *'
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -439,6 +439,8 @@ jobs:
 
   release:
     name: "🚀 Publish Release"
+    permissions:
+      contents: write
     needs:
       - build-ui
       - build-linux-x86_64

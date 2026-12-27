@@ -215,8 +215,8 @@ fn calendar_free_slots(db: &TenantDB, args: &Value, now_local: DateTime<Local>) 
             continue;
         }
         if let Some(remind_at) = rem.get("remind_at").and_then(|v| v.as_str()) {
-            if remind_at.len() >= 13 {
-                busy.insert(remind_at[..13].to_string());
+            if let Some(bucket) = remind_at.get(..13) {
+                busy.insert(bucket.to_string());
             }
         }
     }
