@@ -40,6 +40,13 @@
 
 
 
+## [0.1.110](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.109...ank-http-v0.1.110) (2026-12-27)
+
+
+### Features
+
+* Aegis OS co-author, zero-config workspace, git worktrees, auto-delegation, and multi-OS CI ([#465](https://github.com/Gustavo324234/Aegis-Core/issues/465)) ([51e1ace](https://github.com/Gustavo324234/Aegis-Core/commit/51e1acefc95595f0bfb20bf215bacf5b24ae479b))
+
 ## [0.1.108](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.107...ank-http-v0.1.108) (2026-12-25)
 
 
