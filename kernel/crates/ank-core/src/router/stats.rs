@@ -166,9 +166,12 @@ impl CognitiveRouter {
 
     /// Router v3 Phase 5 (`CORE-519`): secrets-free snapshot combining per-key
     /// health/tiers, detected local CLI harnesses, and live router telemetry.
-    pub async fn inspector_snapshot(&self, tenant_id: &str) -> RouterInspectorSnapshot {
+    pub async fn inspector_snapshot(
+        &self,
+        tenant_id: &str,
+        is_master: bool,
+    ) -> RouterInspectorSnapshot {
         let health_snap = self.health.snapshot().await;
-        let is_root = tenant_id == "root";
         let global_keys = self.key_pool.list_global_keys().await;
         let tenant_keys = self.key_pool.list_tenant_keys(tenant_id).await;
 
@@ -178,7 +181,7 @@ impl CognitiveRouter {
                 healthy: k.is_available() && health_snap.is_key_model_healthy(&k.key_id, ""),
                 detected_tier: health_snap.account_tier(&k.key_id),
                 in_flight: health_snap.in_flight(&k.key_id),
-                label: if is_root {
+                label: if is_master {
                     k.label
                 } else {
                     k.label.map(|_| "shared".to_string())

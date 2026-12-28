@@ -854,7 +854,11 @@ async fn router_v3_inspector(
     auth: CitadelAuthenticated,
 ) -> Result<Json<ank_core::router::RouterInspectorSnapshot>, AegisHttpError> {
     let router = state.router.read().await;
-    Ok(Json(router.inspector_snapshot(&auth.tenant_id).await))
+    Ok(Json(
+        router
+            .inspector_snapshot(&auth.tenant_id, auth.is_master)
+            .await,
+    ))
 }
 
 async fn install_cli_harness_route(
