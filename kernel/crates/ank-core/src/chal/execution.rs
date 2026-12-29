@@ -1160,12 +1160,21 @@ impl CognitiveHAL {
                                 &pcb.message_history,
                             );
                         let claims_delegation = Self::assistant_claims_delegation(&assistant_text);
+                        let is_mission_spec =
+                            Self::is_explicit_mission_spec(&pcb.memory_pointers.l1_instruction);
+                        let falsely_refuses_local = !is_video_advisory
+                            && task_is_technical
+                            && Self::assistant_falsely_refuses_local_access(&assistant_text);
 
-                        if claims_delegation {
-                            let project_scope = Self::derive_task_scope(
-                                &pcb.memory_pointers.l1_instruction,
-                                &pcb.message_history,
-                            );
+                        if claims_delegation || is_mission_spec || falsely_refuses_local {
+                            let project_scope = if is_mission_spec {
+                                pcb.memory_pointers.l1_instruction.clone()
+                            } else {
+                                Self::derive_task_scope(
+                                    &pcb.memory_pointers.l1_instruction,
+                                    &pcb.message_history,
+                                )
+                            };
                             let project_name = Self::derive_task_project_name(&project_scope);
                             let task_type_str = match crate::pcb::infer_task_type(&project_scope) {
                                 crate::pcb::TaskType::Code => "code",
@@ -1179,6 +1188,8 @@ impl CognitiveHAL {
                                 project = %project_name,
                                 claims_delegation,
                                 task_is_technical,
+                                is_mission_spec,
+                                falsely_refuses_local,
                                 "CHAL Guard: ChatAgent Level 0 delegating via synthesized spawn_agent tool call"
                             );
 

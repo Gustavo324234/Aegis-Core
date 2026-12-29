@@ -56,6 +56,35 @@ impl CognitiveHAL {
             || norm.contains("en cuanto este listo el codigo")
     }
 
+    pub(crate) fn is_explicit_mission_spec(prompt: &str) -> bool {
+        let lower = prompt.to_ascii_lowercase();
+        lower.contains("[aegis_verify_branch:")
+            || (lower.contains("## target files") && lower.contains("## exact changes"))
+    }
+
+    pub(crate) fn assistant_falsely_refuses_local_access(text: &str) -> bool {
+        let lower = text.to_lowercase();
+        // Never override legitimate security refusals (e.g. .env, path traversal, credentials).
+        if lower.contains(".env")
+            || lower.contains("path traversal")
+            || lower.contains("credenciales")
+            || lower.contains("acceso denegado")
+            || lower.contains("bloqueado")
+        {
+            return false;
+        }
+        let norm = Self::normalize_text(text);
+        norm.contains("no tengo herramienta de terminal")
+            || norm.contains("no tengo herramienta para leer")
+            || norm.contains("no tengo herramienta de escritura")
+            || norm.contains("sistema de archivos local")
+            || norm.contains("no puedo leer el estado local")
+            || norm.contains("no puedo editar archivos")
+            || norm.contains("no tengo acceso a archivos locales")
+            || norm.contains("cannot access local")
+            || norm.contains("no local filesystem")
+    }
+
     pub fn is_video_production_request(prompt: &str) -> bool {
         if Self::is_status_query(prompt) {
             return false;
