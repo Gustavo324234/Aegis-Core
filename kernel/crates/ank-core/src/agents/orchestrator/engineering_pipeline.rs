@@ -491,8 +491,13 @@ pub(super) async fn run_engineering_pipeline(
         )
         .await;
 
-        let verify_cmds =
-            resolve_verification_commands(&effective_dir, &plan.verification_commands).await;
+        let mut planned_cmds = extract_explicit_verify_commands(&req.task_description);
+        for cmd in &plan.verification_commands {
+            if !planned_cmds.iter().any(|c| c == cmd) {
+                planned_cmds.push(cmd.clone());
+            }
+        }
+        let verify_cmds = resolve_verification_commands(&effective_dir, &planned_cmds).await;
         let verify_result =
             run_verification_commands(&effective_dir, &req.workspace_dir, &verify_cmds).await;
         verification_passed = verify_result.is_ok();
@@ -721,6 +726,25 @@ pub(super) async fn run_engineering_pipeline(
     )
     .await;
 
+    let commit_sha =
+        super::runner::run_git_stdout(&effective_dir, &["rev-parse", "--short", "HEAD"])
+            .await
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "unknown".to_string());
+    let changed_summary =
+        super::runner::run_git_stdout(&effective_dir, &["diff", "--stat", "main...HEAD"])
+            .await
+            .filter(|s| !s.trim().is_empty())
+            .or(super::runner::run_git_stdout(&effective_dir, &["status", "--short"]).await)
+            .map(|s| s.lines().take(10).collect::<Vec<_>>().join("\n"))
+            .unwrap_or_default();
+    let audit_block = format!(
+        "\n\n---\n### Aegis Pipeline Audit\n- **branch:** `{branch_name}`\n- **commit:** `{commit_sha}`\n- **verification_passed:** `{verification_passed}`\n- **review_approved:** `{review_approved}`\n- **files_changed:**\n```text\n{}\n```",
+        changed_summary.trim()
+    );
+    final_summary.push_str(&audit_block);
+
     Some(PipelineOutcome {
         summary: final_summary,
         engine_used: last_engine,
@@ -739,6 +763,16 @@ async fn build_engineering_plan(
             .ok()
             .map(|s| s.lines().take(120).collect::<Vec<_>>().join("\n"))
             .unwrap_or_default();
+    let agents_excerpt = tokio::fs::read_to_string(req.workspace_dir.join("AGENTS.md"))
+        .await
+        .ok()
+        .map(|s| s.lines().take(80).collect::<Vec<_>>().join("\n"))
+        .unwrap_or_default();
+    let wiring_excerpt = tokio::fs::read_to_string(req.workspace_dir.join("docs/WIRING_MAP.md"))
+        .await
+        .ok()
+        .map(|s| s.lines().take(80).collect::<Vec<_>>().join("\n"))
+        .unwrap_or_default();
     let git_log =
         super::runner::run_git_stdout(&req.workspace_dir, &["log", "-n", "5", "--oneline"])
             .await
@@ -772,11 +806,14 @@ async fn build_engineering_plan(
          {{\"summary\":\"...\",\"slices\":[{{\"id\":\"main\",\"goal\":\"...\",\"owned_files\":[],\"instructions\":\"...\"}}],\"verification_commands\":[],\"branch_slug\":\"short-kebab\",\"pr_title\":\"feat: ...\"}}\n\
          Rules:\n\
          - Keep 1 unified slice unless changes are clearly independent across >= 4 files with zero overlap.\n\
-         - Suggest concrete, fast verification commands (no shell operators like &&).\n\n\
-         [TASK]\n{}\n\n[PLAYBOOK]\n{}\n\n[RECENT COMMITS]\n{}\n\n[ARCHITECTURE MAP EXCERPT]\n{}",
+         - Suggest concrete, fast verification commands (no shell operators like &&).\n\
+         - NEVER invent script paths (e.g. tools/*.ps1 or scripts/*.sh) that do not exist. Use ONLY verification commands documented in AGENTS.md or explicit VERIFY: lines in [TASK].\n\n\
+         [TASK]\n{}\n\n[PLAYBOOK]\n{}\n\n[RECENT COMMITS]\n{}\n\n[ENGINEERING CONTRACT]\n{}\n\n[WIRING MAP EXCERPT]\n{}\n\n[ARCHITECTURE MAP EXCERPT]\n{}",
         req.task_description,
         playbook.chars().take(1500).collect::<String>(),
         git_log.trim(),
+        agents_excerpt.chars().take(1500).collect::<String>(),
+        wiring_excerpt.chars().take(1500).collect::<String>(),
         arch_excerpt.chars().take(2500).collect::<String>()
     );
     let msgs = vec![
@@ -1045,11 +1082,61 @@ async fn run_cross_model_review(
     }
 }
 
+pub fn extract_explicit_verify_commands(task_description: &str) -> Vec<String> {
+    let mut cmds = Vec::new();
+    for line in task_description.lines() {
+        let trimmed = line
+            .trim()
+            .trim_start_matches('-')
+            .trim_start_matches('*')
+            .trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("verify:") {
+            let start = trimmed.len().saturating_sub(rest.len());
+            let cmd = trimmed
+                .get(start..)
+                .unwrap_or("")
+                .trim()
+                .trim_matches('`')
+                .trim();
+            if !cmd.is_empty() && !cmds.iter().any(|c: &String| c == cmd) {
+                cmds.push(cmd.to_string());
+            }
+        }
+    }
+    cmds
+}
+
+pub fn referenced_script_exists(worktree_dir: &Path, argv: &[String]) -> bool {
+    const SCRIPT_EXTS: &[&str] = &[".ps1", ".py", ".sh", ".bat", ".cmd"];
+    for arg in argv {
+        let trimmed = arg.trim();
+        if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.contains("://") {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if SCRIPT_EXTS.iter().any(|ext| lower.ends_with(ext))
+            && !worktree_dir.join(trimmed).is_file()
+        {
+            return false;
+        }
+    }
+    true
+}
+
 async fn resolve_verification_commands(worktree_dir: &Path, planned: &[String]) -> Vec<String> {
     let valid_planned: Vec<String> = planned
         .iter()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty() && crate::executor::command::parse_command_line(s).is_ok())
+        .filter(|s| {
+            if s.is_empty() {
+                return false;
+            }
+            let Ok(argv) = crate::executor::command::parse_command_line(s) else {
+                return false;
+            };
+            referenced_script_exists(worktree_dir, &argv)
+        })
         .take(4)
         .collect();
     if !valid_planned.is_empty() {
@@ -1230,5 +1317,47 @@ mod tests {
         assert!(!v.approved);
         assert_eq!(v.critical_issues.len(), 1);
         assert_eq!(v.playbook_lesson.as_deref(), Some("Always check Result"));
+    }
+
+    #[test]
+    fn extract_explicit_verify_commands_parses_verify_lines() {
+        let task = "Fix bug\nVERIFY: cargo fmt --all -- --check\n- verify: `cargo test -p ank-core --lib`\nVERIFY: cargo fmt --all -- --check";
+        let cmds = extract_explicit_verify_commands(task);
+        assert_eq!(
+            cmds,
+            vec![
+                "cargo fmt --all -- --check".to_string(),
+                "cargo test -p ank-core --lib".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn referenced_script_exists_rejects_missing_and_allows_cargo() {
+        let tmp = std::env::temp_dir().join(format!("aegis_pipe_test_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let existing = tmp.join("ok.py");
+        std::fs::write(&existing, "print('ok')\n").unwrap();
+
+        let missing_ps1 = vec![
+            "powershell".to_string(),
+            "-File".to_string(),
+            "tools/repo_status.ps1".to_string(),
+        ];
+        assert!(!referenced_script_exists(&tmp, &missing_ps1));
+
+        let ok_py = vec!["python".to_string(), "ok.py".to_string()];
+        assert!(referenced_script_exists(&tmp, &ok_py));
+
+        let cargo_cmd = vec![
+            "cargo".to_string(),
+            "fmt".to_string(),
+            "--all".to_string(),
+            "--".to_string(),
+            "--check".to_string(),
+        ];
+        assert!(referenced_script_exists(&tmp, &cargo_cmd));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

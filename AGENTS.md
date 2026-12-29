@@ -4,6 +4,8 @@
 
 ## 1. Navigate First
 - Read [`docs/ARCHITECTURE_MAP.md`](docs/ARCHITECTURE_MAP.md) **before** running broad codebase or architecture searches.
+- Read [`docs/WIRING_MAP.md`](docs/WIRING_MAP.md) before adding routes, tools, WS events, or cross-layer helpers so existing wiring is reused instead of duplicated.
+- Follow [`docs/AEGIS_DELEGATION_PROTOCOL.md`](docs/AEGIS_DELEGATION_PROTOCOL.md) for the Architect & Reviewer workflow (we plan/evaluate; Aegis executes code in isolated worktrees).
 - When adding a new crate, route, inference driver, or top-level module, add 1–2 concise lines to `docs/ARCHITECTURE_MAP.md`.
 - Keep changes minimal, scoped to the task, and consistent with existing module conventions.
 

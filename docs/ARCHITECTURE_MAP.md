@@ -17,8 +17,12 @@
 | `tools/` | `whatsapp_bridge/` (Node.js Baileys `:8100`), `agent_sandbox/`, `sync_tickets_master.py` |
 | `governance/` | `TICKETS_MASTER.md`, `EPIC_*.md`, `Tickets/CORE-NNN.md`, `AEGIS_MASTER_CODEX.md` |
 | `docs/architecture/` | Deep design specs (`router_v3.md`, `autonomous_engineering.md`) |
+| `docs/WIRING_MAP.md` | End-to-end capability wiring matrix, canonical helpers ("do not reinvent"), and loose-wire backlog |
+| `docs/AEGIS_DELEGATION_PROTOCOL.md` | Standard Mission Spec template and post-execution review checklist for Aegis self-coding |
 | `docs/SESSION_HANDOFF.md` | Latest branch summary, sandbox startup invariants, and next-session handoff notes |
 | `AGENTS.md` | Root contract for coding agents & contributors (zero-panic clippy, tenant isolation, commit trailer, PowerShell notes) |
+| `tools/audit_wiring.py` | Stdlib audit scanning Axum routes, agent tools, and WS events vs UI/prompt references |
+| `tools/dispatch_to_aegis.py` | CLI helper to dispatch Mission Specs to Aegis and audit `aegis/*` branches |
 | `installer/docker-compose.autodev.yml` | 24/7 VPS AutoDev deployment stack (paired with `Dockerfile.autodev` and `deploy-autodev-vps.sh`) pushing to `aegis/autodev` |
 
 ---
