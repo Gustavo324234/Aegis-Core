@@ -1109,6 +1109,8 @@ impl CognitiveHAL {
                     extra_tools.iter().any(|t| t.name == "video_produce_auto");
                 if tool_calls.is_empty()
                     && pcb.agent_id.is_none()
+                    && pcb.process_name != "ChronosConsolidator"
+                    && pcb.priority > 1
                     && iteration == 0
                     && autocorrect_retries == 0
                 {

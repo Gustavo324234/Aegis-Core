@@ -25,6 +25,27 @@ impl CognitiveHAL {
                         {
                             scope = role_str.clone();
                         }
+                        // Preserve explicit mission branch & VERIFY: commands even if the chat LLM summarized `scope`.
+                        let l1 = &pcb.memory_pointers.l1_instruction;
+                        let l1_lower = l1.to_ascii_lowercase();
+                        if !scope.to_ascii_lowercase().contains("[aegis_verify_branch:") {
+                            if let Some(start) = l1_lower.find("[aegis_verify_branch:") {
+                                let after = start + "[aegis_verify_branch:".len();
+                                if let Some(rel_end) = l1.get(after..).and_then(|s| s.find(']')) {
+                                    if let Some(branch) = l1.get(after..after + rel_end) {
+                                        let b = branch.trim();
+                                        if !b.is_empty() {
+                                            scope = format!("[AEGIS_VERIFY_BRANCH:{b}]\n{scope}");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        for vcmd in crate::agents::orchestrator::engineering_pipeline::extract_explicit_verify_commands(l1) {
+                            if !scope.contains(&vcmd) {
+                                scope.push_str(&format!("\nVERIFY: {vcmd}"));
+                            }
+                        }
                         let short_label = |s: &str| -> String {
                             let line = s.lines().next().unwrap_or("").trim();
                             if line.chars().count() <= 48 {

@@ -58,6 +58,9 @@ impl CognitiveHAL {
 
     pub(crate) fn is_explicit_mission_spec(prompt: &str) -> bool {
         let lower = prompt.to_ascii_lowercase();
+        if lower.contains("<untrusted_conversation>") || lower.contains("hechos ya registrados") {
+            return false;
+        }
         lower.contains("[aegis_verify_branch:")
             || (lower.contains("## target files") && lower.contains("## exact changes"))
     }

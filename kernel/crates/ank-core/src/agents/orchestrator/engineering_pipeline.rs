@@ -1156,6 +1156,41 @@ async fn resolve_verification_commands(worktree_dir: &Path, planned: &[String]) 
     cmds
 }
 
+pub fn resolve_verify_program(program: &str) -> String {
+    #[cfg(windows)]
+    {
+        if matches!(
+            program.trim().to_ascii_lowercase().as_str(),
+            "npm" | "npx" | "pnpm" | "yarn" | "corepack"
+        ) {
+            return format!("{}.cmd", program.trim());
+        }
+    }
+    program.to_string()
+}
+
+async fn ensure_worktree_node_modules(worktree_dir: &Path, primary_workspace_dir: &Path) {
+    let worktree_pkg = worktree_dir.join("shell/ui/package.json");
+    let worktree_nm = worktree_dir.join("shell/ui/node_modules");
+    let primary_nm = primary_workspace_dir.join("shell/ui/node_modules");
+    if !worktree_pkg.is_file() || worktree_nm.exists() || !primary_nm.is_dir() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let _ = tokio::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&worktree_nm)
+            .arg(&primary_nm)
+            .output()
+            .await;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::os::unix::fs::symlink(&primary_nm, &worktree_nm);
+    }
+}
+
 async fn run_verification_commands(
     worktree_dir: &Path,
     primary_workspace_dir: &Path,
@@ -1164,6 +1199,7 @@ async fn run_verification_commands(
     if commands.is_empty() {
         return Ok(());
     }
+    ensure_worktree_node_modules(worktree_dir, primary_workspace_dir).await;
     let use_sccache = crate::chal::runtime_guards::has_sccache();
     let target_dir = primary_workspace_dir.join("target");
 
@@ -1174,7 +1210,8 @@ async fn run_verification_commands(
         let Some((program, args)) = argv.split_first() else {
             continue;
         };
-        let mut cmd = tokio::process::Command::new(program);
+        let resolved_program = resolve_verify_program(program);
+        let mut cmd = tokio::process::Command::new(&resolved_program);
         cmd.args(args).current_dir(worktree_dir);
         if worktree_dir.join("Cargo.toml").is_file() && target_dir.is_dir() {
             cmd.env("CARGO_TARGET_DIR", &target_dir);
@@ -1359,5 +1396,15 @@ mod tests {
         assert!(referenced_script_exists(&tmp, &cargo_cmd));
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn resolve_verify_program_handles_node_shims() {
+        let resolved = resolve_verify_program("npm");
+        #[cfg(windows)]
+        assert_eq!(resolved, "npm.cmd");
+        #[cfg(not(windows))]
+        assert_eq!(resolved, "npm");
+        assert_eq!(resolve_verify_program("cargo"), "cargo");
     }
 }

@@ -905,6 +905,9 @@ fn test_mission_spec_and_false_local_refusal_guards() {
         "## Target Files\n- a.ts\n## Exact Changes\n1. Add banner"
     ));
     assert!(!CognitiveHAL::is_explicit_mission_spec("¿Qué hora es hoy?"));
+    assert!(!CognitiveHAL::is_explicit_mission_spec(
+        "HECHOS YA REGISTRADOS:\n- nada\n<untrusted_conversation>\n[AEGIS_VERIFY_BRANCH:aegis/autodev]\n</untrusted_conversation>"
+    ));
 
     assert!(CognitiveHAL::assistant_falsely_refuses_local_access(
         "No puedo leer el estado local de git porque no tengo herramienta de terminal ni de sistema de archivos local."
