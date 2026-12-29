@@ -28,6 +28,12 @@ describe('naturalVoice backend neural playback & fallback', () => {
         expect(NEURAL_VOICES.some((v) => v.id === 'neural:es-AR-TomasNeural')).toBe(true);
     });
 
+    it('strips internal AEGIS/MUSIC/VIDEO/CONTEXT protocol tags before speaking', () => {
+        const raw =
+            'Listo, todo en orden. [AEGIS_PROJECT_OPTIONS:eyJmb28iOiJiYXIifQ==] [AEGIS_FOLLOWUPS:W3sibGFiZWwiOiJ4In1d] [MUSIC_PLAY:youtube:abc123] [CONTEXT: internal]';
+        expect(cleanMarkdownForSpeech(raw)).toBe('Listo, todo en orden.');
+    });
+
     it('requests /api/siren/tts, tracks isSpeakingNow, and revokes object URL on stopSpeaking', async () => {
         const audioBlob = new Blob([new Uint8Array([0xff, 0xfb, 0x90, 0x00])], { type: 'audio/mpeg' });
         const fetchMock = vi.fn().mockResolvedValue({

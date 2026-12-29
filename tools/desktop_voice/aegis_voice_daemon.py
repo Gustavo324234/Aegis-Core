@@ -22,6 +22,7 @@ import json
 import math
 import os
 import queue
+import re
 import struct
 import subprocess
 import sys
@@ -161,7 +162,13 @@ def play_tone(kind: str = "ready") -> None:
 
 
 def speak_text_native(text: str) -> None:
-    clean = " ".join(text.replace("*", "").replace("`", "").split())[:900]
+    stripped = re.sub(
+        r"\[(?:AEGIS_[A-Z0-9_]+|MUSIC_[A-Z0-9_]+|VIDEO_[A-Z0-9_]+|CONTEXT)(?::[^\]]*)?\]",
+        " ",
+        text,
+        flags=re.IGNORECASE,
+    )
+    clean = " ".join(stripped.replace("*", "").replace("`", "").split())[:900]
     if not clean:
         return
     if sys.platform.startswith("win"):

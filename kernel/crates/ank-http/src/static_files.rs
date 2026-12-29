@@ -44,7 +44,7 @@ fn apply_security_headers<B>(res: &mut Response<B>, https: bool) {
     headers.insert(
         "content-security-policy",
         axum::http::HeaderValue::from_static(
-            "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss:",
+            "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self' https://www.youtube.com https://sdk.scdn.co; frame-src 'self' https://www.youtube.com https://open.spotify.com; connect-src 'self' ws: wss:",
         ),
     );
     if https {
@@ -159,6 +159,8 @@ mod tests {
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default();
         assert!(csp.contains("default-src 'self'"));
+        assert!(csp.contains("https://www.youtube.com"));
+        assert!(csp.contains("https://sdk.scdn.co"));
         assert!(res.headers().get("strict-transport-security").is_none());
     }
 
