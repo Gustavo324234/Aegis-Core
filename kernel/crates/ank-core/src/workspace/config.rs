@@ -92,10 +92,72 @@ pub fn resolve_gh_cli_token() -> Option<String> {
     resolved
 }
 
+/// Extracts the `password=` field from `git credential fill` stdout without
+/// logging or exposing any credential values.
+fn parse_git_credential_password(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("password="))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Resolves a GitHub token from the system Git credential helper (e.g. Windows
+/// Git Credential Manager, macOS Keychain, Linux libsecret) in non-interactive
+/// mode, cached for 60 seconds. Never logs the credential value.
+pub fn resolve_git_credential_github_token() -> Option<String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    type CachedToken = Option<(Instant, Option<String>)>;
+    static CACHE: OnceLock<Mutex<CachedToken>> = OnceLock::new();
+    const TTL: Duration = Duration::from_secs(60);
+
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((fetched_at, ref token)) = *guard {
+            if fetched_at.elapsed() < TTL {
+                return token.clone();
+            }
+        }
+    }
+
+    let resolved = Command::new("git")
+        .args(["credential", "fill"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()
+        .and_then(|mut child| {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(b"protocol=https\nhost=github.com\n\n");
+            }
+            let out = child.wait_with_output().ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            let stdout = String::from_utf8(out.stdout).ok()?;
+            parse_git_credential_password(&stdout)
+        });
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), resolved.clone()));
+    }
+
+    resolved
+}
+
 /// Resolves a fallback GitHub token when none is saved in the tenant DB:
 /// 1. `AEGIS_GITHUB_TOKEN` env var
 /// 2. `GITHUB_TOKEN` env var
 /// 3. Local authenticated `gh auth token` CLI session
+/// 4. Non-interactive `git credential fill` (Git Credential Manager / Keychain)
 pub fn resolve_github_token_fallback() -> Option<String> {
     let env_non_empty = |name: &str| {
         std::env::var(name)
@@ -106,6 +168,7 @@ pub fn resolve_github_token_fallback() -> Option<String> {
     env_non_empty("AEGIS_GITHUB_TOKEN")
         .or_else(|| env_non_empty("GITHUB_TOKEN"))
         .or_else(resolve_gh_cli_token)
+        .or_else(resolve_git_credential_github_token)
 }
 
 /// Helpers de configuración del workspace. Todos los métodos son sincrónicos
@@ -292,5 +355,22 @@ mod tests {
     #[test]
     fn merge_mode_defaults_to_automatic() {
         assert_eq!(MergeMode::default(), MergeMode::Automatic);
+    }
+
+    #[test]
+    fn parse_git_credential_password_extracts_token_only() {
+        let sample = "protocol=https\nhost=github.com\nusername=user\npassword=gho_example123\n";
+        assert_eq!(
+            parse_git_credential_password(sample),
+            Some("gho_example123".to_string())
+        );
+        assert_eq!(
+            parse_git_credential_password("protocol=https\nhost=github.com\npassword=\n"),
+            None
+        );
+        assert_eq!(
+            parse_git_credential_password("protocol=https\nhost=github.com\n"),
+            None
+        );
     }
 }
