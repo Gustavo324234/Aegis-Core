@@ -61,7 +61,11 @@ impl CognitiveHAL {
         if lower.contains("<untrusted_conversation>") || lower.contains("hechos ya registrados") {
             return false;
         }
+        let has_verify_line = prompt
+            .lines()
+            .any(|l| l.trim_start().to_ascii_lowercase().starts_with("verify:"));
         lower.contains("[aegis_verify_branch:")
+            || has_verify_line
             || (lower.contains("## target files") && lower.contains("## exact changes"))
     }
 
@@ -77,7 +81,15 @@ impl CognitiveHAL {
             return false;
         }
         let norm = Self::normalize_text(text);
-        norm.contains("no tengo herramienta de terminal")
+        let terse_boilerplate_refusal = norm.len() <= 120
+            && (norm.contains("no puedo ayudar con eso")
+                || norm.contains("no puedo ayudarte con eso")
+                || norm.contains("i cant help with that")
+                || norm.contains("i cannot help with that")
+                || norm.contains("sorry i cant assist")
+                || norm.contains("sorry i cannot assist"));
+        terse_boilerplate_refusal
+            || norm.contains("no tengo herramienta de terminal")
             || norm.contains("no tengo herramienta para leer")
             || norm.contains("no tengo herramienta de escritura")
             || norm.contains("sistema de archivos local")
@@ -334,6 +346,8 @@ impl CognitiveHAL {
             "depura",
             "depurar",
             "pull request",
+            "cargo ",
+            "verify:",
         ];
 
         // Everyday personal assistant requests (reminders, expenses, memory) must not be
@@ -374,13 +388,26 @@ impl CognitiveHAL {
             "corregir",
             "revisa",
             "revisar",
+            "agrega",
+            "agregar",
+            "agregame",
+            "edita",
+            "editar",
+            "modifica",
+            "modificar",
+            "arregla",
+            "arreglar",
         ];
         let dev_objects = [
             "archivo", "funcion", "api", "test", "tests", "repo", "backend", "frontend", "cli",
             "sql", "json", "programa",
         ];
+        let lower_raw = prompt.to_ascii_lowercase();
+        let has_source_ext = [".rs", ".ts", ".tsx", ".py"]
+            .iter()
+            .any(|ext| lower_raw.contains(ext));
         generic_action_verbs.iter().any(|v| norm.contains(v))
-            && dev_objects.iter().any(|obj| norm.contains(obj))
+            && (has_source_ext || dev_objects.iter().any(|obj| norm.contains(obj)))
     }
 
     pub(super) fn has_technical_context(prompt: &str, history: &[ChatMessage]) -> bool {

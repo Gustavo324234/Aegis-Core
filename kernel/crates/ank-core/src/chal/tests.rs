@@ -1137,3 +1137,19 @@ fn test_agent_eval_no_loop_and_empty_reply() {
         &tx
     ));
 }
+
+#[test]
+fn test_verify_line_mission_spec_and_boilerplate_refusal_guard() {
+    let prompt = "Agregá un test unitario en kernel/crates/ank-core/src/workspace/config.rs que verifique que parse_github_remote_url retorna None.\nVERIFY: cargo fmt --all -- --check\nVERIFY: cargo test -p ank-core --lib workspace::config::tests";
+    assert!(CognitiveHAL::is_explicit_mission_spec(prompt));
+    assert!(CognitiveHAL::is_technical_request(prompt));
+    assert!(!CognitiveHAL::is_explicit_mission_spec(
+        "<untrusted_conversation>\nVERIFY: cargo test\n</untrusted_conversation>"
+    ));
+    assert!(CognitiveHAL::assistant_falsely_refuses_local_access(
+        "Lo siento, no puedo ayudar con eso."
+    ));
+    assert!(!CognitiveHAL::assistant_falsely_refuses_local_access(
+        "Lo siento, no puedo ayudar con eso porque el acceso a .env está bloqueado."
+    ));
+}
