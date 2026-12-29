@@ -261,10 +261,8 @@ impl AgentOrchestrator {
                             .and_then(|d| crate::workspace::config::detect_git_repo_root(&d))?;
                         let github_repo =
                             crate::workspace::config::detect_github_repo_from_git_config(&root);
-                        let github_token = std::env::var("AEGIS_GITHUB_TOKEN")
-                            .ok()
-                            .map(|v| v.trim().to_string())
-                            .filter(|v| !v.is_empty());
+                        let github_token =
+                            crate::workspace::config::resolve_github_token_fallback();
                         Some(crate::workspace::config::WorkspaceSettings {
                             project_root: Some(root.to_string_lossy().to_string()),
                             github_repo,
@@ -343,11 +341,18 @@ impl AgentOrchestrator {
                         Some(AgentRole::ProjectSupervisor { .. })
                     );
                     let is_night_discovery = task_description.contains("[AEGIS_NIGHT_DISCOVERY]");
-                    let (clean_task_desc, verify_branch_override) =
+                    let (task_after_verify, verify_branch_override) =
                         extract_verify_branch_marker(&task_description);
+                    let (clean_task_desc, ci_fix_pr) = extract_ci_fix_pr_marker(&task_after_verify);
                     let task_description = clean_task_desc;
                     if is_project_supervisor && is_code_or_pr_task {
                         if let Some(ref ws_dir) = workspace_dir {
+                            let target_branch_override = ci_fix_pr
+                                .as_ref()
+                                .map(|(_, b)| b.clone())
+                                .or_else(|| verify_branch_override.clone());
+                            let push_verification_branch_only =
+                                ci_fix_pr.is_none() && verify_branch_override.is_some();
                             let pipeline_req = super::engineering_pipeline::PipelineRequest {
                                 agent_id,
                                 project_id: project_id_for_agy.clone(),
@@ -358,8 +363,9 @@ impl AgentOrchestrator {
                                 base_system_prompt: system_prompt.clone(),
                                 workspace_dir: ws_dir.clone(),
                                 workspace_settings: workspace_settings.clone(),
-                                target_branch_override: verify_branch_override.clone(),
-                                push_verification_branch_only: verify_branch_override.is_some(),
+                                target_branch_override,
+                                push_verification_branch_only,
+                                ci_fix_pr: ci_fix_pr.clone(),
                                 night_unapproved_discovery: is_night_discovery,
                             };
                             if let Some(outcome) =
@@ -506,7 +512,7 @@ impl AgentOrchestrator {
                                         out.len()
                                     );
                                     let mut final_out = out;
-                                    if is_code_or_pr_task && task_requests_pr(&task_description) {
+                                    if is_code_or_pr_task {
                                         if let (Some(ref settings), Some(ref dir)) =
                                             (&workspace_settings, &effective_cli_dir)
                                         {
@@ -516,6 +522,8 @@ impl AgentOrchestrator {
                                                     dir,
                                                     &task_description,
                                                     &final_out,
+                                                    &node_tenant_id,
+                                                    node_session_key.as_deref(),
                                                 )
                                                 .await
                                             {
@@ -965,29 +973,104 @@ impl AgentOrchestrator {
         workspace_dir: &std::path::Path,
         task_description: &str,
         cli_summary: &str,
+        tenant_id: &str,
+        session_key: Option<&str>,
     ) -> Option<String> {
-        let allow_auto_merge = settings.pr_merge_mode
-            == crate::workspace::config::MergeMode::Automatic
-            || task_requests_merge(task_description);
+        let allow_auto_merge = !task_forbids_merge(task_description)
+            && (settings.pr_merge_mode == crate::workspace::config::MergeMode::Automatic
+                || task_requests_merge(task_description));
+        let meta = PrPublishMetadata::default();
         let (msg, _url) = publish_worktree_changes_as_pr(
             settings,
             workspace_dir,
             task_description,
             cli_summary,
+            &meta,
             allow_auto_merge,
-            "",
-            None,
+            tenant_id,
+            session_key,
         )
         .await;
         msg
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub(super) struct PrPublishMetadata {
+    pub pr_title: Option<String>,
+    pub plan_summary: Option<String>,
+    pub verify_commands: Vec<String>,
+    pub review_approved: bool,
+}
+
+fn build_pr_title(meta: &PrPublishMetadata, task_description: &str) -> String {
+    if let Some(ref raw) = meta.pr_title {
+        let cleaned = raw
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_start_matches('#')
+            .trim();
+        if !cleaned.is_empty() {
+            return cleaned.chars().take(72).collect();
+        }
+    }
+    let fallback = task_description
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with("[AEGIS_"))
+        .unwrap_or("automated update");
+    let short: String = fallback.chars().take(66).collect();
+    format!("feat: {short}")
+}
+
+fn build_pr_body(
+    branch: &str,
+    meta: &PrPublishMetadata,
+    diff_stat: &str,
+    cli_summary: &str,
+) -> String {
+    let summary_text = meta
+        .plan_summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Automated change generated by Aegis OS agent.");
+
+    let changes_block = if diff_stat.trim().is_empty() {
+        "See commit diff.".to_string()
+    } else {
+        format!("```text\n{}\n```", diff_stat.trim())
+    };
+
+    let mut verify_lines: Vec<String> = meta
+        .verify_commands
+        .iter()
+        .map(|cmd| format!("- ✅ `{cmd}`"))
+        .collect();
+    if meta.review_approved {
+        verify_lines.push("- ✅ Cross-Model Adversarial Review approved".to_string());
+    }
+    let verify_block = if verify_lines.is_empty() {
+        "- Pending GitHub Actions CI checks".to_string()
+    } else {
+        verify_lines.join("\n")
+    };
+
+    let summary_excerpt: String = cli_summary.chars().take(1800).collect();
+    format!(
+        "## Summary\n{summary_text}\n\nBranch: `{branch}`\n\n## Changes\n{changes_block}\n\n## Verification\n{verify_block}\n\n## Agent Notes\n{summary_excerpt}\n"
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn publish_worktree_changes_as_pr(
     settings: &crate::workspace::config::WorkspaceSettings,
     workspace_dir: &std::path::Path,
     task_description: &str,
     cli_summary: &str,
+    meta: &PrPublishMetadata,
     allow_auto_merge: bool,
     tenant_id: &str,
     session_key: Option<&str>,
@@ -1054,10 +1137,7 @@ pub(super) async fn publish_worktree_changes_as_pr(
             }
             branch = new_branch;
         }
-        let msg = format!(
-            "feat: {}",
-            task_description.chars().take(65).collect::<String>()
-        );
+        let msg = build_pr_title(meta, task_description);
         match crate::git::bridge::GitHubBridge::commit_local(workspace_dir, &[], &msg).await {
             Ok(sha) => sha,
             Err(e) => {
@@ -1094,14 +1174,15 @@ pub(super) async fn publish_worktree_changes_as_pr(
     }
 
     let short_sha: String = commit_sha.chars().take(7).collect();
-    let title = format!(
-        "feat: {}",
-        task_description.chars().take(68).collect::<String>()
-    );
-    let summary_excerpt: String = cli_summary.chars().take(1800).collect();
-    let body = format!(
-        "## Summary\nAutomated change generated by Aegis OS agent on branch `{branch}`.\n\n## Agent Report\n{summary_excerpt}\n"
-    );
+    let title = build_pr_title(meta, task_description);
+    let diff_stat =
+        match run_git_stdout(workspace_dir, &["diff", "--stat", "origin/main...HEAD"]).await {
+            Some(s) if !s.trim().is_empty() => s,
+            _ => run_git_stdout(workspace_dir, &["diff", "--stat", "main...HEAD"])
+                .await
+                .unwrap_or_default(),
+        };
+    let body = build_pr_body(&branch, meta, &diff_stat, cli_summary);
 
     if let Some(bridge) = bridge_opt {
         return match bridge.create_pr(&title, &body, &branch, "main").await {
@@ -1119,6 +1200,12 @@ pub(super) async fn publish_worktree_changes_as_pr(
                                 crate::workspace::config::MergeMode::Manual
                             };
                             let _ = mgr.register_pr(tenant_id, sk, &pr, mode, true);
+                            let _ = mgr.update_status(
+                                tenant_id,
+                                sk,
+                                pr.number,
+                                &crate::pr_manager::PrStatus::CiRunning,
+                            );
                         }
                     }
                 }
@@ -1127,17 +1214,11 @@ pub(super) async fn publish_worktree_changes_as_pr(
                     pr.number, pr.url
                 );
                 if allow_auto_merge {
-                    match bridge.merge_pr(pr.number, "squash").await {
-                        Ok(()) => {
-                            msg.push_str("\n✅ **Mergeado automáticamente en `main`** (squash).");
-                        }
-                        Err(e) => {
-                            warn!("Auto-merge PR #{} via API failed: {e}", pr.number);
-                            msg.push_str(&format!(
-                                "\n⚠️ No se pudo mergear automáticamente a `main`: {e}"
-                            ));
-                        }
-                    }
+                    msg.push_str(
+                        "\n🔄 **Monitoreo de CI activo:** si falla, Aegis lo repara automáticamente; cuando pase en verde, se mergeará a `main` (squash).",
+                    );
+                } else {
+                    msg.push_str("\nℹ️ PR abierto en modo **merge manual**.");
                 }
                 (Some(msg), Some(pr_url))
             }
@@ -1167,19 +1248,9 @@ pub(super) async fn publish_worktree_changes_as_pr(
                 "\n\n---\n✅ **Pull Request creado por Aegis (gh):** {pr_url} (rama `{branch}`, commit `{short_sha}`)"
             );
             if allow_auto_merge {
-                match crate::git::bridge::GitHubBridge::merge_pr_via_gh(workspace_dir, &pr_url)
-                    .await
-                {
-                    Ok(outcome) => {
-                        msg.push_str(&format!("\n✅ **PR {outcome} en `main`** (squash)."));
-                    }
-                    Err(e) => {
-                        warn!("Auto-merge PR via gh failed: {e}");
-                        msg.push_str(&format!(
-                            "\n⚠️ No se pudo mergear automáticamente a `main` con `gh`: {e}"
-                        ));
-                    }
-                }
+                msg.push_str(
+                    "\nℹ️ Para monitorear el CI y auto-mergear desde el daemon, configurá `github_token` o iniciá sesión con `gh auth login`.",
+                );
             }
             (Some(msg), Some(pr_url))
         }
@@ -1206,6 +1277,55 @@ pub(super) async fn publish_worktree_changes_as_pr(
             }
         }
     }
+}
+
+pub(super) fn extract_ci_fix_pr_marker(task: &str) -> (String, Option<(u64, String)>) {
+    const PREFIX: &str = "[AEGIS_CI_FIX_PR:";
+    let Some(start) = task.find(PREFIX) else {
+        return (task.to_string(), None);
+    };
+    let after = &task[start + PREFIX.len()..];
+    let Some(end_rel) = after.find(']') else {
+        return (task.to_string(), None);
+    };
+    let raw_payload = after[..end_rel].trim();
+    let cleaned = format!("{}{}", &task[..start], &after[end_rel + 1..])
+        .trim()
+        .to_string();
+    let Some((num_raw, branch_raw)) = raw_payload.split_once(':') else {
+        return (cleaned, None);
+    };
+    let Ok(pr_number) = num_raw.trim().parse::<u64>() else {
+        return (cleaned, None);
+    };
+    let branch = branch_raw.trim();
+    let safe_ref_chars = branch
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'));
+    let valid = pr_number > 0
+        && !branch.is_empty()
+        && !branch.starts_with('-')
+        && !branch.contains("..")
+        && safe_ref_chars
+        && !crate::git::bridge::GitHubBridge::is_protected_branch(branch);
+    (cleaned, valid.then(|| (pr_number, branch.to_string())))
+}
+
+pub(super) fn task_forbids_merge(task_description: &str) -> bool {
+    let lower = task_description.to_lowercase();
+    [
+        "sin mergear",
+        "no mergear",
+        "no merges",
+        "no hagas merge",
+        "do not merge",
+        "don't merge",
+        "no auto-merge",
+        "solo pr",
+        "solo abrir pr",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
 }
 
 pub(super) fn extract_verify_branch_marker(task: &str) -> (String, Option<String>) {
@@ -1370,7 +1490,10 @@ pub(crate) fn sanitize_agent_report(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{sanitize_agent_report, task_requests_merge};
+    use super::{
+        build_pr_body, build_pr_title, extract_ci_fix_pr_marker, sanitize_agent_report,
+        task_forbids_merge, task_requests_merge, PrPublishMetadata,
+    };
 
     #[test]
     fn sanitize_agent_report_strips_nested_protocol_tokens_and_preserves_markdown() {
@@ -1396,5 +1519,52 @@ mod tests {
         assert!(task_requests_merge("open PR and merge into main"));
         assert!(task_requests_merge("publicá el PR y fusionalo"));
         assert!(!task_requests_merge("agregá un test unitario en bridge.rs"));
+    }
+
+    #[test]
+    fn extract_ci_fix_pr_marker_validates_number_and_branch() {
+        let (cleaned, parsed) =
+            extract_ci_fix_pr_marker("[AEGIS_CI_FIX_PR:42:aegis/fix-ci-abc]\nFix clippy warning");
+        assert_eq!(cleaned, "Fix clippy warning");
+        assert_eq!(parsed, Some((42, "aegis/fix-ci-abc".to_string())));
+
+        let (_, protected) = extract_ci_fix_pr_marker("[AEGIS_CI_FIX_PR:7:main]\nNope");
+        assert_eq!(protected, None);
+
+        let (_, invalid_num) = extract_ci_fix_pr_marker("[AEGIS_CI_FIX_PR:0:aegis/x]\nNope");
+        assert_eq!(invalid_num, None);
+    }
+
+    #[test]
+    fn task_forbids_merge_detects_opt_outs() {
+        assert!(task_forbids_merge("abrí el PR sin mergear"));
+        assert!(task_forbids_merge("open PR but do not merge"));
+        assert!(task_forbids_merge("solo PR por ahora"));
+        assert!(!task_forbids_merge("agregá un endpoint de salud"));
+    }
+
+    #[test]
+    fn pr_title_and_body_include_metadata_and_verification() {
+        let meta = PrPublishMetadata {
+            pr_title: Some("# fix(ci): repair clippy warning\nsecond line".to_string()),
+            plan_summary: Some("Resolves unused import warning in ank-core.".to_string()),
+            verify_commands: vec!["cargo fmt --all -- --check".to_string()],
+            review_approved: true,
+        };
+        assert_eq!(
+            build_pr_title(&meta, "ignored"),
+            "fix(ci): repair clippy warning"
+        );
+        let body = build_pr_body(
+            "aegis/fix-ci",
+            &meta,
+            "file.rs | 2 +-",
+            "Done fixing clippy.",
+        );
+        assert!(body.contains("## Summary"));
+        assert!(body.contains("Resolves unused import warning"));
+        assert!(body.contains("`cargo fmt --all -- --check`"));
+        assert!(body.contains("Cross-Model Adversarial Review approved"));
+        assert!(body.contains("file.rs | 2 +-"));
     }
 }

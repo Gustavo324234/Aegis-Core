@@ -475,29 +475,100 @@ impl GitHubBridge {
         let runs = checks["check_runs"].as_array().unwrap_or(&empty_vec);
         Ok(runs
             .iter()
-            .map(|c| CiCheck {
-                name: c["name"].as_str().unwrap_or("").to_string(),
-                state: match c["conclusion"].as_str() {
-                    Some("success") => CiState::Success,
-                    Some("failure") => CiState::Failure,
-                    Some("cancelled") => CiState::Cancelled,
-                    _ => CiState::Running,
-                },
-                url: c["html_url"].as_str().unwrap_or("").to_string(),
+            .map(|c| {
+                let output_title = c["output"]["title"].as_str().unwrap_or("").trim();
+                let output_summary = c["output"]["summary"].as_str().unwrap_or("").trim();
+                let summary = match (output_title.is_empty(), output_summary.is_empty()) {
+                    (true, true) => String::new(),
+                    (false, true) => output_title.to_string(),
+                    (true, false) => output_summary.to_string(),
+                    (false, false) => format!("{output_title}\n{output_summary}"),
+                };
+                CiCheck {
+                    id: c["id"].as_u64().unwrap_or(0),
+                    name: c["name"].as_str().unwrap_or("").to_string(),
+                    state: classify_check_run_state(c["status"].as_str(), c["conclusion"].as_str()),
+                    url: c["html_url"].as_str().unwrap_or("").to_string(),
+                    summary,
+                }
             })
             .collect())
     }
 
     pub async fn get_failed_ci_logs(&self, pr_number: u64) -> anyhow::Result<String> {
         let checks = self.get_pr_checks(pr_number).await?;
-        let failed = checks
+        let failed_checks: Vec<&CiCheck> = checks
             .iter()
-            .find(|c| c.state == CiState::Failure)
-            .ok_or_else(|| anyhow::anyhow!("No failed check found for PR {}", pr_number))?;
-        Ok(format!(
-            "CI check '{}' failed. See: {}",
-            failed.name, failed.url
-        ))
+            .filter(|c| c.state == CiState::Failure)
+            .take(3)
+            .collect();
+        if failed_checks.is_empty() {
+            anyhow::bail!("No failed check found for PR {}", pr_number);
+        }
+
+        let mut sections: Vec<String> = Vec::new();
+        for failed in failed_checks {
+            let mut section = format!("### Failed Check: `{}`\nURL: {}", failed.name, failed.url);
+            if !failed.summary.is_empty() {
+                let sum_excerpt: String = failed.summary.chars().take(800).collect();
+                section.push_str(&format!("\nOutput summary:\n{sum_excerpt}"));
+            }
+
+            if failed.id > 0 {
+                // Best-effort check-run annotations (exact file/line errors from clippy/tests).
+                let ann_url = format!(
+                    "https://api.github.com/repos/{}/{}/check-runs/{}/annotations",
+                    self.repo_owner, self.repo_name, failed.id
+                );
+                if let Ok(resp) = self.http.get(&ann_url).send().await {
+                    if resp.status().is_success() {
+                        if let Ok(items) = resp.json::<Vec<serde_json::Value>>().await {
+                            let ann_lines: Vec<String> = items
+                                .iter()
+                                .take(15)
+                                .map(|a| {
+                                    let path = a["path"].as_str().unwrap_or("");
+                                    let line = a["start_line"].as_u64().unwrap_or(0);
+                                    let level = a["annotation_level"].as_str().unwrap_or("info");
+                                    let title = a["title"].as_str().unwrap_or("").trim();
+                                    let msg = a["message"].as_str().unwrap_or("").trim();
+                                    if title.is_empty() {
+                                        format!("- {path}:{line} [{level}] {msg}")
+                                    } else {
+                                        format!("- {path}:{line} [{level}] {title}: {msg}")
+                                    }
+                                })
+                                .collect();
+                            if !ann_lines.is_empty() {
+                                section
+                                    .push_str(&format!("\nAnnotations:\n{}", ann_lines.join("\n")));
+                            }
+                        }
+                    }
+                }
+
+                // Best-effort Actions job log tail (last ~3500 chars where failures appear).
+                let log_url = format!(
+                    "https://api.github.com/repos/{}/{}/actions/jobs/{}/logs",
+                    self.repo_owner, self.repo_name, failed.id
+                );
+                if let Ok(resp) = self.http.get(&log_url).send().await {
+                    if resp.status().is_success() {
+                        if let Ok(body) = resp.text().await {
+                            let tail = tail_chars(&body, 3500);
+                            if !tail.trim().is_empty() {
+                                section.push_str(&format!("\nLog tail:\n```text\n{tail}\n```"));
+                            }
+                        }
+                    }
+                }
+            }
+
+            sections.push(section);
+        }
+
+        let combined = sections.join("\n\n");
+        Ok(tail_chars(&combined, 6000))
     }
 
     pub async fn is_pr_merged(&self, pr_number: u64) -> anyhow::Result<bool> {
@@ -507,6 +578,42 @@ impl GitHubBridge {
         );
         let status = self.http.get(&url).send().await?.status();
         Ok(status == 204)
+    }
+
+    pub async fn is_pr_closed(&self, pr_number: u64) -> anyhow::Result<bool> {
+        let url = format!(
+            "https://api.github.com/repos/{}/{}/pulls/{}",
+            self.repo_owner, self.repo_name, pr_number
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<serde_json::Value>()
+            .await?;
+        Ok(resp["state"].as_str() == Some("closed"))
+    }
+
+    /// Best-effort deletion of a remote feature branch after its PR is merged.
+    pub async fn delete_remote_branch(&self, branch: &str) -> anyhow::Result<()> {
+        let trimmed = branch.trim();
+        if trimmed.is_empty() || Self::is_protected_branch(trimmed) {
+            anyhow::bail!("Refusing to delete protected or empty branch '{}'", branch);
+        }
+        let url = format!(
+            "https://api.github.com/repos/{}/{}/git/refs/heads/{}",
+            self.repo_owner, self.repo_name, trimmed
+        );
+        let resp = self.http.delete(&url).send().await?;
+        let status = resp.status();
+        if status.is_success() || status == 204 || status == 404 || status == 422 {
+            Ok(())
+        } else {
+            let detail = resp.text().await.unwrap_or_default();
+            anyhow::bail!("GitHub delete branch '{trimmed}' failed ({status}): {detail}")
+        }
     }
 
     pub async fn merge_pr(&self, pr_number: u64, merge_method: &str) -> anyhow::Result<()> {
@@ -615,9 +722,40 @@ pub struct BranchInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CiCheck {
+    #[serde(default)]
+    pub id: u64,
     pub name: String,
     pub state: CiState,
     pub url: String,
+    #[serde(default)]
+    pub summary: String,
+}
+
+/// Classifies a GitHub Actions check-run `status` + `conclusion` pair into `CiState`.
+/// Non-completed runs always stay `Running`. Completed `skipped`/`neutral` runs count as
+/// `Success` so optional matrix jobs never block auto-merge.
+pub fn classify_check_run_state(status: Option<&str>, conclusion: Option<&str>) -> CiState {
+    if let Some(st) = status {
+        if !st.trim().is_empty() && !st.eq_ignore_ascii_case("completed") {
+            return CiState::Running;
+        }
+    }
+    match conclusion {
+        Some("success") | Some("skipped") | Some("neutral") => CiState::Success,
+        Some("failure") | Some("timed_out") | Some("action_required") | Some("startup_failure") => {
+            CiState::Failure
+        }
+        Some("cancelled") => CiState::Cancelled,
+        _ => CiState::Running,
+    }
+}
+
+fn tail_chars(input: &str, max_chars: usize) -> String {
+    let total = input.chars().count();
+    if total <= max_chars {
+        return input.to_string();
+    }
+    input.chars().skip(total - max_chars).collect()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -907,5 +1045,49 @@ mod tests {
         assert_eq!(reused, 0);
         release_worktree_slot(slug, reused);
         release_worktree_slot(slug, s1);
+    }
+
+    #[test]
+    fn classify_check_run_state_handles_all_github_conclusions() {
+        assert_eq!(
+            classify_check_run_state(Some("in_progress"), Some("success")),
+            CiState::Running
+        );
+        assert_eq!(
+            classify_check_run_state(Some("queued"), None),
+            CiState::Running
+        );
+        assert_eq!(
+            classify_check_run_state(Some("completed"), Some("success")),
+            CiState::Success
+        );
+        assert_eq!(
+            classify_check_run_state(Some("completed"), Some("skipped")),
+            CiState::Success
+        );
+        assert_eq!(
+            classify_check_run_state(Some("completed"), Some("neutral")),
+            CiState::Success
+        );
+        assert_eq!(
+            classify_check_run_state(Some("completed"), Some("failure")),
+            CiState::Failure
+        );
+        assert_eq!(
+            classify_check_run_state(Some("completed"), Some("timed_out")),
+            CiState::Failure
+        );
+        assert_eq!(
+            classify_check_run_state(Some("completed"), Some("action_required")),
+            CiState::Failure
+        );
+        assert_eq!(
+            classify_check_run_state(Some("completed"), Some("startup_failure")),
+            CiState::Failure
+        );
+        assert_eq!(
+            classify_check_run_state(Some("completed"), Some("cancelled")),
+            CiState::Cancelled
+        );
     }
 }

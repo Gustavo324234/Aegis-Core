@@ -868,7 +868,7 @@ pub(crate) async fn run_server_with_shutdown(
     })
     .start_with_shutdown(shutdown_tx.subscribe());
 
-    // Self-healing PR CI poller: watches open managed PRs every 60s and dispatches
+    // Self-healing PR CI poller: watches open managed PRs every 30s and dispatches
     // repair missions to ProjectSupervisor when GitHub Actions checks fail.
     {
         let pr_live_sessions = Arc::clone(&live_sessions);
@@ -878,7 +878,7 @@ pub(crate) async fn run_server_with_shutdown(
         tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
                     _ = pr_shutdown.changed() => {
                         if *pr_shutdown.borrow() {
                             break;
@@ -907,9 +907,16 @@ pub(crate) async fn run_server_with_shutdown(
                     .with_orchestrator(Arc::clone(&pr_orch));
                     if let Ok(prs) = manager.list_active(&tenant_id, &session_key) {
                         for pr in prs {
-                            let _ = manager
+                            if let Err(e) = manager
                                 .evaluate_pr_public(&tenant_id, &session_key, &pr)
-                                .await;
+                                .await
+                            {
+                                tracing::warn!(
+                                    tenant = %tenant_id,
+                                    pr = pr.pr_number,
+                                    "PR CI evaluation error: {e}"
+                                );
+                            }
                         }
                     }
                 }

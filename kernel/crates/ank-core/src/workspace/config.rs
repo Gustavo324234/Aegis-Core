@@ -56,6 +56,58 @@ pub fn detect_github_repo_from_git_config(project_root: &Path) -> Option<String>
     None
 }
 
+/// Resolves a GitHub token from the local authenticated `gh` CLI (`gh auth token`),
+/// cached for 60 seconds so repeated calls are fast and a fresh `gh auth login`
+/// is picked up automatically without restarting Aegis.
+pub fn resolve_gh_cli_token() -> Option<String> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    type CachedToken = Option<(Instant, Option<String>)>;
+    static CACHE: OnceLock<Mutex<CachedToken>> = OnceLock::new();
+    const TTL: Duration = Duration::from_secs(60);
+
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((fetched_at, ref token)) = *guard {
+            if fetched_at.elapsed() < TTL {
+                return token.clone();
+            }
+        }
+    }
+
+    let resolved = std::process::Command::new("gh")
+        .args(["auth", "token"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), resolved.clone()));
+    }
+
+    resolved
+}
+
+/// Resolves a fallback GitHub token when none is saved in the tenant DB:
+/// 1. `AEGIS_GITHUB_TOKEN` env var
+/// 2. `GITHUB_TOKEN` env var
+/// 3. Local authenticated `gh auth token` CLI session
+pub fn resolve_github_token_fallback() -> Option<String> {
+    let env_non_empty = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    env_non_empty("AEGIS_GITHUB_TOKEN")
+        .or_else(|| env_non_empty("GITHUB_TOKEN"))
+        .or_else(resolve_gh_cli_token)
+}
+
 /// Helpers de configuración del workspace. Todos los métodos son sincrónicos
 /// y operan sobre una TenantDB ya abierta.
 pub struct WorkspaceConfig;
@@ -81,7 +133,7 @@ impl WorkspaceConfig {
         let github_token = db
             .workspace_config_get("github_token")?
             .filter(|v| !v.trim().is_empty())
-            .or_else(|| env_non_empty("AEGIS_GITHUB_TOKEN"));
+            .or_else(resolve_github_token_fallback);
         let project_root = db
             .workspace_config_get("project_root")?
             .filter(|v| !v.trim().is_empty())
@@ -111,8 +163,9 @@ impl WorkspaceConfig {
         let pr_merge_mode = db
             .workspace_config_get("pr_merge_mode")?
             .map(|v| match v.as_str() {
+                "manual" => MergeMode::Manual,
                 "automatic" => MergeMode::Automatic,
-                _ => MergeMode::Manual,
+                _ => MergeMode::default(),
             })
             .unwrap_or_default();
 
@@ -196,8 +249,8 @@ impl From<WorkspaceSettings> for WorkspaceSettingsDto {
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum MergeMode {
-    Automatic,
     #[default]
+    Automatic,
     Manual,
 }
 
@@ -234,5 +287,10 @@ mod tests {
         let cwd = std::env::current_dir().expect("cwd");
         let root = detect_git_repo_root(&cwd).expect("git root must exist for repo tests");
         assert!(root.join(".git").exists());
+    }
+
+    #[test]
+    fn merge_mode_defaults_to_automatic() {
+        assert_eq!(MergeMode::default(), MergeMode::Automatic);
     }
 }
