@@ -20,6 +20,7 @@
 | **MCP Servers** | `ModulesAppHub` / settings | — | `/api/mcp/servers`, `/api/mcp/*` | `ank-mcp` (`sse.rs`, `registry.rs`, `stdio.rs`) | YAML config | 🟡 Partial (`/servers` unreferenced by literal path token) |
 | **Video Studio & Music** | `VideoStudioPanel`, `MusicPlayer` | — | `/api/video/*`, `/api/music/*` | `video_studio/` | Local media / Spotify / YouTube | ✅ Connected |
 | **Remote Tunnel** | `ConnectionQR` | Aegis Connect | `aegis-connect-relay /ws/connect` | `tunnel/client.rs` | Relay WSS | ✅ Connected |
+| **Diagnostics & Bug Reports** | `ReportBugWidget`, `clientDiagnostics.ts` | — | `POST /api/system/diagnostics/report`, `GET /api/system/diagnostics/reports` | `ank-http/src/routes/status.rs` | `<data_dir>/diagnostics_reports/` + optional webhook | ✅ Connected |
 
 ---
 

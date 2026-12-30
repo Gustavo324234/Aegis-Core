@@ -849,10 +849,10 @@ fn walk_repo(
                 }
                 if let Some(comment) = comment_tail(line) {
                     let clean_comment = strip_backtick_spans(comment);
-                    if clean_comment.contains("BUG:")
-                        || clean_comment.contains("TODO:")
-                        || clean_comment.contains("FIXME:")
-                        || clean_comment.contains("XXX:")
+                    if contains_marker_token(&clean_comment, "BUG:")
+                        || contains_marker_token(&clean_comment, "TODO:")
+                        || contains_marker_token(&clean_comment, "FIXME:")
+                        || contains_marker_token(&clean_comment, "XXX:")
                     {
                         todos.push(TodoHit {
                             path: rel.clone(),
@@ -910,6 +910,27 @@ fn scan_open_tickets(project_root: &Path) -> Vec<OpenTicketHit> {
         }
     }
     hits
+}
+
+fn contains_marker_token(text: &str, marker: &str) -> bool {
+    let mut start = 0;
+    while let Some(rel) = text[start..].find(marker) {
+        let abs = start + rel;
+        let boundary_ok = if abs == 0 {
+            true
+        } else {
+            text[..abs]
+                .chars()
+                .next_back()
+                .map(|c| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+                .unwrap_or(true)
+        };
+        if boundary_ok {
+            return true;
+        }
+        start = abs + marker.len();
+    }
+    false
 }
 
 fn strip_backtick_spans(input: &str) -> String {
@@ -1382,6 +1403,7 @@ mod tests {
                 "    line.contains(\"BUG:\") && !s.is_empty()\n",
                 "}\n",
                 "/// Mentioning `BUG:` inside a doc comment must be ignored.\n",
+                "// FIX CORE-BUG: historical note must not trigger.\n",
                 "// FIXME: real comment to fix\n",
             ),
         )

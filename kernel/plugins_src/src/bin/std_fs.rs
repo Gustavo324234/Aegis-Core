@@ -1,7 +1,7 @@
 use aegis_sdk::{run_plugin, PluginMetadata, PluginRequest, PluginResponse};
 use anyhow::{Context, Result};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const WORKSPACE_ROOT: &str = "/workspace";
 
