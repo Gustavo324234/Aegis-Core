@@ -584,6 +584,7 @@ fn should_skip_dir(name: &str) -> bool {
     }
     let lower = name.to_ascii_lowercase();
     lower.starts_with("target-")
+        || lower == "scratch"
         || lower.contains("venv")
         || lower.contains("site-packages")
         || lower.contains("node_modules")
@@ -591,6 +592,83 @@ fn should_skip_dir(name: &str) -> bool {
         || lower.contains("dev_data")
         || lower == "target"
         || lower == "__pycache__"
+}
+
+/// Strips double- and single-quoted string literals so patterns like `.unwrap()`
+/// or `BUG:` inside prompt text or detector code do not trigger false positives.
+fn strip_string_literals(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
+    while let Some(ch) = chars.next() {
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            // Preserve Rust lifetime syntax like `'a` (not closed by a quote soon).
+            if ch == '\'' {
+                let mut look = chars.clone();
+                let c1 = look.next();
+                let c2 = look.next();
+                if matches!(c1, Some(c) if c.is_ascii_alphabetic() || c == '_') && c2 != Some('\'')
+                {
+                    out.push(ch);
+                    continue;
+                }
+            }
+            in_quote = Some(ch);
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Returns the comment portion of a line (if any) outside string literals so
+/// `BUG:`/`TODO:`/`FIXME:` detectors only match real comments.
+fn comment_tail(line: &str) -> Option<&str> {
+    let trimmed = line.trim();
+    if trimmed.starts_with("//") || trimmed.starts_with('#') || trimmed.starts_with('*') {
+        return Some(trimmed);
+    }
+    if let Some(pos) = trimmed.find("/*") {
+        let prefix = strip_string_literals(&trimmed[..pos]);
+        if !prefix.is_empty() && prefix.trim().len() == trimmed[..pos].trim().len() {
+            return Some(&trimmed[pos..]);
+        }
+    }
+    let bytes = trimmed.as_bytes();
+    let mut in_quote: Option<u8> = None;
+    let mut escaped = false;
+    for i in 0..bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            in_quote = Some(b);
+            continue;
+        }
+        if (b == b'/' && bytes.get(i + 1) == Some(&b'/')) || b == b'#' {
+            return trimmed.get(i..);
+        }
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -703,15 +781,16 @@ fn walk_repo(
                 if trimmed.starts_with("//") || trimmed.starts_with('*') {
                     continue;
                 }
-                let kind = if trimmed.contains(".unwrap()") {
+                let code_only = strip_string_literals(trimmed);
+                let kind = if code_only.contains(".unwrap()") {
                     Some(".unwrap()")
-                } else if trimmed.contains(".expect(") {
+                } else if code_only.contains(".expect(") {
                     Some(".expect()")
-                } else if trimmed.contains("panic!(") {
+                } else if code_only.contains("panic!(") {
                     Some("panic!()")
-                } else if trimmed.contains("todo!(") {
+                } else if code_only.contains("todo!(") {
                     Some("todo!()")
-                } else if trimmed.contains("unimplemented!(") {
+                } else if code_only.contains("unimplemented!(") {
                     Some("unimplemented!()")
                 } else {
                     None
@@ -739,13 +818,14 @@ fn walk_repo(
                     if trimmed.starts_with("//") || trimmed.starts_with('#') {
                         continue;
                     }
-                    let kind = if is_js && trimmed.contains("dangerouslySetInnerHTML") {
+                    let code_only = strip_string_literals(trimmed);
+                    let kind = if is_js && code_only.contains("dangerouslySetInnerHTML") {
                         Some("dangerouslySetInnerHTML")
-                    } else if is_js && trimmed.contains("innerHTML =") {
+                    } else if is_js && code_only.contains("innerHTML =") {
                         Some("innerHTML =")
-                    } else if is_js && trimmed.contains("eval(") {
+                    } else if is_js && code_only.contains("eval(") {
                         Some("eval()")
-                    } else if is_py && trimmed.contains("shell=True") {
+                    } else if is_py && code_only.contains("shell=True") {
                         Some("shell=True")
                     } else {
                         None
@@ -767,16 +847,18 @@ fn walk_repo(
                 if todos.len() >= 20 {
                     break;
                 }
-                if line.contains("BUG:")
-                    || line.contains("TODO:")
-                    || line.contains("FIXME:")
-                    || line.contains("XXX:")
-                {
-                    todos.push(TodoHit {
-                        path: rel.clone(),
-                        line: idx + 1,
-                        text: line.trim().chars().take(120).collect(),
-                    });
+                if let Some(comment) = comment_tail(line) {
+                    if comment.contains("BUG:")
+                        || comment.contains("TODO:")
+                        || comment.contains("FIXME:")
+                        || comment.contains("XXX:")
+                    {
+                        todos.push(TodoHit {
+                            path: rel.clone(),
+                            line: idx + 1,
+                            text: line.trim().chars().take(120).collect(),
+                        });
+                    }
                 }
             }
         }
@@ -1259,5 +1341,42 @@ mod tests {
 
         // Cache is now empty.
         assert!(ProjectScout::resolve_plan_approval(tenant, "todos").is_none());
+    }
+
+    #[test]
+    fn scout_ignores_string_literals_and_scratch_dir() {
+        let dir = tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(
+            dir.path().join("src/detector.rs"),
+            concat!(
+                "pub fn prompt(line: &str) -> bool {\n",
+                "    let s = \"never use .unwrap() or BUG: here\";\n",
+                "    line.contains(\"BUG:\") && !s.is_empty()\n",
+                "}\n",
+                "// FIXME: real comment to fix\n",
+            ),
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.path().join("scratch")).unwrap();
+        std::fs::write(
+            dir.path().join("scratch/tmp.py"),
+            "import subprocess\nsubprocess.run('ls', shell=True)\n",
+        )
+        .unwrap();
+
+        let report = ProjectScout::scan(dir.path(), None);
+        assert!(
+            report.panic_risks.is_empty(),
+            "string literals must not trigger panic_risks: {:?}",
+            report.panic_risks
+        );
+        assert!(
+            report.security_smells.is_empty(),
+            "scratch/ must be skipped: {:?}",
+            report.security_smells
+        );
+        assert_eq!(report.todos.len(), 1);
+        assert!(report.todos[0].text.contains("FIXME: real comment"));
     }
 }

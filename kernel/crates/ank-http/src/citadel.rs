@@ -301,7 +301,22 @@ impl FromRequestParts<crate::state::AppState> for CitadelAuthenticated {
         parts: &mut Parts,
         state: &crate::state::AppState,
     ) -> Result<Self, Self::Rejection> {
-        authenticate_headers(state, &parts.headers).await
+        let auth = authenticate_headers(state, &parts.headers).await?;
+        if !auth.session_key_hash.is_empty() {
+            let needs_insert = {
+                let guard = state.live_sessions.read().await;
+                guard.get(&auth.tenant_id).map(String::as_str)
+                    != Some(auth.session_key_hash.as_str())
+            };
+            if needs_insert {
+                state
+                    .live_sessions
+                    .write()
+                    .await
+                    .insert(auth.tenant_id.clone(), auth.session_key_hash.clone());
+            }
+        }
+        Ok(auth)
     }
 }
 

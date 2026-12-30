@@ -1199,13 +1199,34 @@ pub(super) async fn publish_worktree_changes_as_pr(
                             } else {
                                 crate::workspace::config::MergeMode::Manual
                             };
-                            let _ = mgr.register_pr(tenant_id, sk, &pr, mode, true);
-                            let _ = mgr.update_status(
+                            match mgr.register_pr(tenant_id, sk, &pr, mode, true) {
+                                Ok(()) => {
+                                    tracing::info!(
+                                        tenant = %tenant_id,
+                                        pr = pr.number,
+                                        "Registered PR in PrManager for CI monitoring"
+                                    );
+                                }
+                                Err(e) => {
+                                    warn!(
+                                        tenant = %tenant_id,
+                                        pr = pr.number,
+                                        "Failed to register PR in PrManager: {e}"
+                                    );
+                                }
+                            }
+                            if let Err(e) = mgr.update_status(
                                 tenant_id,
                                 sk,
                                 pr.number,
                                 &crate::pr_manager::PrStatus::CiRunning,
-                            );
+                            ) {
+                                warn!(
+                                    tenant = %tenant_id,
+                                    pr = pr.number,
+                                    "Failed to mark PR as CiRunning: {e}"
+                                );
+                            }
                         }
                     }
                 }

@@ -905,18 +905,26 @@ pub(crate) async fn run_server_with_shutdown(
                         (*pr_ws_events).clone(),
                     )
                     .with_orchestrator(Arc::clone(&pr_orch));
-                    if let Ok(prs) = manager.list_active(&tenant_id, &session_key) {
-                        for pr in prs {
-                            if let Err(e) = manager
-                                .evaluate_pr_public(&tenant_id, &session_key, &pr)
-                                .await
-                            {
-                                tracing::warn!(
-                                    tenant = %tenant_id,
-                                    pr = pr.pr_number,
-                                    "PR CI evaluation error: {e}"
-                                );
+                    match manager.list_active(&tenant_id, &session_key) {
+                        Ok(prs) => {
+                            for pr in prs {
+                                if let Err(e) = manager
+                                    .evaluate_pr_public(&tenant_id, &session_key, &pr)
+                                    .await
+                                {
+                                    tracing::warn!(
+                                        tenant = %tenant_id,
+                                        pr = pr.pr_number,
+                                        "PR CI evaluation error: {e}"
+                                    );
+                                }
                             }
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                tenant = %tenant_id,
+                                "PR poller failed to list active PRs: {e}"
+                            );
                         }
                     }
                 }
