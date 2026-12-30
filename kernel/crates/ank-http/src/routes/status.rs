@@ -982,12 +982,166 @@ pub async fn submit_diagnostics_report(
         });
     }
 
+    let mut issue_url: Option<String> = None;
+    let gh_repo = std::env::var("AEGIS_DIAGNOSTICS_GITHUB_REPO")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(repo) = gh_repo {
+        let gh_token = std::env::var("AEGIS_DIAGNOSTICS_GITHUB_TOKEN")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(ank_core::workspace::config::resolve_github_token_fallback);
+        if let Some(token) = gh_token {
+            match create_diagnostics_github_issue(&state.hal.http_client, &repo, &token, &bundle)
+                .await
+            {
+                Ok(url) => {
+                    tracing::info!(
+                        report_id = %report_id,
+                        repo = %repo,
+                        issue_url = %url,
+                        "Diagnostics report opened as GitHub issue"
+                    );
+                    issue_url = Some(url);
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        report_id = %report_id,
+                        repo = %repo,
+                        "Diagnostics GitHub issue creation failed: {e}"
+                    );
+                }
+            }
+        }
+    }
+
     Ok(Json(serde_json::json!({
         "report_id": report_id,
         "saved_locally": true,
         "forwarded": will_forward,
+        "issue_url": issue_url,
         "bundle": bundle,
     })))
+}
+
+fn build_diagnostics_github_issue(bundle: &serde_json::Value) -> (String, String, Vec<String>) {
+    let report_id = bundle["report_id"].as_str().unwrap_or("rep_unknown");
+    let category = bundle["category"].as_str().unwrap_or("other").trim();
+    let description = bundle["description"].as_str().unwrap_or("").trim();
+    let app_version = bundle["app_version"].as_str().unwrap_or("unknown");
+    let os = bundle["os"].as_str().unwrap_or("unknown");
+    let current_view = bundle["current_view"].as_str().unwrap_or("unknown");
+    let created_at = bundle["created_at"].as_str().unwrap_or("");
+
+    let first_line = description.lines().next().unwrap_or("").trim();
+    let summary = if first_line.is_empty() {
+        format!("Bug report {report_id}")
+    } else {
+        first_line.to_string()
+    };
+    let title: String = format!("[{category}] {summary}").chars().take(80).collect();
+
+    let safe_cat: String = category
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let mut labels = vec!["tester-report".to_string()];
+    if !safe_cat.is_empty() {
+        labels.push(format!("area:{safe_cat}"));
+    }
+
+    let mut body = format!(
+        "| Field | Value |\n|---|---|\n| Report ID | `{report_id}` |\n| Version | `{app_version}` |\n| OS | `{os}` |\n| View | `{current_view}` |\n| Category | `{category}` |\n| Created At | `{created_at}` |\n\n## Description\n{description}\n"
+    );
+
+    if let Some(errors) = bundle["client_errors"].as_array() {
+        let lines: Vec<&str> = errors.iter().filter_map(|v| v.as_str()).collect();
+        if !lines.is_empty() {
+            let joined: String = lines.join("\n").chars().take(4_000).collect();
+            body.push_str(&format!(
+                "\n<details><summary>Client Errors ({})</summary>\n\n```text\n{joined}\n```\n</details>\n",
+                lines.len()
+            ));
+        }
+    }
+
+    if let Some(logs) = bundle["server_logs"].as_array() {
+        let lines: Vec<&str> = logs.iter().filter_map(|v| v.as_str()).collect();
+        if !lines.is_empty() {
+            let raw = lines.join("\n");
+            let total_chars = raw.chars().count();
+            let tail: String = if total_chars > 12_000 {
+                raw.chars().skip(total_chars - 12_000).collect()
+            } else {
+                raw
+            };
+            body.push_str(&format!(
+                "\n<details><summary>Server Logs Tail ({} lines, sanitized)</summary>\n\n```text\n{tail}\n```\n</details>\n",
+                lines.len()
+            ));
+        }
+    }
+
+    (title, body, labels)
+}
+
+async fn create_diagnostics_github_issue(
+    http: &reqwest::Client,
+    repo_slug: &str,
+    token: &str,
+    bundle: &serde_json::Value,
+) -> anyhow::Result<String> {
+    let (owner, repo) = repo_slug
+        .split_once('/')
+        .ok_or_else(|| anyhow::anyhow!("Invalid AEGIS_DIAGNOSTICS_GITHUB_REPO format"))?;
+    let is_safe = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    if !is_safe(owner) || !is_safe(repo) {
+        anyhow::bail!("Unsafe repository slug in AEGIS_DIAGNOSTICS_GITHUB_REPO");
+    }
+
+    let (title, body, labels) = build_diagnostics_github_issue(bundle);
+    let url = format!("https://api.github.com/repos/{owner}/{repo}/issues");
+    let send_issue = |with_labels: bool| {
+        let payload = if with_labels {
+            serde_json::json!({ "title": &title, "body": &body, "labels": &labels })
+        } else {
+            serde_json::json!({ "title": &title, "body": &body })
+        };
+        http.post(&url)
+            .bearer_auth(token)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "AegisOS/1.0")
+            .timeout(std::time::Duration::from_secs(10))
+            .json(&payload)
+            .send()
+    };
+
+    let resp = send_issue(true).await?;
+    let resp = if resp.status() == reqwest::StatusCode::UNPROCESSABLE_ENTITY
+        || resp.status() == reqwest::StatusCode::FORBIDDEN
+    {
+        send_issue(false).await?
+    } else {
+        resp
+    };
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let detail = resp.text().await.unwrap_or_default();
+        anyhow::bail!("GitHub issue API returned {status}: {detail}");
+    }
+    let json = resp.json::<serde_json::Value>().await?;
+    json["html_url"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| anyhow::anyhow!("GitHub issue response missing html_url"))
 }
 
 pub async fn list_diagnostics_reports(
@@ -1271,5 +1425,29 @@ mod tests {
         let cleaned = sanitize_diagnostics_text(raw, 200);
         assert!(!cleaned.contains("gsk_abcdefghijklmnopqrstuvwxyz1234"));
         assert!(!cleaned.contains("secret999"));
+    }
+
+    #[test]
+    fn build_diagnostics_github_issue_formats_clean_markdown_without_tenant_id() {
+        let bundle = serde_json::json!({
+            "report_id": "rep_deadbeef",
+            "created_at": "2026-12-30T22:00:00Z",
+            "tenant_id": "private_tenant_should_not_leak",
+            "app_version": "0.1.110",
+            "os": "windows",
+            "category": "chat",
+            "description": "Message got stuck on streaming\nSecond line details",
+            "current_view": "chat",
+            "client_errors": ["TypeError: boom"],
+            "server_logs": ["INFO ok", "WARN retry"]
+        });
+        let (title, body, labels) = build_diagnostics_github_issue(&bundle);
+        assert_eq!(title, "[chat] Message got stuck on streaming");
+        assert!(labels.contains(&"tester-report".to_string()));
+        assert!(labels.contains(&"area:chat".to_string()));
+        assert!(body.contains("rep_deadbeef"));
+        assert!(body.contains("Client Errors (1)"));
+        assert!(body.contains("Server Logs Tail (2 lines, sanitized)"));
+        assert!(!body.contains("private_tenant_should_not_leak"));
     }
 }

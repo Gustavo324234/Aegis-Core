@@ -15,6 +15,7 @@ interface ReportResponse {
     report_id: string;
     saved_locally: boolean;
     forwarded: boolean;
+    issue_url?: string | null;
     bundle: Record<string, unknown>;
 }
 
@@ -136,6 +137,16 @@ export const ReportBugWidget: React.FC = () => {
                                             ID: <code className="font-mono">{sentResult.report_id}</code>
                                             {sentResult.forwarded ? ' · Reenviado al servidor central.' : ' · Guardado en el servidor.'}
                                         </p>
+                                        {sentResult.issue_url && (
+                                            <a
+                                                href={sentResult.issue_url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="mt-2 inline-block font-medium text-aegis-cyan underline hover:text-white"
+                                            >
+                                                Ver Issue en GitHub →
+                                            </a>
+                                        )}
                                     </div>
                                 </div>
                                 <div className="flex justify-end gap-2">
