@@ -16,7 +16,7 @@ use tracing::{info, warn};
 
 const MAX_PIPELINE_ATTEMPTS: u32 = 3;
 const CLI_CODE_TIMEOUT_SECS: u64 = 600;
-const VERIFY_CMD_TIMEOUT_SECS: u64 = 420;
+const VERIFY_CMD_TIMEOUT_SECS: u64 = 600;
 const MAX_DIFF_CHARS: usize = 16_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -494,9 +494,11 @@ pub(super) async fn run_engineering_pipeline(
         .await;
 
         let mut planned_cmds = extract_explicit_verify_commands(&req.task_description);
-        for cmd in &plan.verification_commands {
-            if !planned_cmds.iter().any(|c| c == cmd) {
-                planned_cmds.push(cmd.clone());
+        if planned_cmds.is_empty() {
+            for cmd in &plan.verification_commands {
+                if !planned_cmds.iter().any(|c| c == cmd) {
+                    planned_cmds.push(cmd.clone());
+                }
             }
         }
         let verify_cmds = resolve_verification_commands(&effective_dir, &planned_cmds).await;

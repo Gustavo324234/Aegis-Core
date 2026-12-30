@@ -814,6 +814,13 @@ fn release_worktree_slot(repo_slug: &str, slot: usize) {
     }
 }
 
+pub fn has_active_worktrees() -> bool {
+    active_worktree_slots()
+        .lock()
+        .map(|g| !g.is_empty())
+        .unwrap_or(false)
+}
+
 /// RAII handle for a reusable isolated Git worktree slot (`slot-0`, `slot-1`, ...)
 /// so parallel code agents never collide in the user's primary working tree while
 /// keeping Cargo's source-path fingerprints warm across runs.

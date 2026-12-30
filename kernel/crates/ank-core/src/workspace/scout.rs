@@ -848,10 +848,11 @@ fn walk_repo(
                     break;
                 }
                 if let Some(comment) = comment_tail(line) {
-                    if comment.contains("BUG:")
-                        || comment.contains("TODO:")
-                        || comment.contains("FIXME:")
-                        || comment.contains("XXX:")
+                    let clean_comment = strip_backtick_spans(comment);
+                    if clean_comment.contains("BUG:")
+                        || clean_comment.contains("TODO:")
+                        || clean_comment.contains("FIXME:")
+                        || clean_comment.contains("XXX:")
                     {
                         todos.push(TodoHit {
                             path: rel.clone(),
@@ -911,6 +912,32 @@ fn scan_open_tickets(project_root: &Path) -> Vec<OpenTicketHit> {
     hits
 }
 
+fn strip_backtick_spans(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_tick = false;
+    for ch in input.chars() {
+        if ch == '`' {
+            in_tick = !in_tick;
+            continue;
+        }
+        if !in_tick {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn rust_clippy_verify_for_path(rel_path: &str) -> String {
+    let pkg = rel_path
+        .strip_prefix("kernel/crates/")
+        .and_then(|rest| rest.split('/').next())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("ank-core");
+    format!(
+        "VERIFY: cargo fmt --all -- --check\nVERIFY: cargo clippy -p {pkg} -- -D warnings -D clippy::unwrap_used -D clippy::expect_used -A clippy::double-must-use -A clippy::result-large-err"
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_options(
     repo_name: &str,
@@ -927,9 +954,10 @@ fn build_options(
 ) -> Vec<ScoutOption> {
     let mut options = Vec::new();
     let has_rust = ecosystems.iter().any(|e| e == "rust");
-    let rust_verify = "VERIFY: cargo fmt --all -- --check\nVERIFY: cargo clippy -p ank-core -p ank-http -p ank-server -- -D warnings -D clippy::unwrap_used -D clippy::expect_used -A clippy::double-must-use -A clippy::result-large-err";
+    let default_rust_verify = rust_clippy_verify_for_path("");
 
     if let Some(hit) = panic_risks.first() {
+        let rust_verify = rust_clippy_verify_for_path(&hit.path);
         options.push(ScoutOption {
             id: "fix-panic-risk".to_string(),
             title: format!(
@@ -986,11 +1014,11 @@ fn build_options(
             "quality"
         };
         let verify_line = if todo.path.ends_with(".rs") {
-            rust_verify
+            rust_clippy_verify_for_path(&todo.path)
         } else if todo.path.ends_with(".ts") || todo.path.ends_with(".tsx") {
-            "VERIFY: npm --prefix shell/ui run lint"
+            "VERIFY: npm --prefix shell/ui run lint".to_string()
         } else {
-            "VERIFY: cargo fmt --all -- --check"
+            "VERIFY: cargo fmt --all -- --check".to_string()
         };
         options.push(ScoutOption {
             id: "resolve-todo".to_string(),
@@ -1041,7 +1069,7 @@ fn build_options(
                 ticket.id,
                 ticket.title,
                 if has_rust {
-                    rust_verify
+                    default_rust_verify.as_str()
                 } else {
                     "VERIFY: npm --prefix shell/ui run lint"
                 }
@@ -1062,6 +1090,11 @@ fn build_options(
             done_check: None,
         });
     } else if let Some(big) = largest_files.first() {
+        let verify_line = if big.path.ends_with(".rs") {
+            rust_clippy_verify_for_path(&big.path)
+        } else {
+            "VERIFY: npm --prefix shell/ui run lint".to_string()
+        };
         options.push(ScoutOption {
             id: "audit-hotspot".to_string(),
             title: format!(
@@ -1077,14 +1110,8 @@ fn build_options(
             impact: "medium".to_string(),
             effort: "M".to_string(),
             execution_prompt: format!(
-                "Audit `{}` ({} lines), apply a safe minimal cleanup or focused test addition without breaking existing behavior.\n{}",
-                big.path,
-                big.lines,
-                if big.path.ends_with(".rs") {
-                    rust_verify
-                } else {
-                    "VERIFY: npm --prefix shell/ui run lint"
-                }
+                "Audit `{}` ({} lines), apply a safe minimal cleanup or focused test addition without breaking existing behavior.\n{verify_line}",
+                big.path, big.lines
             ),
             done_check: None,
         });
@@ -1354,6 +1381,7 @@ mod tests {
                 "    let s = \"never use .unwrap() or BUG: here\";\n",
                 "    line.contains(\"BUG:\") && !s.is_empty()\n",
                 "}\n",
+                "/// Mentioning `BUG:` inside a doc comment must be ignored.\n",
                 "// FIXME: real comment to fix\n",
             ),
         )
@@ -1378,5 +1406,9 @@ mod tests {
         );
         assert_eq!(report.todos.len(), 1);
         assert!(report.todos[0].text.contains("FIXME: real comment"));
+        assert!(
+            rust_clippy_verify_for_path("kernel/crates/ank-http/src/citadel.rs")
+                .contains("cargo clippy -p ank-http ")
+        );
     }
 }
