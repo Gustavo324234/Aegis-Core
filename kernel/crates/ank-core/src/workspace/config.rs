@@ -230,6 +230,13 @@ mod tests {
     }
 
     #[test]
+    fn parse_github_remote_url_rejects_empty_and_missing_repository() {
+        assert_eq!(parse_github_remote_url(""), None);
+        assert_eq!(parse_github_remote_url("https://github.com/owner"), None);
+        assert_eq!(parse_github_remote_url("git@github.com:owner.git"), None);
+    }
+
+    #[test]
     fn detect_git_repo_root_finds_current_workspace_repo() {
         let cwd = std::env::current_dir().expect("cwd");
         let root = detect_git_repo_root(&cwd).expect("git root must exist for repo tests");
