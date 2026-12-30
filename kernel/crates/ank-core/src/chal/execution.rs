@@ -297,6 +297,65 @@ impl CognitiveHAL {
                 }
             }
 
+            if let Some(approved_opts) =
+                crate::workspace::scout::ProjectScout::resolve_plan_approval(
+                    &module_tenant,
+                    &pcb.memory_pointers.l1_instruction,
+                )
+            {
+                if let Some(orch) = self.agent_orchestrator.read().await.clone() {
+                    let mut launched_lines = Vec::new();
+                    for opt in approved_opts {
+                        let project_name = format!(
+                            "scout-{}",
+                            opt.id
+                                .chars()
+                                .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+                                .take(24)
+                                .collect::<String>()
+                        );
+                        match orch
+                            .create_project(
+                                project_name,
+                                opt.execution_prompt.clone(),
+                                Some(crate::pcb::TaskType::Code),
+                                Some(module_tenant.clone()),
+                            )
+                            .await
+                        {
+                            Ok(agent_id) => {
+                                if let Some(ref skey) = module_skey_opt {
+                                    let mut tree = orch.tree.write().await;
+                                    if let Some(node) = tree.get_mut(&agent_id) {
+                                        node.session_key = Some(skey.clone());
+                                    }
+                                }
+                                let _ = orch
+                                    .dispatch(agent_id, opt.execution_prompt.clone(), vec![])
+                                    .await;
+                                launched_lines
+                                    .push(format!("- **{}** *(agente `{}`)*", opt.title, agent_id));
+                            }
+                            Err(e) => {
+                                warn!(
+                                    pid = %pid,
+                                    option = %opt.id,
+                                    "Failed to launch approved scout option: {e}"
+                                );
+                            }
+                        }
+                    }
+                    if !launched_lines.is_empty() {
+                        let msg = format!(
+                            "¡Listo! Lancé el plan aprobado en segundo plano:\n{}\n\nCada misión corre en un worktree aislado con verificación local, Cross-Model Review, PR automático con descripción, monitoreo/reparación de CI y merge a `main` cuando quede en verde. Te aviso apenas terminen.",
+                            launched_lines.join("\n")
+                        );
+                        let _ = text_tx.send(Ok(msg));
+                        return Ok(());
+                    }
+                }
+            }
+
             if crate::workspace::scout::ProjectScout::is_proactive_discovery_prompt(
                 &pcb.memory_pointers.l1_instruction,
                 explicit_dir.is_some(),
@@ -323,6 +382,10 @@ impl CognitiveHAL {
                         .ok();
                     let report =
                         crate::workspace::scout::ProjectScout::scan(&root, ledger.as_ref());
+                    crate::workspace::scout::ProjectScout::remember_proposed_options(
+                        &module_tenant,
+                        &report.options,
+                    );
                     let options_marker =
                         crate::workspace::scout::ProjectScout::encode_options_marker(&report);
                     if !options_marker.trim().is_empty() {
@@ -343,7 +406,8 @@ impl CognitiveHAL {
                         "[LIVE PROJECT SCOUT — ESCANEO REAL EN DISCO RECIÉN EJECUTADO]\n\
                          IMPORTANTE: Ignorá por completo cualquier análisis previo en el historial de chat que mencione archivos viejos o de entornos virtuales (como `.venv` o `adodbapi.py`).\n\
                          Respondé basándote EXCLUSIVAMENTE en estos hallazgos reales recién escaneados en `{}`.\n\
-                         Presentá un diagnóstico ejecutivo breve en español comentando estas opciones reales (NO escribas etiquetas `[AEGIS_PROJECT_OPTIONS:...]` ni `[AEGIS_FOLLOWUPS:...]` porque el kernel ya adjunta las tarjetas interactivas automáticamente al final de tu mensaje):\n\n{}\n\nOpciones estructuradas:\n{}",
+                         Presentá el diagnóstico y la lista numerada (#1, #2, ...) en español y **siempre terminá preguntando explícitamente al usuario** si quiere que arregles alguno en particular (por ejemplo \"el #1\" o \"#1 y #2\") o todos ahora mismo.\n\
+                         NO escribas etiquetas `[AEGIS_PROJECT_OPTIONS:...]` ni `[AEGIS_FOLLOWUPS:...]` porque el kernel ya adjunta las tarjetas interactivas automáticamente al final de tu mensaje:\n\n{}\n\nOpciones estructuradas:\n{}",
                         report.project_root, summary_md, options_json
                     );
                     let insert_idx = messages

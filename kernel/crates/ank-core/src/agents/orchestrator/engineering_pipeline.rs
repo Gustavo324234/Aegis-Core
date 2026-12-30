@@ -234,7 +234,7 @@ pub(super) async fn run_engineering_pipeline(
 
     let wt_notice = match _worktree_guard.as_ref() {
         Some(wt) => format!(
-            "\n\n[ISOLATED WORKTREE]\nYou are running inside an isolated Git worktree at `{}` on branch `{}`. Edit files ONLY inside this directory. Do NOT `cd` to another checkout and do NOT switch to `main`/`master`.",
+            "\n\n[ISOLATED WORKTREE]\nYou are running inside an isolated Git worktree at `{}` on branch `{}`. Edit files ONLY inside this directory. Do NOT `cd` to another checkout and do NOT switch to `main`/`master`. NEVER pass `--target-dir` or override `CARGO_TARGET_DIR` to create a new `target-*` directory; always use the preconfigured shared `CARGO_TARGET_DIR`.",
             wt.path().display(),
             wt.branch()
         ),
@@ -599,58 +599,79 @@ pub(super) async fn run_engineering_pipeline(
             )
             .await;
 
-            let dirty = super::runner::run_git_stdout(&effective_dir, &["status", "--porcelain"])
-                .await
-                .is_some_and(|s| !s.trim().is_empty());
-            if dirty {
-                let msg = format!("fix(ci): resolve failing checks on PR #{pr_number}");
-                let _ =
-                    crate::git::bridge::GitHubBridge::commit_local(&effective_dir, &[], &msg).await;
-            }
-            let pushed_ok = if let Some(ref settings) = req.workspace_settings {
+            let already_merged = if let Some(ref settings) = req.workspace_settings {
                 if let Ok(bridge) = crate::git::bridge::GitHubBridge::new(settings) {
-                    bridge.push(pr_branch).await.is_ok()
+                    bridge.is_pr_merged(pr_number).await.unwrap_or(false)
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if already_merged {
+                final_summary.push_str(&format!(
+                    "\n\n---\nℹ️ El PR #{pr_number} ya fue mergeado en `main`; se omitió el push."
+                ));
+            } else {
+                let dirty =
+                    super::runner::run_git_stdout(&effective_dir, &["status", "--porcelain"])
+                        .await
+                        .is_some_and(|s| !s.trim().is_empty());
+                if dirty {
+                    let msg = format!("fix(ci): resolve failing checks on PR #{pr_number}");
+                    let _ =
+                        crate::git::bridge::GitHubBridge::commit_local(&effective_dir, &[], &msg)
+                            .await;
+                }
+                let pushed_ok = if let Some(ref settings) = req.workspace_settings {
+                    if let Ok(bridge) = crate::git::bridge::GitHubBridge::new(settings) {
+                        bridge.push(pr_branch).await.is_ok()
+                    } else {
+                        crate::git::bridge::GitHubBridge::push_local_origin(
+                            &effective_dir,
+                            pr_branch,
+                        )
+                        .await
+                        .is_ok()
+                    }
                 } else {
                     crate::git::bridge::GitHubBridge::push_local_origin(&effective_dir, pr_branch)
                         .await
                         .is_ok()
-                }
-            } else {
-                crate::git::bridge::GitHubBridge::push_local_origin(&effective_dir, pr_branch)
-                    .await
-                    .is_ok()
-            };
+                };
 
-            if let Some(ref settings) = req.workspace_settings {
-                if !req.tenant_id.is_empty() {
-                    if let Some(sk) = req
-                        .session_key
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|k| !k.is_empty())
-                    {
-                        if let Ok(bridge) = crate::git::bridge::GitHubBridge::new(settings) {
-                            let (ws_tx, _) = tokio::sync::broadcast::channel(4);
-                            let mgr = crate::pr_manager::PrManager::new(Arc::new(bridge), ws_tx);
-                            let _ = mgr.update_status(
-                                &req.tenant_id,
-                                sk,
-                                pr_number,
-                                &crate::pr_manager::PrStatus::CiRunning,
-                            );
+                if let Some(ref settings) = req.workspace_settings {
+                    if !req.tenant_id.is_empty() {
+                        if let Some(sk) = req
+                            .session_key
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|k| !k.is_empty())
+                        {
+                            if let Ok(bridge) = crate::git::bridge::GitHubBridge::new(settings) {
+                                let (ws_tx, _) = tokio::sync::broadcast::channel(4);
+                                let mgr =
+                                    crate::pr_manager::PrManager::new(Arc::new(bridge), ws_tx);
+                                let _ = mgr.update_status(
+                                    &req.tenant_id,
+                                    sk,
+                                    pr_number,
+                                    &crate::pr_manager::PrStatus::CiRunning,
+                                );
+                            }
                         }
                     }
                 }
-            }
 
-            if pushed_ok {
-                final_summary.push_str(&format!(
-                    "\n\n---\n✅ **Fix de CI pusheado al PR #{pr_number}** (rama `{pr_branch}`). Re-evaluando checks automáticamente."
-                ));
-            } else {
-                final_summary.push_str(&format!(
-                    "\n\n---\n⚠️ Fix verificado localmente para PR #{pr_number}, pero falló el push a `{pr_branch}`."
-                ));
+                if pushed_ok {
+                    final_summary.push_str(&format!(
+                        "\n\n---\n✅ **Fix de CI pusheado al PR #{pr_number}** (rama `{pr_branch}`). Re-evaluando checks automáticamente."
+                    ));
+                } else {
+                    final_summary.push_str(&format!(
+                        "\n\n---\n⚠️ Fix verificado localmente para PR #{pr_number}, pero falló el push a `{pr_branch}`."
+                    ));
+                }
             }
         } else if req.push_verification_branch_only {
             emit_mission_progress(
