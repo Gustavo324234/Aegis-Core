@@ -193,10 +193,31 @@ pub(super) struct DriverToolCallPayload {
 
 // CORE-282: Interceptar token legacy [SYS_AGENT_SPAWN(...)] emitido por modelos sin tool use
 // (e.g. openrouter/free). Captura: 1=role, 2=name, 3=scope.
+fn regex_or_never(pattern: &str) -> Regex {
+    match Regex::new(pattern) {
+        Ok(regex) => regex,
+        // This constant pattern is valid and matches only the empty string.
+        Err(_) => Regex::new(r"^\z").unwrap_or_else(|_| unreachable!("constant regex is valid")),
+    }
+}
+
 pub(super) static LEGACY_SPAWN_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\[SYS_AGENT_SPAWN\(role="([^"]+)",\s*name="([^"]+)",\s*scope="([^"]+)"\)\]"#)
-        .unwrap_or_else(|_| panic!("FATAL: legacy spawn regex invalid"))
+    regex_or_never(r#"\[SYS_AGENT_SPAWN\(role="([^"]+)",\s*name="([^"]+)",\s*scope="([^"]+)"\)\]"#)
 });
+
+#[cfg(test)]
+mod legacy_spawn_regex_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_pattern_fallback_does_not_match() {
+        let regex = regex_or_never("(");
+
+        assert!(
+            !regex.is_match("[SYS_AGENT_SPAWN(role=\"agent\", name=\"worker\", scope=\"task\")]")
+        );
+    }
+}
 
 /// --- DUMMY DRIVER FOR TESTING ---
 pub struct DummyDriver {
