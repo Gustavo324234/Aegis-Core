@@ -906,11 +906,14 @@ pub fn parse_engineering_plan(raw: &str, fallback_task: &str) -> EngineeringPlan
 
 pub fn parse_review_verdict(raw: &str) -> ReviewVerdict {
     let cleaned = strip_json_fences(raw);
-    serde_json::from_str::<ReviewVerdict>(&cleaned).unwrap_or(ReviewVerdict {
-        approved: true,
-        critical_issues: Vec::new(),
-        playbook_lesson: None,
-    })
+    match serde_json::from_str::<ReviewVerdict>(&cleaned) {
+        Ok(verdict) => verdict,
+        Err(_) => ReviewVerdict {
+            approved: true,
+            critical_issues: Vec::new(),
+            playbook_lesson: None,
+        },
+    }
 }
 
 pub fn worker_provider_family(engine_id: &str) -> Option<&'static str> {
@@ -1230,5 +1233,13 @@ mod tests {
         assert!(!v.approved);
         assert_eq!(v.critical_issues.len(), 1);
         assert_eq!(v.playbook_lesson.as_deref(), Some("Always check Result"));
+    }
+
+    #[test]
+    fn parse_review_verdict_defaults_safely_on_invalid_json() {
+        let verdict = parse_review_verdict("not valid JSON");
+        assert!(verdict.approved);
+        assert!(verdict.critical_issues.is_empty());
+        assert!(verdict.playbook_lesson.is_none());
     }
 }
