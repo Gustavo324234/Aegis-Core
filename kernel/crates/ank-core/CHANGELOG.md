@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.101](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.100...ank-core-v0.1.101) (2026-12-30)
+
+
+### Features
+
+* add validation tests for parse_github_remote_url ([#469](https://github.com/Gustavo324234/Aegis-Core/issues/469)) ([2f0ae80](https://github.com/Gustavo324234/Aegis-Core/commit/2f0ae80e6720f76bec1fca8ed0a079fd974dd283))
+
 ## [0.1.100](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.99...ank-core-v0.1.100) (2026-12-27)
 
 

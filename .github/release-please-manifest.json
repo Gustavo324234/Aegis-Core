@@ -1,8 +1,8 @@
 {
   "kernel/crates/ank-proto": "0.1.10",
-  "kernel/crates/ank-core": "0.1.100",
-  "kernel/crates/ank-http": "0.1.110",
-  "kernel/crates/ank-server": "0.1.117",
+  "kernel/crates/ank-core": "0.1.101",
+  "kernel/crates/ank-http": "0.1.111",
+  "kernel/crates/ank-server": "0.1.118",
   "kernel/crates/ank-cli": "0.1.13",
   "kernel/crates/ank-mcp": "0.1.10",
   "kernel/crates/aegis-supervisor": "0.1.9",
