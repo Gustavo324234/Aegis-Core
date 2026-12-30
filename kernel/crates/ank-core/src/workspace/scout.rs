@@ -466,7 +466,11 @@ fn walk_repo(
                 if todos.len() >= 20 {
                     break;
                 }
-                if line.contains("TODO:") || line.contains("FIXME:") || line.contains("XXX:") {
+                if line.contains("TODO:")
+                    || line.contains("FIXME:")
+                    || line.contains("XXX:")
+                    || line.contains("BUG:")
+                {
                     todos.push(TodoHit {
                         path: rel.clone(),
                         line: idx + 1,
