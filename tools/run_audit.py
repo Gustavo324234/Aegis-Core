@@ -23,7 +23,6 @@ def run_command(cmd, cwd=ROOT_DIR):
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            shell=True,
             cwd=cwd,
             text=True,
             encoding='utf-8',
@@ -40,12 +39,12 @@ def check_cargo_deny():
         return {"status": "skipped", "reason": "cargo not found", "issues": []}
     
     # Verificar si cargo-deny está disponible
-    code, stdout, stderr = run_command("cargo deny --version")
+    code, stdout, stderr = run_command(["cargo", "deny", "--version"])
     if code != 0:
         return {"status": "skipped", "reason": "cargo-deny not installed", "issues": []}
 
     print("Ejecutando cargo deny check...")
-    code, stdout, stderr = run_command("cargo deny check")
+    code, stdout, stderr = run_command(["cargo", "deny", "check"])
     
     issues = []
     if code != 0:
@@ -65,7 +64,7 @@ def check_cargo_clippy():
 
     print("Ejecutando cargo clippy...")
     # Ejecutamos cargo clippy en workspace sin forzar error para recopilar advertencias
-    code, stdout, stderr = run_command("cargo clippy --workspace --all-targets")
+    code, stdout, stderr = run_command(["cargo", "clippy", "--workspace", "--all-targets"])
     
     warnings = []
     errors = []
@@ -103,7 +102,7 @@ def check_npm_audit():
         return {"status": "skipped", "reason": "npm not found", "issues": []}
 
     print("Ejecutando npm audit...")
-    code, stdout, stderr = run_command("npm audit --json", cwd=SHELL_UI_DIR)
+    code, stdout, stderr = run_command(["npm", "audit", "--json"], cwd=SHELL_UI_DIR)
     
     issues = []
     try:
