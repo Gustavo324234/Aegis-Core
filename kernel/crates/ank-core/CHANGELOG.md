@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.102](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.101...ank-core-v0.1.102) (2026-12-31)
+
+
+### Features
+
+* replace legacy spawn regex panic with safe error handling ([#474](https://github.com/Gustavo324234/Aegis-Core/issues/474)) ([8747ff1](https://github.com/Gustavo324234/Aegis-Core/commit/8747ff169c56eaf35447e1b4e448b806a11215ad))
+* **workflow:** Aegis self-coding protocol, wiring map, and pipeline guards ([#468](https://github.com/Gustavo324234/Aegis-Core/issues/468)) ([512814e](https://github.com/Gustavo324234/Aegis-Core/commit/512814e1d29c95015e4b74a3834f7f1e2c47a1ea))
+
 ## [0.1.101](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.100...ank-core-v0.1.101) (2026-12-30)
 
 

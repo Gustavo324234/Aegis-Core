@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.44.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.43.0...shell-ui-v1.44.0) (2026-12-31)
+
+
+### Features
+
+* **workflow:** Aegis self-coding protocol, wiring map, and pipeline guards ([#468](https://github.com/Gustavo324234/Aegis-Core/issues/468)) ([512814e](https://github.com/Gustavo324234/Aegis-Core/commit/512814e1d29c95015e4b74a3834f7f1e2c47a1ea))
+
 ## [1.43.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.42.0...shell-ui-v1.43.0) (2026-12-27)
 
 

@@ -42,6 +42,13 @@
 
 
 
+## [0.1.112](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.111...ank-http-v0.1.112) (2026-12-31)
+
+
+### Features
+
+* **workflow:** Aegis self-coding protocol, wiring map, and pipeline guards ([#468](https://github.com/Gustavo324234/Aegis-Core/issues/468)) ([512814e](https://github.com/Gustavo324234/Aegis-Core/commit/512814e1d29c95015e4b74a3834f7f1e2c47a1ea))
+
 ## [0.1.110](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.109...ank-http-v0.1.110) (2026-12-27)
 
 

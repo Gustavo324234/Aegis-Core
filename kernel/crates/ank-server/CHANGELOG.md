@@ -20,6 +20,13 @@
 
 
 
+## [0.1.119](https://github.com/Gustavo324234/Aegis-Core/compare/ank-server-v0.1.118...ank-server-v0.1.119) (2026-12-31)
+
+
+### Features
+
+* **workflow:** Aegis self-coding protocol, wiring map, and pipeline guards ([#468](https://github.com/Gustavo324234/Aegis-Core/issues/468)) ([512814e](https://github.com/Gustavo324234/Aegis-Core/commit/512814e1d29c95015e4b74a3834f7f1e2c47a1ea))
+
 ## [0.1.117](https://github.com/Gustavo324234/Aegis-Core/compare/ank-server-v0.1.116...ank-server-v0.1.117) (2026-12-27)
 
 
