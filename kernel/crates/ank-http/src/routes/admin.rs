@@ -20,6 +20,45 @@ pub fn router() -> Router<AppState> {
         .route("/tenant/:id", delete(delete_tenant_path))
         .route("/tenant/delete", post(delete_tenant_body))
         .route("/reset_password", post(reset_password))
+        .route("/invites", post(create_invite))
+}
+
+#[derive(Deserialize, Default, ToSchema)]
+pub struct CreateInviteRequest {
+    #[serde(default)]
+    pub ttl_hours: Option<u64>,
+    #[serde(default)]
+    pub daily_global_quota: Option<u32>,
+}
+
+#[derive(serde::Serialize, ToSchema)]
+pub struct CreateInviteResponse {
+    pub token: String,
+    pub expires_at: String,
+    pub daily_global_quota: Option<u32>,
+}
+
+pub async fn create_invite(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Option<Json<CreateInviteRequest>>,
+) -> Result<Json<CreateInviteResponse>, AegisHttpError> {
+    let admin_id = require_master_auth(&state, &headers).await?;
+    let req = body.map(|Json(r)| r).unwrap_or_default();
+    let ttl_hours = req.ttl_hours.unwrap_or(24).clamp(1, 24 * 30);
+    let enclave = {
+        let citadel = state.citadel.lock().await;
+        citadel.enclave.clone()
+    };
+    let (token, expires_at) = enclave
+        .create_invite(&admin_id, ttl_hours, req.daily_global_quota)
+        .await
+        .map_err(|e| AegisHttpError::Kernel(e.to_string()))?;
+    Ok(Json(CreateInviteResponse {
+        token,
+        expires_at,
+        daily_global_quota: req.daily_global_quota,
+    }))
 }
 
 #[derive(Deserialize, ToSchema)]
