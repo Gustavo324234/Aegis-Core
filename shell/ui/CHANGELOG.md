@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.45.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.44.0...shell-ui-v1.45.0) (2026-12-31)
+
+
+### Features
+
+* **browser,relay:** rescue browser_error UI banner and relay unit tests ([#476](https://github.com/Gustavo324234/Aegis-Core/issues/476)) ([f055fc3](https://github.com/Gustavo324234/Aegis-Core/commit/f055fc3af3df52d7bcfffa83d0f51fb7fe3f8e8b))
+
 ## [1.44.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.43.0...shell-ui-v1.44.0) (2026-12-31)
 
 

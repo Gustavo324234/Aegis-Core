@@ -7,7 +7,7 @@
   "kernel/crates/ank-mcp": "0.1.11",
   "kernel/crates/aegis-supervisor": "0.1.10",
   "kernel/crates/aegis-sdk": "0.1.8",
-  "kernel/crates/aegis-connect-relay": "0.1.7",
+  "kernel/crates/aegis-connect-relay": "0.1.8",
   "kernel/plugins_src": "0.1.10",
-  "shell/ui": "1.44.0"
+  "shell/ui": "1.45.0"
 }
