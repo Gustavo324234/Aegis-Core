@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.10](https://github.com/Gustavo324234/Aegis-Core/compare/plugins_src-v0.1.9...plugins_src-v0.1.10) (2026-12-31)
+
+
+### Features
+
+* **workflow:** Aegis self-coding protocol, wiring map, and pipeline guards ([#468](https://github.com/Gustavo324234/Aegis-Core/issues/468)) ([512814e](https://github.com/Gustavo324234/Aegis-Core/commit/512814e1d29c95015e4b74a3834f7f1e2c47a1ea))
+
 ## [0.1.9](https://github.com/Gustavo324234/Aegis-Core/compare/plugins_src-v0.1.8...plugins_src-v0.1.9) (2026-11-27)
 
 
