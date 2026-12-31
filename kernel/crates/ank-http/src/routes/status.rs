@@ -83,6 +83,8 @@ pub fn system_router() -> Router<AppState> {
         .route("/service/restart", post(service_restart))
         .route("/service/stop", post(service_stop))
         .route("/service/logs", get(get_service_logs))
+        .route("/diagnostics/report", post(submit_diagnostics_report))
+        .route("/diagnostics/reports", get(list_diagnostics_reports))
 }
 
 #[derive(serde::Serialize, ToSchema)]
@@ -845,6 +847,350 @@ pub async fn get_service_logs(
     Ok(Json(LogsResponse { logs: logs_content }))
 }
 
+fn default_true_diag() -> bool {
+    true
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct DiagnosticsReportRequest {
+    pub category: String,
+    pub description: String,
+    pub current_view: Option<String>,
+    pub user_agent: Option<String>,
+    #[serde(default)]
+    pub client_errors: Vec<String>,
+    #[serde(default = "default_true_diag")]
+    pub include_server_logs: bool,
+}
+
+fn sanitize_diagnostics_text(raw: &str, max_chars: usize) -> String {
+    let first = sanitize_client_field(raw, max_chars);
+    let masked = ank_core::chal::CognitiveHAL::mask_api_keys_in_text(&first);
+    masked.chars().take(max_chars).collect()
+}
+
+pub async fn submit_diagnostics_report(
+    State(state): State<AppState>,
+    auth: crate::citadel::CitadelAuthenticated,
+    Json(req): Json<DiagnosticsReportRequest>,
+) -> Result<Json<serde_json::Value>, AegisHttpError> {
+    let category = sanitize_diagnostics_text(&req.category, 40);
+    let description = sanitize_diagnostics_text(&req.description, 2_000);
+    let current_view = req
+        .current_view
+        .as_deref()
+        .map(|v| sanitize_diagnostics_text(v, 64))
+        .unwrap_or_default();
+    let user_agent = req
+        .user_agent
+        .as_deref()
+        .map(|v| sanitize_diagnostics_text(v, 200))
+        .unwrap_or_default();
+    let client_errors: Vec<String> = req
+        .client_errors
+        .iter()
+        .take(50)
+        .map(|e| sanitize_diagnostics_text(e, 400))
+        .collect();
+
+    let short_id: String = uuid::Uuid::new_v4()
+        .simple()
+        .to_string()
+        .chars()
+        .take(8)
+        .collect();
+    let report_id = format!("rep_{short_id}");
+    let created_at = chrono::Utc::now();
+    let logs_dir = state.config.data_dir.join("logs");
+    let reports_dir = state.config.data_dir.join("diagnostics_reports");
+    let include_logs = req.include_server_logs;
+    let tenant_id = auth.tenant_id.clone();
+    let report_id_for_fs = report_id.clone();
+    let ts_slug = created_at.format("%Y%m%d-%H%M%S").to_string();
+
+    let bundle =
+        tokio::task::spawn_blocking(move || -> Result<serde_json::Value, AegisHttpError> {
+            let server_logs = if include_logs && logs_dir.exists() {
+                let mut entries = std::fs::read_dir(&logs_dir)
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| e.ok())
+                    .filter(|e| e.file_name().to_string_lossy().starts_with("ank.log"))
+                    .collect::<Vec<_>>();
+                entries.sort_by_key(|e| e.metadata().and_then(|m| m.modified()).ok());
+                match entries.last() {
+                    Some(latest) => read_tail_lines(&latest.path(), 250, MAX_LOG_TAIL_BYTES)
+                        .unwrap_or_default()
+                        .lines()
+                        .map(|l| sanitize_diagnostics_text(l, 500))
+                        .collect::<Vec<_>>(),
+                    None => Vec::new(),
+                }
+            } else {
+                Vec::new()
+            };
+
+            let bundle = serde_json::json!({
+                "report_id": report_id_for_fs,
+                "created_at": created_at.to_rfc3339(),
+                "tenant_id": tenant_id,
+                "app_version": env!("CARGO_PKG_VERSION"),
+                "os": std::env::consts::OS,
+                "category": category,
+                "description": description,
+                "current_view": current_view,
+                "user_agent": user_agent,
+                "client_errors": client_errors,
+                "server_logs": server_logs,
+            });
+
+            std::fs::create_dir_all(&reports_dir).map_err(|e| {
+                AegisHttpError::Kernel(format!("Failed to create diagnostics directory: {e}"))
+            })?;
+            let filename = format!("report-{ts_slug}-{report_id_for_fs}.json");
+            let serialized = serde_json::to_string_pretty(&bundle)
+                .map_err(|e| AegisHttpError::Kernel(format!("Failed to serialize report: {e}")))?;
+            std::fs::write(reports_dir.join(filename), serialized).map_err(|e| {
+                AegisHttpError::Kernel(format!("Failed to write diagnostics report: {e}"))
+            })?;
+            Ok(bundle)
+        })
+        .await
+        .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("Diagnostics join error: {e}")))??;
+
+    let webhook_url = std::env::var("AEGIS_DIAGNOSTICS_WEBHOOK_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.starts_with("https://") || s.starts_with("http://"));
+    let will_forward = webhook_url.is_some();
+    if let Some(url) = webhook_url {
+        let http = state.hal.http_client.clone();
+        let payload = bundle.clone();
+        let token = std::env::var("AEGIS_DIAGNOSTICS_WEBHOOK_TOKEN")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        tokio::spawn(async move {
+            let mut req_builder = http.post(&url).json(&payload);
+            if let Some(tok) = token {
+                req_builder = req_builder.bearer_auth(tok);
+            }
+            if let Err(e) = req_builder.send().await {
+                tracing::warn!("Diagnostics webhook forwarding failed: {e}");
+            }
+        });
+    }
+
+    let mut issue_url: Option<String> = None;
+    let gh_repo = std::env::var("AEGIS_DIAGNOSTICS_GITHUB_REPO")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(repo) = gh_repo {
+        let gh_token = std::env::var("AEGIS_DIAGNOSTICS_GITHUB_TOKEN")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(ank_core::workspace::config::resolve_github_token_fallback);
+        if let Some(token) = gh_token {
+            match create_diagnostics_github_issue(&state.hal.http_client, &repo, &token, &bundle)
+                .await
+            {
+                Ok(url) => {
+                    tracing::info!(
+                        report_id = %report_id,
+                        repo = %repo,
+                        issue_url = %url,
+                        "Diagnostics report opened as GitHub issue"
+                    );
+                    issue_url = Some(url);
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        report_id = %report_id,
+                        repo = %repo,
+                        "Diagnostics GitHub issue creation failed: {e}"
+                    );
+                }
+            }
+        }
+    }
+
+    Ok(Json(serde_json::json!({
+        "report_id": report_id,
+        "saved_locally": true,
+        "forwarded": will_forward,
+        "issue_url": issue_url,
+        "bundle": bundle,
+    })))
+}
+
+fn build_diagnostics_github_issue(bundle: &serde_json::Value) -> (String, String, Vec<String>) {
+    let report_id = bundle["report_id"].as_str().unwrap_or("rep_unknown");
+    let category = bundle["category"].as_str().unwrap_or("other").trim();
+    let description = bundle["description"].as_str().unwrap_or("").trim();
+    let app_version = bundle["app_version"].as_str().unwrap_or("unknown");
+    let os = bundle["os"].as_str().unwrap_or("unknown");
+    let current_view = bundle["current_view"].as_str().unwrap_or("unknown");
+    let created_at = bundle["created_at"].as_str().unwrap_or("");
+
+    let first_line = description.lines().next().unwrap_or("").trim();
+    let summary = if first_line.is_empty() {
+        format!("Bug report {report_id}")
+    } else {
+        first_line.to_string()
+    };
+    let title: String = format!("[{category}] {summary}").chars().take(80).collect();
+
+    let safe_cat: String = category
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let mut labels = vec!["tester-report".to_string()];
+    if !safe_cat.is_empty() {
+        labels.push(format!("area:{safe_cat}"));
+    }
+
+    let mut body = format!(
+        "| Field | Value |\n|---|---|\n| Report ID | `{report_id}` |\n| Version | `{app_version}` |\n| OS | `{os}` |\n| View | `{current_view}` |\n| Category | `{category}` |\n| Created At | `{created_at}` |\n\n## Description\n{description}\n"
+    );
+
+    if let Some(errors) = bundle["client_errors"].as_array() {
+        let lines: Vec<&str> = errors.iter().filter_map(|v| v.as_str()).collect();
+        if !lines.is_empty() {
+            let joined: String = lines.join("\n").chars().take(4_000).collect();
+            body.push_str(&format!(
+                "\n<details><summary>Client Errors ({})</summary>\n\n```text\n{joined}\n```\n</details>\n",
+                lines.len()
+            ));
+        }
+    }
+
+    if let Some(logs) = bundle["server_logs"].as_array() {
+        let lines: Vec<&str> = logs.iter().filter_map(|v| v.as_str()).collect();
+        if !lines.is_empty() {
+            let raw = lines.join("\n");
+            let total_chars = raw.chars().count();
+            let tail: String = if total_chars > 12_000 {
+                raw.chars().skip(total_chars - 12_000).collect()
+            } else {
+                raw
+            };
+            body.push_str(&format!(
+                "\n<details><summary>Server Logs Tail ({} lines, sanitized)</summary>\n\n```text\n{tail}\n```\n</details>\n",
+                lines.len()
+            ));
+        }
+    }
+
+    (title, body, labels)
+}
+
+async fn create_diagnostics_github_issue(
+    http: &reqwest::Client,
+    repo_slug: &str,
+    token: &str,
+    bundle: &serde_json::Value,
+) -> anyhow::Result<String> {
+    let (owner, repo) = repo_slug
+        .split_once('/')
+        .ok_or_else(|| anyhow::anyhow!("Invalid AEGIS_DIAGNOSTICS_GITHUB_REPO format"))?;
+    let is_safe = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    if !is_safe(owner) || !is_safe(repo) {
+        anyhow::bail!("Unsafe repository slug in AEGIS_DIAGNOSTICS_GITHUB_REPO");
+    }
+
+    let (title, body, labels) = build_diagnostics_github_issue(bundle);
+    let url = format!("https://api.github.com/repos/{owner}/{repo}/issues");
+    let send_issue = |with_labels: bool| {
+        let payload = if with_labels {
+            serde_json::json!({ "title": &title, "body": &body, "labels": &labels })
+        } else {
+            serde_json::json!({ "title": &title, "body": &body })
+        };
+        http.post(&url)
+            .bearer_auth(token)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "AegisOS/1.0")
+            .timeout(std::time::Duration::from_secs(10))
+            .json(&payload)
+            .send()
+    };
+
+    let resp = send_issue(true).await?;
+    let resp = if resp.status() == reqwest::StatusCode::UNPROCESSABLE_ENTITY
+        || resp.status() == reqwest::StatusCode::FORBIDDEN
+    {
+        send_issue(false).await?
+    } else {
+        resp
+    };
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let detail = resp.text().await.unwrap_or_default();
+        anyhow::bail!("GitHub issue API returned {status}: {detail}");
+    }
+    let json = resp.json::<serde_json::Value>().await?;
+    json["html_url"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| anyhow::anyhow!("GitHub issue response missing html_url"))
+}
+
+pub async fn list_diagnostics_reports(
+    State(state): State<AppState>,
+    auth: crate::citadel::CitadelAuthenticated,
+) -> Result<Json<serde_json::Value>, AegisHttpError> {
+    if !auth.is_master {
+        return Err(AegisHttpError::Citadel(
+            crate::citadel::CitadelError::Unauthorized,
+        ));
+    }
+
+    let reports_dir = state.config.data_dir.join("diagnostics_reports");
+    let reports = tokio::task::spawn_blocking(move || -> Vec<serde_json::Value> {
+        if !reports_dir.exists() {
+            return Vec::new();
+        }
+        let mut entries: Vec<_> = std::fs::read_dir(&reports_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json"))
+            .collect();
+        entries.sort_by_key(|e| std::cmp::Reverse(e.file_name()));
+        entries
+            .into_iter()
+            .take(50)
+            .filter_map(|entry| {
+                let filename = entry.file_name().to_string_lossy().to_string();
+                let raw = std::fs::read_to_string(entry.path()).ok()?;
+                let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
+                Some(serde_json::json!({
+                    "filename": filename,
+                    "report_id": val.get("report_id").cloned().unwrap_or(serde_json::Value::Null),
+                    "created_at": val.get("created_at").cloned().unwrap_or(serde_json::Value::Null),
+                    "tenant_id": val.get("tenant_id").cloned().unwrap_or(serde_json::Value::Null),
+                    "category": val.get("category").cloned().unwrap_or(serde_json::Value::Null),
+                    "description": val.get("description").cloned().unwrap_or(serde_json::Value::Null),
+                }))
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("Diagnostics list join error: {e}")))?;
+
+    Ok(Json(serde_json::json!({ "reports": reports })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1071,5 +1417,37 @@ mod tests {
                 "Expected non-loopback relay: {url}"
             );
         }
+    }
+
+    #[test]
+    fn sanitize_diagnostics_text_redacts_tokens_and_api_keys() {
+        let raw = "key=gsk_abcdefghijklmnopqrstuvwxyz1234 setup_token=secret999";
+        let cleaned = sanitize_diagnostics_text(raw, 200);
+        assert!(!cleaned.contains("gsk_abcdefghijklmnopqrstuvwxyz1234"));
+        assert!(!cleaned.contains("secret999"));
+    }
+
+    #[test]
+    fn build_diagnostics_github_issue_formats_clean_markdown_without_tenant_id() {
+        let bundle = serde_json::json!({
+            "report_id": "rep_deadbeef",
+            "created_at": "2026-12-30T22:00:00Z",
+            "tenant_id": "private_tenant_should_not_leak",
+            "app_version": "0.1.110",
+            "os": "windows",
+            "category": "chat",
+            "description": "Message got stuck on streaming\nSecond line details",
+            "current_view": "chat",
+            "client_errors": ["TypeError: boom"],
+            "server_logs": ["INFO ok", "WARN retry"]
+        });
+        let (title, body, labels) = build_diagnostics_github_issue(&bundle);
+        assert_eq!(title, "[chat] Message got stuck on streaming");
+        assert!(labels.contains(&"tester-report".to_string()));
+        assert!(labels.contains(&"area:chat".to_string()));
+        assert!(body.contains("rep_deadbeef"));
+        assert!(body.contains("Client Errors (1)"));
+        assert!(body.contains("Server Logs Tail (2 lines, sanitized)"));
+        assert!(!body.contains("private_tenant_should_not_leak"));
     }
 }

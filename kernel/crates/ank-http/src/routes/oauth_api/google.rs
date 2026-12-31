@@ -75,10 +75,16 @@ pub async fn save_google_config(
 
     if let Some(ref uri) = body.redirect_uri {
         let u = uri.trim();
-        if !u.is_empty() && !u.starts_with("http://") && !u.starts_with("https://") {
-            return Err(AegisHttpError::BadRequest(
-                "La Redirect URI debe comenzar con http:// o https://".into(),
-            ));
+        if !u.is_empty() {
+            let parsed = reqwest::Url::parse(u)
+                .map_err(|_| AegisHttpError::BadRequest("Redirect URI inválida".into()))?;
+            let host = parsed.host_str().unwrap_or("");
+            let is_loopback = matches!(host, "127.0.0.1" | "localhost" | "::1");
+            if parsed.scheme() != "https" && !(parsed.scheme() == "http" && is_loopback) {
+                return Err(AegisHttpError::BadRequest(
+                    "La Redirect URI debe usar https:// (o http:// solo en localhost)".into(),
+                ));
+            }
         }
     }
 

@@ -102,8 +102,9 @@ export const NightShiftCard: React.FC = () => {
         ? `24/7 · ${verifBranch}`
         : `${formatHour(config.start_hour_local, 1)}–${formatHour(config.end_hour_local, 7)}`;
     const repoSlug = data?.report?.github_repo || data?.github_repo || null;
-    const compareUrl = repoSlug
-        ? `https://github.com/${repoSlug}/compare/main...${verifBranch}?expand=1`
+    const isValidRepoSlug = Boolean(repoSlug && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoSlug));
+    const compareUrl = isValidRepoSlug && repoSlug
+        ? `https://github.com/${repoSlug}/compare/main...${encodeURIComponent(verifBranch)}?expand=1`
         : null;
     const queuedTasks = Array.isArray(data?.backlog)
         ? data.backlog.filter((t) => t.status === 'queued_for_night' || t.status === 'in_progress')

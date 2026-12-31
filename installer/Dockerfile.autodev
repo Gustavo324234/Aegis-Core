@@ -52,7 +52,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /usr/local/bin/ank-server /usr/local/bin/ank-server
 
-RUN mkdir -p /data /workspace/repo
+RUN groupadd -r autodev && useradd -r -m -g autodev -d /home/autodev -s /bin/bash autodev \
+    && mkdir -p /data /workspace/repo \
+    && chown -R autodev:autodev /data /workspace /home/autodev
 
 RUN cat <<'EOF' > /entrypoint-autodev.sh
 #!/usr/bin/env bash
@@ -62,13 +64,18 @@ REPO_PATH="${AEGIS_AUTODEV_REPO_PATH:-/workspace/repo}"
 REPO_URL="${AEGIS_AUTODEV_REPO_URL:-https://github.com/Gustavo324234/Aegis-Core.git}"
 AUTODEV_BRANCH="${AEGIS_AUTODEV_BRANCH:-aegis/autodev}"
 
+if [ "$AUTODEV_BRANCH" = "main" ] || [ "$AUTODEV_BRANCH" = "master" ]; then
+  echo "[autodev] Refusing to operate directly on protected branch '${AUTODEV_BRANCH}'." >&2
+  exit 1
+fi
+
 git config --global user.name "Aegis OS"
 git config --global user.email "aegisos@orioncrea.com"
 git config --global safe.directory "$REPO_PATH"
 
 # Configure a non-plaintext credential helper backed by GITHUB_TOKEN.
 if [ -n "${GITHUB_TOKEN:-}" ]; then
-  cat <<'HELPER' > /usr/local/bin/git-credential-env
+  cat <<'HELPER' > "${HOME}/.git-credential-env"
 #!/usr/bin/env bash
 if [ "$1" = "get" ]; then
   echo "protocol=https"
@@ -77,8 +84,8 @@ if [ "$1" = "get" ]; then
   echo "password=${GITHUB_TOKEN}"
 fi
 HELPER
-  chmod +x /usr/local/bin/git-credential-env
-  git config --global credential.helper /usr/local/bin/git-credential-env
+  chmod 700 "${HOME}/.git-credential-env"
+  git config --global credential.helper "${HOME}/.git-credential-env"
 fi
 
 if [ ! -d "${REPO_PATH}/.git" ]; then
@@ -102,7 +109,9 @@ fi
 echo "[autodev] Starting ank-server on branch '${AUTODEV_BRANCH}'..."
 exec /usr/local/bin/ank-server "$@"
 EOF
-RUN chmod +x /entrypoint-autodev.sh
+RUN chmod 755 /entrypoint-autodev.sh
+
+USER autodev
 
 EXPOSE 8000
 

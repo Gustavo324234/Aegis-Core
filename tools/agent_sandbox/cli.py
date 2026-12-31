@@ -102,7 +102,11 @@ def run_interactive(sandbox: AgentSandbox):
 
             if user_input.startswith("/view "):
                 fname = user_input.split(" ", 1)[1].strip()
-                target = (WORKSPACE_DIR / fname).resolve()
+                ws_root = WORKSPACE_DIR.resolve()
+                target = (ws_root / fname).resolve()
+                if not target.is_relative_to(ws_root):
+                    print("[Error] Ruta fuera del workspace no permitida.")
+                    continue
                 if target.exists() and target.is_file():
                     print(f"\n--- [Contenido de {fname}] ---")
                     print(target.read_text(encoding="utf-8"))

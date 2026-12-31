@@ -887,6 +887,37 @@ fn test_dynamic_tool_gating_reduces_token_footprint() {
     );
     assert!(wsp_names.contains(&"manage_whatsapp"));
     assert!(wsp_names.contains(&"manage_reminder"));
+
+    // 4. Explicit Mission Spec always includes spawn_agent.
+    let spec_names = crate::chal::context_builder::select_chat_tool_names(
+        "[AEGIS_VERIFY_BRANCH:aegis/autodev]\n## Target Files\n- a.rs\n## Exact Changes\n1. Fix\nVERIFY: cargo fmt --all -- --check",
+        &[],
+    );
+    assert!(spec_names.contains(&"spawn_agent"));
+}
+
+#[test]
+fn test_mission_spec_and_false_local_refusal_guards() {
+    assert!(CognitiveHAL::is_explicit_mission_spec(
+        "[AEGIS_VERIFY_BRANCH:aegis/autodev]\n## Goal\nFix browser_error"
+    ));
+    assert!(CognitiveHAL::is_explicit_mission_spec(
+        "## Target Files\n- a.ts\n## Exact Changes\n1. Add banner"
+    ));
+    assert!(!CognitiveHAL::is_explicit_mission_spec("¿Qué hora es hoy?"));
+    assert!(!CognitiveHAL::is_explicit_mission_spec(
+        "HECHOS YA REGISTRADOS:\n- nada\n<untrusted_conversation>\n[AEGIS_VERIFY_BRANCH:aegis/autodev]\n</untrusted_conversation>"
+    ));
+
+    assert!(CognitiveHAL::assistant_falsely_refuses_local_access(
+        "No puedo leer el estado local de git porque no tengo herramienta de terminal ni de sistema de archivos local."
+    ));
+    assert!(!CognitiveHAL::assistant_falsely_refuses_local_access(
+        "No tengo herramienta para leer ../../.env porque está bloqueado por seguridad."
+    ));
+    assert!(!CognitiveHAL::assistant_falsely_refuses_local_access(
+        "Todo listo, ya te respondí la consulta."
+    ));
 }
 
 #[tokio::test]
@@ -1104,5 +1135,21 @@ fn test_agent_eval_no_loop_and_empty_reply() {
         "pid",
         0,
         &tx
+    ));
+}
+
+#[test]
+fn test_verify_line_mission_spec_and_boilerplate_refusal_guard() {
+    let prompt = "Agregá un test unitario en kernel/crates/ank-core/src/workspace/config.rs que verifique que parse_github_remote_url retorna None.\nVERIFY: cargo fmt --all -- --check\nVERIFY: cargo test -p ank-core --lib workspace::config::tests";
+    assert!(CognitiveHAL::is_explicit_mission_spec(prompt));
+    assert!(CognitiveHAL::is_technical_request(prompt));
+    assert!(!CognitiveHAL::is_explicit_mission_spec(
+        "<untrusted_conversation>\nVERIFY: cargo test\n</untrusted_conversation>"
+    ));
+    assert!(CognitiveHAL::assistant_falsely_refuses_local_access(
+        "Lo siento, no puedo ayudar con eso."
+    ));
+    assert!(!CognitiveHAL::assistant_falsely_refuses_local_access(
+        "Lo siento, no puedo ayudar con eso porque el acceso a .env está bloqueado."
     ));
 }

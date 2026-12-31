@@ -105,6 +105,12 @@ async fn handle_browser_stream(mut socket: WebSocket, tenant_id: String, state: 
                         state.browser.set_control_mode(&tenant_id, ControlMode::Agent).await;
                     }
                     BrowserWsCommand::Navigate { url } => {
+                        if let Err(e) =
+                            ank_core::browser::guards::validate_agent_navigation_url(&url, &[])
+                        {
+                            let _ = socket.send(Message::Text(json!({ "event": "browser_error", "data": e }).to_string())).await;
+                            continue;
+                        }
                         let res = state.browser.open_and_inspect(&tenant_id, &url, None, true).await;
                         if let Err(e) = res {
                             let _ = socket.send(Message::Text(json!({ "event": "browser_error", "data": e.to_string() }).to_string())).await;
@@ -112,6 +118,14 @@ async fn handle_browser_stream(mut socket: WebSocket, tenant_id: String, state: 
                         state.browser.start_screencast_if_needed(&tenant_id).await;
                     }
                     BrowserWsCommand::NewTab { url } => {
+                        if let Some(ref u) = url {
+                            if let Err(e) =
+                                ank_core::browser::guards::validate_agent_navigation_url(u, &[])
+                            {
+                                let _ = socket.send(Message::Text(json!({ "event": "browser_error", "data": e }).to_string())).await;
+                                continue;
+                            }
+                        }
                         let _ = state.browser.new_tab(&tenant_id, url.as_deref()).await;
                         state.browser.start_screencast_if_needed(&tenant_id).await;
                     }

@@ -57,11 +57,13 @@ async fn handle_siren(
     while let Some(msg_res) = socket.next().await {
         match msg_res {
             Ok(Message::Binary(data)) => {
-                audio_buffer.extend_from_slice(&data);
-                if audio_buffer.len() > 10 * 1024 * 1024 {
+                const MAX_AUDIO_BUFFER_BYTES: usize = 10 * 1024 * 1024;
+                if audio_buffer.len().saturating_add(data.len()) > MAX_AUDIO_BUFFER_BYTES {
                     warn!("Siren: Audio buffer exceeded safety cap, clearing.");
                     audio_buffer.clear();
+                    continue;
                 }
+                audio_buffer.extend_from_slice(&data);
             }
             Ok(Message::Text(t)) => {
                 if t.contains("VAD_END_SIGNAL") {

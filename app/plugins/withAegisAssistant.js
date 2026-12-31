@@ -412,11 +412,27 @@ class AegisAssistantModule(private val reactCtx: ReactApplicationContext) :
     }
     thread(start = true) {
       try {
+        val expectedClean = expectedSha256?.trim()?.lowercase() ?: ""
+        if (!Regex("^[0-9a-f]{64}$").matches(expectedClean)) {
+          promise.reject("ERR_MISSING_CHECKSUM", "Missing or invalid SHA-256 checksum; aborting APK install.")
+          return@thread
+        }
+        val allowedHosts = setOf(
+          "github.com",
+          "objects.githubusercontent.com",
+          "release-assets.githubusercontent.com"
+        )
         var currentUrl = apkUrl
         var conn: HttpURLConnection? = null
         for (hop in 0..5) {
-          val candidate = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = true
+          val parsedUrl = URL(currentUrl)
+          if (!parsedUrl.protocol.equals("https", ignoreCase = true) ||
+              !allowedHosts.contains(parsedUrl.host.lowercase())) {
+            promise.reject("ERR_UNTRUSTED_HOST", "Blocked APK download from untrusted URL.")
+            return@thread
+          }
+          val candidate = (parsedUrl.openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             connectTimeout = 15000
             readTimeout = 60000
             requestMethod = "GET"
@@ -429,7 +445,7 @@ class AegisAssistantModule(private val reactCtx: ReactApplicationContext) :
               promise.reject("ERR_REDIRECT", "Redirect without Location header")
               return@thread
             }
-            currentUrl = loc
+            currentUrl = URL(parsedUrl, loc).toString()
             continue
           }
           conn = candidate
@@ -465,8 +481,7 @@ class AegisAssistantModule(private val reactCtx: ReactApplicationContext) :
         activeConn.disconnect()
 
         val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-        val expectedClean = expectedSha256?.trim()?.lowercase() ?: ""
-        if (expectedClean.isNotEmpty() && actualSha != expectedClean) {
+        if (actualSha != expectedClean) {
           apkFile.delete()
           promise.reject(
             "ERR_CHECKSUM_MISMATCH",

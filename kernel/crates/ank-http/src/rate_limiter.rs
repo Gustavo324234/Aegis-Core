@@ -44,6 +44,9 @@ fn parse_rate_limit_env(s: &str) -> Option<(u32, u64)> {
     }
     let max_attempts: u32 = parts[0].parse().ok()?;
     let window_secs: u64 = parts[1].parse().ok()?;
+    if max_attempts == 0 || window_secs == 0 {
+        return None;
+    }
     Some((max_attempts, window_secs))
 }
 
@@ -95,7 +98,7 @@ impl AuthRateLimiter {
             e.attempts = 1;
             e.window_start = now;
             return RateLimitOutcome::Allowed {
-                remaining: self.config.max_attempts - 1,
+                remaining: self.config.max_attempts.saturating_sub(1),
                 reset_in_secs: self.config.window_secs,
             };
         }
@@ -109,7 +112,7 @@ impl AuthRateLimiter {
             return RateLimitOutcome::Blocked { retry_after_secs };
         }
 
-        let remaining = self.config.max_attempts - e.attempts;
+        let remaining = self.config.max_attempts.saturating_sub(e.attempts);
         let elapsed = now.duration_since(e.window_start);
         let reset_in_secs = window.saturating_sub(elapsed).as_secs();
         RateLimitOutcome::Allowed {

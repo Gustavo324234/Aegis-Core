@@ -69,10 +69,11 @@ impl AegisSupervisor {
                 cmd.env("AEGIS_ROOT_KEY", rk);
             }
             (_, true) => {
+                let ephemeral_key = format!("dev-{}", uuid::Uuid::new_v4().simple());
                 warn!(
-                    "AEGIS_ROOT_KEY not set in dev mode — injecting ephemeral 'development_key'."
+                    "AEGIS_ROOT_KEY not set in dev mode — injecting random ephemeral key (non-persistent)."
                 );
-                cmd.env("AEGIS_ROOT_KEY", "development_key");
+                cmd.env("AEGIS_ROOT_KEY", ephemeral_key);
             }
             _ => {
                 // Production mode without parent env var: let ank-server resolve AEGIS_ROOT_KEY

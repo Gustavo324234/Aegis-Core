@@ -422,15 +422,51 @@ pub async fn run_command(
         });
     }
 
+    const SAFE_HOST_ENV_KEYS: &[&str] = &[
+        "PATH",
+        "HOME",
+        "USER",
+        "USERPROFILE",
+        "SYSTEMROOT",
+        "WINDIR",
+        "TEMP",
+        "TMP",
+        "PATHEXT",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "LANG",
+        "LC_ALL",
+        "TERM",
+        "NO_COLOR",
+        "COMSPEC",
+    ];
+    const BLOCKED_ENV_KEYS: &[&str] = &[
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "DYLD_INSERT_LIBRARIES",
+        "NODE_OPTIONS",
+        "PYTHONPATH",
+        "RUBYOPT",
+        "PERL5OPT",
+    ];
+
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(&argv[1..])
+        .env_clear()
         .current_dir(&cwd_canonical)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    for key in SAFE_HOST_ENV_KEYS {
+        if let Some(val) = std::env::var_os(key) {
+            cmd.env(key, val);
+        }
+    }
     for (key, value) in envs {
-        cmd.env(key, value);
+        if !BLOCKED_ENV_KEYS.iter().any(|b| key.eq_ignore_ascii_case(b)) {
+            cmd.env(key, value);
+        }
     }
 
     let child = cmd.spawn().map_err(|e| CommandError::SpawnFailed {

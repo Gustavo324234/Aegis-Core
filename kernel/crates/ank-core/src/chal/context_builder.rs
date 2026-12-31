@@ -272,6 +272,10 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         "abrí pr",
         "abri pr",
         "test unitario",
+        "aegis_verify_branch",
+        "target files",
+        "exact changes",
+        "verify:",
     ];
     if CognitiveHAL::is_technical_request(prompt)
         || CognitiveHAL::has_technical_context(prompt, history)

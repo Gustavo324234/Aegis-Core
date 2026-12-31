@@ -166,24 +166,42 @@ impl CognitiveRouter {
 
     /// Router v3 Phase 5 (`CORE-519`): secrets-free snapshot combining per-key
     /// health/tiers, detected local CLI harnesses, and live router telemetry.
-    pub async fn inspector_snapshot(&self, tenant_id: &str) -> RouterInspectorSnapshot {
+    pub async fn inspector_snapshot(
+        &self,
+        tenant_id: &str,
+        is_master: bool,
+    ) -> RouterInspectorSnapshot {
         let health_snap = self.health.snapshot().await;
-        let mut raw_keys = self.key_pool.list_global_keys().await;
-        raw_keys.extend(self.key_pool.list_tenant_keys(tenant_id).await);
+        let global_keys = self.key_pool.list_global_keys().await;
+        let tenant_keys = self.key_pool.list_tenant_keys(tenant_id).await;
 
-        let keys = raw_keys
+        let mut keys: Vec<KeyInspectorEntry> = global_keys
             .into_iter()
             .map(|k| KeyInspectorEntry {
                 healthy: k.is_available() && health_snap.is_key_model_healthy(&k.key_id, ""),
                 detected_tier: health_snap.account_tier(&k.key_id),
                 in_flight: health_snap.in_flight(&k.key_id),
+                label: if is_master {
+                    k.label
+                } else {
+                    k.label.map(|_| "shared".to_string())
+                },
                 key_id: k.key_id,
                 provider: k.provider,
-                label: k.label,
                 is_active: k.is_active,
                 is_free_tier: k.is_free_tier,
             })
             .collect();
+        keys.extend(tenant_keys.into_iter().map(|k| KeyInspectorEntry {
+            healthy: k.is_available() && health_snap.is_key_model_healthy(&k.key_id, ""),
+            detected_tier: health_snap.account_tier(&k.key_id),
+            in_flight: health_snap.in_flight(&k.key_id),
+            key_id: k.key_id,
+            provider: k.provider,
+            label: k.label,
+            is_active: k.is_active,
+            is_free_tier: k.is_free_tier,
+        }));
 
         RouterInspectorSnapshot {
             keys,

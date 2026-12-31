@@ -127,6 +127,49 @@ pub(super) fn configured_pool_capacity() -> usize {
         .unwrap_or(DEFAULT_TENANT_DB_POOL_SIZE)
 }
 
+/// Validates a tenant identifier before using it in any filesystem path.
+/// Allows only ASCII `[a-zA-Z0-9_-]`, length 1..=64, and rejects Windows reserved names.
+pub fn validate_tenant_id(tenant_id: &str) -> anyhow::Result<()> {
+    if tenant_id.is_empty() || tenant_id.len() > 64 {
+        anyhow::bail!("Invalid tenant_id length");
+    }
+    if !tenant_id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        anyhow::bail!("Invalid characters in tenant_id");
+    }
+    let upper = tenant_id.to_ascii_uppercase();
+    if matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    ) {
+        anyhow::bail!("Reserved tenant_id");
+    }
+    Ok(())
+}
+
 pub(super) fn tenant_db_path(tenant_id: &str) -> String {
     let base_dir = std::env::var("AEGIS_DATA_DIR").unwrap_or_else(|_| ".".to_string());
     format!("{}/users/{}/memory.db", base_dir, tenant_id)

@@ -237,7 +237,10 @@ pub(crate) async fn run_server_with_shutdown(
             let _ = ank_core::enclave::write_secret_file(&setup_url_file, setup_url.as_bytes());
             info!("╔══════════════════════════════════════════════════════════════╗");
             info!("║               AEGIS OS — FIRST TIME SETUP                    ║");
-            info!("║  URL: {} ║", setup_url);
+            info!(
+                "║  Setup token written to protected file: {} ║",
+                setup_url_file.display()
+            );
             info!("╚══════════════════════════════════════════════════════════════╝");
         } else {
             let _ = std::fs::remove_file(&setup_url_file);
@@ -865,7 +868,7 @@ pub(crate) async fn run_server_with_shutdown(
     })
     .start_with_shutdown(shutdown_tx.subscribe());
 
-    // Self-healing PR CI poller: watches open managed PRs every 60s and dispatches
+    // Self-healing PR CI poller: watches open managed PRs every 30s and dispatches
     // repair missions to ProjectSupervisor when GitHub Actions checks fail.
     {
         let pr_live_sessions = Arc::clone(&live_sessions);
@@ -875,7 +878,7 @@ pub(crate) async fn run_server_with_shutdown(
         tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
                     _ = pr_shutdown.changed() => {
                         if *pr_shutdown.borrow() {
                             break;
@@ -902,11 +905,26 @@ pub(crate) async fn run_server_with_shutdown(
                         (*pr_ws_events).clone(),
                     )
                     .with_orchestrator(Arc::clone(&pr_orch));
-                    if let Ok(prs) = manager.list_active(&tenant_id, &session_key) {
-                        for pr in prs {
-                            let _ = manager
-                                .evaluate_pr_public(&tenant_id, &session_key, &pr)
-                                .await;
+                    match manager.list_active(&tenant_id, &session_key) {
+                        Ok(prs) => {
+                            for pr in prs {
+                                if let Err(e) = manager
+                                    .evaluate_pr_public(&tenant_id, &session_key, &pr)
+                                    .await
+                                {
+                                    tracing::warn!(
+                                        tenant = %tenant_id,
+                                        pr = pr.pr_number,
+                                        "PR CI evaluation error: {e}"
+                                    );
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                tenant = %tenant_id,
+                                "PR poller failed to list active PRs: {e}"
+                            );
                         }
                     }
                 }

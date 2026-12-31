@@ -761,25 +761,14 @@ impl InferenceDriver for CliHarnessDriver {
         let executable = resolve_binary_path(&self.spec.binary)
             .unwrap_or_else(|| PathBuf::from(&self.spec.binary));
         #[cfg(windows)]
-        let prompt = {
-            let is_batch = executable
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
-                .unwrap_or(false);
-            if is_batch {
-                raw_prompt
-                    .replace("\r\n", " ")
-                    .replace(['\n', '\r'], " ")
-                    .chars()
-                    .take(6000)
-                    .collect()
-            } else {
-                raw_prompt
-            }
-        };
+        let is_batch = executable
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+            .unwrap_or(false);
         #[cfg(not(windows))]
-        let prompt = raw_prompt;
+        let is_batch = false;
+
         let mut cmd = Command::new(&executable);
         if let Some(ref dir) = self.working_dir {
             if dir.is_dir() {
@@ -794,10 +783,16 @@ impl InferenceDriver for CliHarnessDriver {
             }
         }
         cmd.env("GEMINI_CLI_TRUST_WORKSPACE", "true");
-        cmd.args(self.spec.effective_args())
-            .arg(prompt)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
+        cmd.args(self.spec.effective_args());
+        if is_batch {
+            // SECURITY (CORE-522): Never pass untrusted prompt text as a CLI argument
+            // to Windows `.cmd`/`.bat` wrappers because `cmd.exe` reinterprets shell
+            // metacharacters (`&`, `|`, `%VAR%`, `^`, `<`, `>`). Stream via stdin instead.
+            cmd.stdin(Stdio::piped());
+        } else {
+            cmd.arg(&raw_prompt).stdin(Stdio::null());
+        }
+        cmd.stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
 
@@ -807,6 +802,13 @@ impl InferenceDriver for CliHarnessDriver {
                 self.spec.binary, e
             ))
         })?;
+        if is_batch {
+            if let Some(mut stdin) = child.stdin.take() {
+                use tokio::io::AsyncWriteExt as _;
+                let _ = stdin.write_all(raw_prompt.as_bytes()).await;
+                let _ = stdin.shutdown().await;
+            }
+        }
         let tree_guard = ChildProcessTreeGuard {
             pid: child.id(),
             completed: false,

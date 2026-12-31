@@ -156,9 +156,13 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
 
             if (res.ok) {
                 const data = (await res.json().catch(() => ({}))) as { session_token?: string };
+                if (!data.session_token) {
+                    setError(t('pqs_err_generic'));
+                    return;
+                }
                 setSuccess(true);
                 // Iniciar sesión y marcar motor configurado
-                setAuth(cleanUsername, data.session_token || passphrase, { isOwner: true });
+                setAuth(cleanUsername, data.session_token, { isOwner: true });
                 setEngineConfigured(true);
                 await fetchSystemState();
             } else {

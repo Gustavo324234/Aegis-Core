@@ -136,7 +136,27 @@ impl StdioTransport {
                 cmd.env(key, val);
             }
         }
-        cmd.envs(envs);
+        const BLOCKED_ENV_KEYS: &[&str] = &[
+            "PATH",
+            "COMSPEC",
+            "LD_PRELOAD",
+            "LD_LIBRARY_PATH",
+            "DYLD_INSERT_LIBRARIES",
+            "NODE_OPTIONS",
+            "PYTHONPATH",
+            "RUBYOPT",
+            "PERL5OPT",
+        ];
+        for (key, val) in envs {
+            if BLOCKED_ENV_KEYS.iter().any(|b| key.eq_ignore_ascii_case(b)) {
+                tracing::warn!(
+                    key = %key,
+                    "ANK-MCP: Ignoring disallowed env override in StdioTransport"
+                );
+                continue;
+            }
+            cmd.env(key, val);
+        }
 
         let mut child = cmd
             .spawn()

@@ -854,13 +854,22 @@ async fn router_v3_inspector(
     auth: CitadelAuthenticated,
 ) -> Result<Json<ank_core::router::RouterInspectorSnapshot>, AegisHttpError> {
     let router = state.router.read().await;
-    Ok(Json(router.inspector_snapshot(&auth.tenant_id).await))
+    Ok(Json(
+        router
+            .inspector_snapshot(&auth.tenant_id, auth.is_master)
+            .await,
+    ))
 }
 
 async fn install_cli_harness_route(
     Path(id): Path<String>,
-    _auth: CitadelAuthenticated,
+    auth: CitadelAuthenticated,
 ) -> Result<Json<ank_core::chal::drivers::cli_harness::CliHarnessInstallResult>, AegisHttpError> {
+    if !auth.is_master {
+        return Err(AegisHttpError::Citadel(
+            crate::citadel::CitadelError::Unauthorized,
+        ));
+    }
     let result = ank_core::chal::drivers::cli_harness::install_cli_harness(&id)
         .await
         .map_err(|msg| {
@@ -886,8 +895,13 @@ pub struct ToggleHarnessResponse {
 
 async fn login_cli_harness_route(
     Path(id): Path<String>,
-    _auth: CitadelAuthenticated,
+    auth: CitadelAuthenticated,
 ) -> Result<Json<ank_core::chal::drivers::cli_harness::CliHarnessLoginResult>, AegisHttpError> {
+    if !auth.is_master {
+        return Err(AegisHttpError::Citadel(
+            crate::citadel::CitadelError::Unauthorized,
+        ));
+    }
     let result = ank_core::chal::drivers::cli_harness::start_cli_harness_login(&id)
         .await
         .map_err(|msg| {
@@ -902,9 +916,14 @@ async fn login_cli_harness_route(
 
 async fn toggle_cli_harness_route(
     Path(id): Path<String>,
-    _auth: CitadelAuthenticated,
+    auth: CitadelAuthenticated,
     Json(req): Json<ToggleHarnessRequest>,
 ) -> Result<Json<ToggleHarnessResponse>, AegisHttpError> {
+    if !auth.is_master {
+        return Err(AegisHttpError::Citadel(
+            crate::citadel::CitadelError::Unauthorized,
+        ));
+    }
     let enabled = ank_core::chal::drivers::cli_harness::set_harness_enabled(&id, req.enabled)
         .map_err(AegisHttpError::BadRequest)?;
     Ok(Json(ToggleHarnessResponse { id, enabled }))

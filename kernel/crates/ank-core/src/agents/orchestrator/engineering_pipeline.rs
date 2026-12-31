@@ -16,7 +16,7 @@ use tracing::{info, warn};
 
 const MAX_PIPELINE_ATTEMPTS: u32 = 3;
 const CLI_CODE_TIMEOUT_SECS: u64 = 600;
-const VERIFY_CMD_TIMEOUT_SECS: u64 = 420;
+const VERIFY_CMD_TIMEOUT_SECS: u64 = 600;
 const MAX_DIFF_CHARS: usize = 16_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,6 +68,7 @@ pub struct PipelineRequest {
     pub workspace_settings: Option<WorkspaceSettings>,
     pub target_branch_override: Option<String>,
     pub push_verification_branch_only: bool,
+    pub ci_fix_pr: Option<(u64, String)>,
     pub night_unapproved_discovery: bool,
 }
 
@@ -233,7 +234,7 @@ pub(super) async fn run_engineering_pipeline(
 
     let wt_notice = match _worktree_guard.as_ref() {
         Some(wt) => format!(
-            "\n\n[ISOLATED WORKTREE]\nYou are running inside an isolated Git worktree at `{}` on branch `{}`. Edit files ONLY inside this directory. Do NOT `cd` to another checkout and do NOT switch to `main`/`master`.",
+            "\n\n[ISOLATED WORKTREE]\nYou are running inside an isolated Git worktree at `{}` on branch `{}`. Edit files ONLY inside this directory. Do NOT `cd` to another checkout and do NOT switch to `main`/`master`. NEVER pass `--target-dir` or override `CARGO_TARGET_DIR` to create a new `target-*` directory; always use the preconfigured shared `CARGO_TARGET_DIR`.",
             wt.path().display(),
             wt.branch()
         ),
@@ -256,6 +257,7 @@ pub(super) async fn run_engineering_pipeline(
     let mut review_approved = false;
     let mut pending_lessons: Vec<String> = Vec::new();
     let mut attempts_run = 0u32;
+    let mut last_verify_cmds: Vec<String> = Vec::new();
 
     let slice = plan.slices.first().cloned().unwrap_or_else(|| WorkSlice {
         id: "main".to_string(),
@@ -491,8 +493,16 @@ pub(super) async fn run_engineering_pipeline(
         )
         .await;
 
-        let verify_cmds =
-            resolve_verification_commands(&effective_dir, &plan.verification_commands).await;
+        let mut planned_cmds = extract_explicit_verify_commands(&req.task_description);
+        if planned_cmds.is_empty() {
+            for cmd in &plan.verification_commands {
+                if !planned_cmds.iter().any(|c| c == cmd) {
+                    planned_cmds.push(cmd.clone());
+                }
+            }
+        }
+        let verify_cmds = resolve_verification_commands(&effective_dir, &planned_cmds).await;
+        last_verify_cmds = verify_cmds.clone();
         let verify_result =
             run_verification_commands(&effective_dir, &req.workspace_dir, &verify_cmds).await;
         verification_passed = verify_result.is_ok();
@@ -571,112 +581,212 @@ pub(super) async fn run_engineering_pipeline(
         }
     }
 
-    // ── Stage 4: Commit, Push, PR & Safe Auto-Merge ──────────────────────────
+    // ── Stage 4: Commit, Push, PR & CI-Gated Auto-Merge ──────────────────────
     let mut pr_url: Option<String> = None;
     let mut final_summary = last_worker_output.clone();
 
-    let should_publish = super::runner::task_requests_pr(&req.task_description)
-        || req.target_branch_override.is_some()
-        || req.night_unapproved_discovery;
+    if verification_passed && review_approved {
+        if let Some((pr_number, ref pr_branch)) = req.ci_fix_pr {
+            emit_mission_progress(
+                hal,
+                req.agent_id,
+                &req.project_id,
+                "publishing",
+                &short_title,
+                &format!("Pusheando fix de CI al PR #{pr_number} (rama `{pr_branch}`)..."),
+                Some(last_engine.clone()),
+                attempts_run,
+                MAX_PIPELINE_ATTEMPTS,
+                None,
+            )
+            .await;
 
-    if verification_passed && review_approved && req.push_verification_branch_only {
-        emit_mission_progress(
-            hal,
-            req.agent_id,
-            &req.project_id,
-            "publishing",
-            &short_title,
-            &format!("Subiendo cambios verificados a la rama `{branch_name}`..."),
-            Some(last_engine.clone()),
-            attempts_run,
-            MAX_PIPELINE_ATTEMPTS,
-            None,
-        )
-        .await;
+            let already_merged = if let Some(ref settings) = req.workspace_settings {
+                if let Ok(bridge) = crate::git::bridge::GitHubBridge::new(settings) {
+                    bridge.is_pr_merged(pr_number).await.unwrap_or(false)
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if already_merged {
+                final_summary.push_str(&format!(
+                    "\n\n---\nℹ️ El PR #{pr_number} ya fue mergeado en `main`; se omitió el push."
+                ));
+            } else {
+                let dirty =
+                    super::runner::run_git_stdout(&effective_dir, &["status", "--porcelain"])
+                        .await
+                        .is_some_and(|s| !s.trim().is_empty());
+                if dirty {
+                    let msg = format!("fix(ci): resolve failing checks on PR #{pr_number}");
+                    let _ =
+                        crate::git::bridge::GitHubBridge::commit_local(&effective_dir, &[], &msg)
+                            .await;
+                }
+                let pushed_ok = if let Some(ref settings) = req.workspace_settings {
+                    if let Ok(bridge) = crate::git::bridge::GitHubBridge::new(settings) {
+                        bridge.push(pr_branch).await.is_ok()
+                    } else {
+                        crate::git::bridge::GitHubBridge::push_local_origin(
+                            &effective_dir,
+                            pr_branch,
+                        )
+                        .await
+                        .is_ok()
+                    }
+                } else {
+                    crate::git::bridge::GitHubBridge::push_local_origin(&effective_dir, pr_branch)
+                        .await
+                        .is_ok()
+                };
 
-        let dirty = super::runner::run_git_stdout(&effective_dir, &["status", "--porcelain"])
-            .await
-            .is_some_and(|s| !s.trim().is_empty());
-        if dirty {
-            let msg = format!(
-                "feat(autodev): {}",
-                plan.pr_title.trim_start_matches("feat:").trim()
-            );
-            let _ = crate::git::bridge::GitHubBridge::commit_local(&effective_dir, &[], &msg).await;
-        }
-        let pushed_ok = if let Some(ref settings) = req.workspace_settings {
-            if let Ok(bridge) = crate::git::bridge::GitHubBridge::new(settings) {
-                bridge.push(&branch_name).await.is_ok()
+                if let Some(ref settings) = req.workspace_settings {
+                    if !req.tenant_id.is_empty() {
+                        if let Some(sk) = req
+                            .session_key
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|k| !k.is_empty())
+                        {
+                            if let Ok(bridge) = crate::git::bridge::GitHubBridge::new(settings) {
+                                let (ws_tx, _) = tokio::sync::broadcast::channel(4);
+                                let mgr =
+                                    crate::pr_manager::PrManager::new(Arc::new(bridge), ws_tx);
+                                let _ = mgr.update_status(
+                                    &req.tenant_id,
+                                    sk,
+                                    pr_number,
+                                    &crate::pr_manager::PrStatus::CiRunning,
+                                );
+                            }
+                        }
+                    }
+                }
+
+                if pushed_ok {
+                    final_summary.push_str(&format!(
+                        "\n\n---\n✅ **Fix de CI pusheado al PR #{pr_number}** (rama `{pr_branch}`). Re-evaluando checks automáticamente."
+                    ));
+                } else {
+                    final_summary.push_str(&format!(
+                        "\n\n---\n⚠️ Fix verificado localmente para PR #{pr_number}, pero falló el push a `{pr_branch}`."
+                    ));
+                }
+            }
+        } else if req.push_verification_branch_only {
+            emit_mission_progress(
+                hal,
+                req.agent_id,
+                &req.project_id,
+                "publishing",
+                &short_title,
+                &format!("Subiendo cambios verificados a la rama `{branch_name}`..."),
+                Some(last_engine.clone()),
+                attempts_run,
+                MAX_PIPELINE_ATTEMPTS,
+                None,
+            )
+            .await;
+
+            let dirty = super::runner::run_git_stdout(&effective_dir, &["status", "--porcelain"])
+                .await
+                .is_some_and(|s| !s.trim().is_empty());
+            if dirty {
+                let msg = format!(
+                    "feat(autodev): {}",
+                    plan.pr_title.trim_start_matches("feat:").trim()
+                );
+                let _ =
+                    crate::git::bridge::GitHubBridge::commit_local(&effective_dir, &[], &msg).await;
+            }
+            let pushed_ok = if let Some(ref settings) = req.workspace_settings {
+                if let Ok(bridge) = crate::git::bridge::GitHubBridge::new(settings) {
+                    bridge.push(&branch_name).await.is_ok()
+                } else {
+                    crate::git::bridge::GitHubBridge::push_local_origin(
+                        &effective_dir,
+                        &branch_name,
+                    )
+                    .await
+                    .is_ok()
+                }
             } else {
                 crate::git::bridge::GitHubBridge::push_local_origin(&effective_dir, &branch_name)
                     .await
                     .is_ok()
+            };
+
+            let repo_slug = req
+                .workspace_settings
+                .as_ref()
+                .and_then(|s| s.github_repo.clone())
+                .or_else(|| {
+                    crate::workspace::config::detect_github_repo_from_git_config(&req.workspace_dir)
+                });
+            if let Some(repo) = repo_slug {
+                let url =
+                    format!("https://github.com/{repo}/compare/main...{branch_name}?expand=1");
+                if pushed_ok {
+                    final_summary.push_str(&format!(
+                        "\n\n---\n✅ **Subido a rama de verificación `{branch_name}`** (sin tocar `main`).\nRevisar y aprobar cambios: {url}"
+                    ));
+                } else {
+                    final_summary.push_str(&format!(
+                        "\n\n---\n⚠️ Cambios verificados localmente en `{branch_name}`, pero no se pudo pushear a `origin`. Revisá credenciales Git/GitHub."
+                    ));
+                }
+                pr_url = Some(url);
+            } else if pushed_ok {
+                final_summary.push_str(&format!(
+                    "\n\n---\n✅ **Subido a rama de verificación `{branch_name}`** (sin tocar `main`)."
+                ));
             }
         } else {
-            crate::git::bridge::GitHubBridge::push_local_origin(&effective_dir, &branch_name)
-                .await
-                .is_ok()
-        };
-
-        let repo_slug = req
-            .workspace_settings
-            .as_ref()
-            .and_then(|s| s.github_repo.clone())
-            .or_else(|| {
-                crate::workspace::config::detect_github_repo_from_git_config(&req.workspace_dir)
-            });
-        if let Some(repo) = repo_slug {
-            let url = format!("https://github.com/{repo}/compare/main...{branch_name}?expand=1");
-            if pushed_ok {
-                final_summary.push_str(&format!(
-                    "\n\n---\n✅ **Subido a rama de verificación `{branch_name}`** (sin tocar `main`).\nRevisar y aprobar cambios: {url}"
-                ));
-            } else {
-                final_summary.push_str(&format!(
-                    "\n\n---\n⚠️ Cambios verificados localmente en `{branch_name}`, pero no se pudo pushear a `origin`. Revisá credenciales Git/GitHub."
-                ));
-            }
-            pr_url = Some(url);
-        } else if pushed_ok {
-            final_summary.push_str(&format!(
-                "\n\n---\n✅ **Subido a rama de verificación `{branch_name}`** (sin tocar `main`)."
-            ));
-        }
-    } else if verification_passed && should_publish {
-        emit_mission_progress(
-            hal,
-            req.agent_id,
-            &req.project_id,
-            "publishing",
-            &short_title,
-            "Publicando cambios en GitHub y gestionando Pull Request...",
-            Some(last_engine.clone()),
-            attempts_run,
-            MAX_PIPELINE_ATTEMPTS,
-            None,
-        )
-        .await;
-
-        if let Some(ref settings) = req.workspace_settings {
-            let allow_auto_merge = !req.night_unapproved_discovery
-                && (settings.pr_merge_mode == MergeMode::Automatic
-                    || super::runner::task_requests_merge(&req.task_description));
-
-            let (note, url_opt) = super::runner::publish_worktree_changes_as_pr(
-                settings,
-                &effective_dir,
-                &req.task_description,
-                &last_worker_output,
-                allow_auto_merge,
-                &req.tenant_id,
-                req.session_key.as_deref(),
+            emit_mission_progress(
+                hal,
+                req.agent_id,
+                &req.project_id,
+                "publishing",
+                &short_title,
+                "Publicando cambios en GitHub y creando Pull Request...",
+                Some(last_engine.clone()),
+                attempts_run,
+                MAX_PIPELINE_ATTEMPTS,
+                None,
             )
             .await;
 
-            if let Some(msg) = note {
-                final_summary.push_str(&msg);
+            if let Some(ref settings) = req.workspace_settings {
+                let allow_auto_merge = !req.night_unapproved_discovery
+                    && !super::runner::task_forbids_merge(&req.task_description)
+                    && (settings.pr_merge_mode == MergeMode::Automatic
+                        || super::runner::task_requests_merge(&req.task_description));
+                let meta = super::runner::PrPublishMetadata {
+                    pr_title: (!plan.pr_title.trim().is_empty()).then(|| plan.pr_title.clone()),
+                    plan_summary: (!plan.summary.trim().is_empty()).then(|| plan.summary.clone()),
+                    verify_commands: last_verify_cmds.clone(),
+                    review_approved,
+                };
+
+                let (note, url_opt) = super::runner::publish_worktree_changes_as_pr(
+                    settings,
+                    &effective_dir,
+                    &req.task_description,
+                    &last_worker_output,
+                    &meta,
+                    allow_auto_merge,
+                    &req.tenant_id,
+                    req.session_key.as_deref(),
+                )
+                .await;
+
+                if let Some(msg) = note {
+                    final_summary.push_str(&msg);
+                }
+                pr_url = url_opt;
             }
-            pr_url = url_opt;
         }
     } else if !verification_passed {
         final_summary.push_str(&format!(
@@ -721,6 +831,25 @@ pub(super) async fn run_engineering_pipeline(
     )
     .await;
 
+    let commit_sha =
+        super::runner::run_git_stdout(&effective_dir, &["rev-parse", "--short", "HEAD"])
+            .await
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "unknown".to_string());
+    let changed_summary =
+        super::runner::run_git_stdout(&effective_dir, &["diff", "--stat", "main...HEAD"])
+            .await
+            .filter(|s| !s.trim().is_empty())
+            .or(super::runner::run_git_stdout(&effective_dir, &["status", "--short"]).await)
+            .map(|s| s.lines().take(10).collect::<Vec<_>>().join("\n"))
+            .unwrap_or_default();
+    let audit_block = format!(
+        "\n\n---\n### Aegis Pipeline Audit\n- **branch:** `{branch_name}`\n- **commit:** `{commit_sha}`\n- **verification_passed:** `{verification_passed}`\n- **review_approved:** `{review_approved}`\n- **files_changed:**\n```text\n{}\n```",
+        changed_summary.trim()
+    );
+    final_summary.push_str(&audit_block);
+
     Some(PipelineOutcome {
         summary: final_summary,
         engine_used: last_engine,
@@ -739,6 +868,16 @@ async fn build_engineering_plan(
             .ok()
             .map(|s| s.lines().take(120).collect::<Vec<_>>().join("\n"))
             .unwrap_or_default();
+    let agents_excerpt = tokio::fs::read_to_string(req.workspace_dir.join("AGENTS.md"))
+        .await
+        .ok()
+        .map(|s| s.lines().take(80).collect::<Vec<_>>().join("\n"))
+        .unwrap_or_default();
+    let wiring_excerpt = tokio::fs::read_to_string(req.workspace_dir.join("docs/WIRING_MAP.md"))
+        .await
+        .ok()
+        .map(|s| s.lines().take(80).collect::<Vec<_>>().join("\n"))
+        .unwrap_or_default();
     let git_log =
         super::runner::run_git_stdout(&req.workspace_dir, &["log", "-n", "5", "--oneline"])
             .await
@@ -772,11 +911,14 @@ async fn build_engineering_plan(
          {{\"summary\":\"...\",\"slices\":[{{\"id\":\"main\",\"goal\":\"...\",\"owned_files\":[],\"instructions\":\"...\"}}],\"verification_commands\":[],\"branch_slug\":\"short-kebab\",\"pr_title\":\"feat: ...\"}}\n\
          Rules:\n\
          - Keep 1 unified slice unless changes are clearly independent across >= 4 files with zero overlap.\n\
-         - Suggest concrete, fast verification commands (no shell operators like &&).\n\n\
-         [TASK]\n{}\n\n[PLAYBOOK]\n{}\n\n[RECENT COMMITS]\n{}\n\n[ARCHITECTURE MAP EXCERPT]\n{}",
+         - Suggest concrete, fast verification commands (no shell operators like &&).\n\
+         - NEVER invent script paths (e.g. tools/*.ps1 or scripts/*.sh) that do not exist. Use ONLY verification commands documented in AGENTS.md or explicit VERIFY: lines in [TASK].\n\n\
+         [TASK]\n{}\n\n[PLAYBOOK]\n{}\n\n[RECENT COMMITS]\n{}\n\n[ENGINEERING CONTRACT]\n{}\n\n[WIRING MAP EXCERPT]\n{}\n\n[ARCHITECTURE MAP EXCERPT]\n{}",
         req.task_description,
         playbook.chars().take(1500).collect::<String>(),
         git_log.trim(),
+        agents_excerpt.chars().take(1500).collect::<String>(),
+        wiring_excerpt.chars().take(1500).collect::<String>(),
         arch_excerpt.chars().take(2500).collect::<String>()
     );
     let msgs = vec![
@@ -1045,11 +1187,61 @@ async fn run_cross_model_review(
     }
 }
 
+pub fn extract_explicit_verify_commands(task_description: &str) -> Vec<String> {
+    let mut cmds = Vec::new();
+    for line in task_description.lines() {
+        let trimmed = line
+            .trim()
+            .trim_start_matches('-')
+            .trim_start_matches('*')
+            .trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("verify:") {
+            let start = trimmed.len().saturating_sub(rest.len());
+            let cmd = trimmed
+                .get(start..)
+                .unwrap_or("")
+                .trim()
+                .trim_matches('`')
+                .trim();
+            if !cmd.is_empty() && !cmds.iter().any(|c: &String| c == cmd) {
+                cmds.push(cmd.to_string());
+            }
+        }
+    }
+    cmds
+}
+
+pub fn referenced_script_exists(worktree_dir: &Path, argv: &[String]) -> bool {
+    const SCRIPT_EXTS: &[&str] = &[".ps1", ".py", ".sh", ".bat", ".cmd"];
+    for arg in argv {
+        let trimmed = arg.trim();
+        if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.contains("://") {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if SCRIPT_EXTS.iter().any(|ext| lower.ends_with(ext))
+            && !worktree_dir.join(trimmed).is_file()
+        {
+            return false;
+        }
+    }
+    true
+}
+
 async fn resolve_verification_commands(worktree_dir: &Path, planned: &[String]) -> Vec<String> {
     let valid_planned: Vec<String> = planned
         .iter()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty() && crate::executor::command::parse_command_line(s).is_ok())
+        .filter(|s| {
+            if s.is_empty() {
+                return false;
+            }
+            let Ok(argv) = crate::executor::command::parse_command_line(s) else {
+                return false;
+            };
+            referenced_script_exists(worktree_dir, &argv)
+        })
         .take(4)
         .collect();
     if !valid_planned.is_empty() {
@@ -1069,6 +1261,41 @@ async fn resolve_verification_commands(worktree_dir: &Path, planned: &[String]) 
     cmds
 }
 
+pub fn resolve_verify_program(program: &str) -> String {
+    #[cfg(windows)]
+    {
+        if matches!(
+            program.trim().to_ascii_lowercase().as_str(),
+            "npm" | "npx" | "pnpm" | "yarn" | "corepack"
+        ) {
+            return format!("{}.cmd", program.trim());
+        }
+    }
+    program.to_string()
+}
+
+async fn ensure_worktree_node_modules(worktree_dir: &Path, primary_workspace_dir: &Path) {
+    let worktree_pkg = worktree_dir.join("shell/ui/package.json");
+    let worktree_nm = worktree_dir.join("shell/ui/node_modules");
+    let primary_nm = primary_workspace_dir.join("shell/ui/node_modules");
+    if !worktree_pkg.is_file() || worktree_nm.exists() || !primary_nm.is_dir() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let _ = tokio::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&worktree_nm)
+            .arg(&primary_nm)
+            .output()
+            .await;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::os::unix::fs::symlink(&primary_nm, &worktree_nm);
+    }
+}
+
 async fn run_verification_commands(
     worktree_dir: &Path,
     primary_workspace_dir: &Path,
@@ -1077,6 +1304,7 @@ async fn run_verification_commands(
     if commands.is_empty() {
         return Ok(());
     }
+    ensure_worktree_node_modules(worktree_dir, primary_workspace_dir).await;
     let use_sccache = crate::chal::runtime_guards::has_sccache();
     let target_dir = primary_workspace_dir.join("target");
 
@@ -1087,7 +1315,8 @@ async fn run_verification_commands(
         let Some((program, args)) = argv.split_first() else {
             continue;
         };
-        let mut cmd = tokio::process::Command::new(program);
+        let resolved_program = resolve_verify_program(program);
+        let mut cmd = tokio::process::Command::new(&resolved_program);
         cmd.args(args).current_dir(worktree_dir);
         if worktree_dir.join("Cargo.toml").is_file() && target_dir.is_dir() {
             cmd.env("CARGO_TARGET_DIR", &target_dir);
@@ -1230,5 +1459,57 @@ mod tests {
         assert!(!v.approved);
         assert_eq!(v.critical_issues.len(), 1);
         assert_eq!(v.playbook_lesson.as_deref(), Some("Always check Result"));
+    }
+
+    #[test]
+    fn extract_explicit_verify_commands_parses_verify_lines() {
+        let task = "Fix bug\nVERIFY: cargo fmt --all -- --check\n- verify: `cargo test -p ank-core --lib`\nVERIFY: cargo fmt --all -- --check";
+        let cmds = extract_explicit_verify_commands(task);
+        assert_eq!(
+            cmds,
+            vec![
+                "cargo fmt --all -- --check".to_string(),
+                "cargo test -p ank-core --lib".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn referenced_script_exists_rejects_missing_and_allows_cargo() {
+        let tmp = std::env::temp_dir().join(format!("aegis_pipe_test_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let existing = tmp.join("ok.py");
+        std::fs::write(&existing, "print('ok')\n").unwrap();
+
+        let missing_ps1 = vec![
+            "powershell".to_string(),
+            "-File".to_string(),
+            "tools/repo_status.ps1".to_string(),
+        ];
+        assert!(!referenced_script_exists(&tmp, &missing_ps1));
+
+        let ok_py = vec!["python".to_string(), "ok.py".to_string()];
+        assert!(referenced_script_exists(&tmp, &ok_py));
+
+        let cargo_cmd = vec![
+            "cargo".to_string(),
+            "fmt".to_string(),
+            "--all".to_string(),
+            "--".to_string(),
+            "--check".to_string(),
+        ];
+        assert!(referenced_script_exists(&tmp, &cargo_cmd));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn resolve_verify_program_handles_node_shims() {
+        let resolved = resolve_verify_program("npm");
+        #[cfg(windows)]
+        assert_eq!(resolved, "npm.cmd");
+        #[cfg(not(windows))]
+        assert_eq!(resolved, "npm");
+        assert_eq!(resolve_verify_program("cargo"), "cargo");
     }
 }

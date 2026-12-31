@@ -295,6 +295,7 @@ impl WhatsAppManager {
         session_key: &str,
         ensure_if_creds: bool,
     ) -> Result<Value> {
+        crate::enclave::validate_tenant_id(tenant_id)?;
         let (require_confirmation, rate_usage, pending) = {
             let db = TenantDB::open(tenant_id, session_key)?;
             (
@@ -367,10 +368,18 @@ impl WhatsAppManager {
     }
 
     pub async fn disconnect(&self, tenant_id: &str, logout: bool) -> Result<Value> {
+        crate::enclave::validate_tenant_id(tenant_id)?;
         if !self.is_bridge_healthy().await {
             if logout {
-                let auth_dir = self.data_dir.join("whatsapp").join(tenant_id).join("auth");
-                let _ = tokio::fs::remove_dir_all(&auth_dir).await;
+                let wa_root = self.data_dir.join("whatsapp");
+                let auth_dir = wa_root.join(tenant_id).join("auth");
+                if let (Ok(root_canon), Ok(dir_canon)) =
+                    (wa_root.canonicalize(), auth_dir.canonicalize())
+                {
+                    if dir_canon.starts_with(&root_canon) {
+                        let _ = tokio::fs::remove_dir_all(&dir_canon).await;
+                    }
+                }
             }
             return Ok(json!({
                 "status": if logout { "logged_out" } else { "disconnected" },

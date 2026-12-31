@@ -178,7 +178,11 @@ fn extract_structured_scenes_from_prompt(title: &str, body: &str) -> Option<Vec<
                 if !looks_like_config && inner.contains(',') {
                     let items = split_scene_list_items(inner);
                     if items.len() >= 2 {
-                        let context_before = &body[i.saturating_sub(64)..i].to_lowercase();
+                        let mut ctx_start = i.saturating_sub(64);
+                        while ctx_start < i && !body.is_char_boundary(ctx_start) {
+                            ctx_start += 1;
+                        }
+                        let context_before = body[ctx_start..i].to_lowercase();
                         let mut score = items.len() as i32;
                         if context_before.contains("escena") {
                             score += 10;

@@ -69,6 +69,12 @@ def parse_args():
         default=2048,
         help="Longitud máxima de contexto para el entrenamiento."
     )
+    parser.add_argument(
+        "--trust_remote_code",
+        action="store_true",
+        default=False,
+        help="Permitir ejecutar código remoto de Hugging Face (desactivado por defecto por seguridad)."
+    )
     return parser.parse_args()
 
 def main():
@@ -82,7 +88,7 @@ def main():
 
     # 1. Cargar el Tokenizador
     print("\n[1/6] Cargando tokenizador...")
-    tokenizer = AutoTokenizer.from_pretrained(args.model_id, trust_remote_code=True)
+    tokenizer = AutoTokenizer.from_pretrained(args.model_id, trust_remote_code=args.trust_remote_code)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
@@ -105,7 +111,7 @@ def main():
         args.model_id,
         quantization_config=bnb_config,
         device_map="auto",
-        trust_remote_code=True
+        trust_remote_code=args.trust_remote_code
     )
     
     # Redimensionar embeddings para soportar los nuevos tokens especiales

@@ -1,7 +1,7 @@
 use aegis_sdk::{run_plugin, PluginMetadata, PluginRequest, PluginResponse};
 use anyhow::{Context, Result};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const WORKSPACE_ROOT: &str = "/workspace";
 
@@ -75,16 +75,23 @@ fn read_file(params: &serde_json::Value) -> Result<PluginResponse> {
 }
 
 /// Construye una ruta segura dentro del prefijo /workspace.
-/// Evita ataques de path traversal básicos.
+/// Rechaza componentes de path traversal (`..`), prefijos y rutas absolutas.
 fn safe_path(rel_path: &str) -> Result<PathBuf> {
+    use std::path::Component;
+
     let mut path = PathBuf::from(WORKSPACE_ROOT);
-
-    // Eliminamos prefijos peligrosos como / o ..
     let rel = rel_path.trim_start_matches(['/', '\\']);
-    path.push(rel);
 
-    // En un entorno WASI real con jailing, no podemos salir de /workspace
-    // pero añadimos una verificación lógica extra.
+    for component in Path::new(rel).components() {
+        match component {
+            Component::Normal(seg) => path.push(seg),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                anyhow::bail!("Acceso fuera del workspace denegado: {}", rel_path);
+            }
+        }
+    }
+
     if !path.starts_with(WORKSPACE_ROOT) {
         anyhow::bail!("Acceso fuera del workspace denegado: {}", rel_path);
     }

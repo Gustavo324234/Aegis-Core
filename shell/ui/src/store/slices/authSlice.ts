@@ -71,8 +71,14 @@ export const createAuthSlice = (set: StoreSet, get: StoreGet): AuthSlice => ({
             if (res.ok) {
                 storeRuntime.chatAuthRejected = false;
                 storeRuntime.chatReconnectAttempts = 0;
-                try { sessionStorage.setItem(TAB_SESSION_KEY, newPass); } catch { /* ignore */ }
-                set({ sessionKey: newPass, needsPasswordReset: false });
+                const data = (await res.json().catch(() => ({}))) as { session_token?: string };
+                if (data.session_token) {
+                    try { sessionStorage.setItem(TAB_SESSION_KEY, data.session_token); } catch { /* ignore */ }
+                    set({ sessionKey: data.session_token, needsPasswordReset: false });
+                } else {
+                    try { sessionStorage.removeItem(TAB_SESSION_KEY); } catch { /* ignore */ }
+                    set({ sessionKey: null, isAuthenticated: false, needsPasswordReset: false });
+                }
                 return true;
             }
             return false;
@@ -99,11 +105,15 @@ export const createAuthSlice = (set: StoreSet, get: StoreGet): AuthSlice => ({
                     session_token?: string;
                 };
                 if (data.status === 'password_must_change') {
-                    try { sessionStorage.setItem(TAB_SESSION_KEY, passphrase); } catch { /* ignore */ }
-                    set({ tenantId, sessionKey: passphrase, isAuthenticated: true, isAdmin: false, isOwner: false, needsPasswordReset: true, messages: [] });
+                    // Keep passphrase only in memory for the immediate forced change flow; never persist to sessionStorage.
+                    try { sessionStorage.removeItem(TAB_SESSION_KEY); } catch { /* ignore */ }
+                    set({ tenantId, sessionKey: data.session_token ?? passphrase, isAuthenticated: true, isAdmin: false, isOwner: false, needsPasswordReset: true, messages: [] });
                     return 'password_must_change';
                 }
-                const activeCredential = data.session_token || passphrase;
+                if (!data.session_token) {
+                    return 'failed';
+                }
+                const activeCredential = data.session_token;
                 try { sessionStorage.setItem(TAB_SESSION_KEY, activeCredential); } catch { /* ignore */ }
                 set({
                     tenantId,

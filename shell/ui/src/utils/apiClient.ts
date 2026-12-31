@@ -1,5 +1,6 @@
 import { useAegisStore } from '../store/useAegisStore';
 import { reportClientEvent } from './clientLogger';
+import { redactClientSecrets } from './safeUrl';
 
 export type ApiErrorCode =
     | 'UNAUTHORIZED'
@@ -193,14 +194,15 @@ export async function apiRequest<T = unknown>(
         if (!shouldReport) return;
         let meta: string | undefined;
         if (payload !== undefined) {
-            meta = typeof payload === 'string'
-                ? payload.slice(0, 500)
-                : JSON.stringify(payload ?? '').slice(0, 500);
+            const rawMeta = typeof payload === 'string'
+                ? payload
+                : JSON.stringify(payload ?? '');
+            meta = redactClientSecrets(rawMeta).slice(0, 500);
         }
         reportClientEvent({
             level: status >= 500 || status === 0 ? 'error' : 'warn',
             source: 'api_client',
-            message: `${method} ${url} -> ${status} (${errMsg})`,
+            message: redactClientSecrets(`${method} ${url} -> ${status} (${errMsg})`),
             meta,
         });
     };

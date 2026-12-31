@@ -214,6 +214,19 @@ pub async fn spotify_oauth_callback(
         );
     };
 
+    if now_epoch().saturating_sub(flow.created_at) > OAUTH_FLOW_TTL_SECS {
+        return (
+            StatusCode::BAD_REQUEST,
+            render_callback_html_for(
+                "spotify",
+                false,
+                "Sesión OAuth expirada",
+                "El flujo OAuth expiró (10 minutos). Intentá conectar de nuevo.",
+                None,
+            ),
+        );
+    }
+
     let Some(code) = query.code.as_deref().filter(|s| !s.is_empty()) else {
         return (
             StatusCode::BAD_REQUEST,

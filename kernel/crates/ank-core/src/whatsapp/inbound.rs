@@ -92,14 +92,21 @@ pub fn classify_inbound_whatsapp(
         "normal"
     };
 
+    let clean_sender = sender_name.replace(['\r', '\n'], " ");
+    let clean_phone = sender_phone.replace(['\r', '\n'], " ");
+    let truncated_text: String = text.chars().take(4000).collect();
+    let escaped_text = truncated_text.replace(
+        "[/MENSAJE EXTERNO NO CONFIABLE DE WHATSAPP]",
+        "[\\/MENSAJE EXTERNO NO CONFIABLE DE WHATSAPP]",
+    );
     let safe_wrapped = format!(
         "[MENSAJE EXTERNO NO CONFIABLE DE WHATSAPP]\nRemitente: {} ({})\nContenido: {}\n[/MENSAJE EXTERNO NO CONFIABLE DE WHATSAPP]",
-        sender_name, sender_phone, text
+        clean_sender, clean_phone, escaped_text
     );
     let title = format!(
         "WhatsApp de {}: {}",
-        sender_name,
-        text.chars().take(60).collect::<String>()
+        clean_sender,
+        escaped_text.chars().take(60).collect::<String>()
     );
     let default_remind_at = if lower.contains("mañana") || lower.contains("manana") {
         let tomorrow = chrono::Local::now().date_naive() + chrono::Duration::days(1);

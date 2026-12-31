@@ -49,7 +49,7 @@ pub use people_parsing::{extract_person_relationship, normalize_birthday, normal
 pub use personal_memory::{
     facts_share_topic, normalize_fact_topic_tokens, PersonalFactUpsertOutcome,
 };
-pub use pool::write_secret_file;
+pub use pool::{validate_tenant_id, write_secret_file};
 #[cfg(test)]
 pub(crate) use tests::{acquire_test_lock, ScopedTestDataDir};
 
@@ -71,6 +71,11 @@ pub struct TenantDB {
 
 impl Drop for TenantDB {
     fn drop(&mut self) {
+        // SAFETY: zeroize vault key material in memory on drop.
+        for byte in &mut self.vault_key {
+            unsafe { std::ptr::write_volatile(byte, 0) };
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
         // SAFETY: `self.connection` is only taken once in `Drop::drop` and never accessed after.
         let conn = unsafe { ManuallyDrop::take(&mut self.connection) };
         if let Some(key) = self.pool_key.take() {
@@ -91,6 +96,7 @@ impl TenantDB {
     /// sobrescribe `memory.db` automáticamente ante un fallo de descifrado.
     pub fn open(tenant_id: &str, session_key: &str) -> Result<Self> {
         use anyhow::Context;
+        pool::validate_tenant_id(tenant_id)?;
         let trimmed_key = session_key.trim();
         if trimmed_key.is_empty() || trimmed_key == "default" {
             anyhow::bail!("Invalid or empty session key for tenant {}", tenant_id);
@@ -233,6 +239,7 @@ impl TenantDB {
     /// contraseña administrativo (renombra `memory.db`, `-wal`, `-shm` a `.locked-<ts>`),
     /// preservando el ciphertext anterior sin borrarlo.
     pub fn quarantine_for_password_reset(tenant_id: &str) -> Result<Option<String>> {
+        pool::validate_tenant_id(tenant_id)?;
         Self::evict_tenant(tenant_id);
         let db_path = pool::tenant_db_path(tenant_id);
         if !Path::new(&db_path).exists() {

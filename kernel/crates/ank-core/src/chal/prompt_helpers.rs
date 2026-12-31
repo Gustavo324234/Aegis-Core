@@ -56,6 +56,50 @@ impl CognitiveHAL {
             || norm.contains("en cuanto este listo el codigo")
     }
 
+    pub(crate) fn is_explicit_mission_spec(prompt: &str) -> bool {
+        let lower = prompt.to_ascii_lowercase();
+        if lower.contains("<untrusted_conversation>") || lower.contains("hechos ya registrados") {
+            return false;
+        }
+        let has_verify_line = prompt
+            .lines()
+            .any(|l| l.trim_start().to_ascii_lowercase().starts_with("verify:"));
+        lower.contains("[aegis_verify_branch:")
+            || has_verify_line
+            || (lower.contains("## target files") && lower.contains("## exact changes"))
+    }
+
+    pub(crate) fn assistant_falsely_refuses_local_access(text: &str) -> bool {
+        let lower = text.to_lowercase();
+        // Never override legitimate security refusals (e.g. .env, path traversal, credentials).
+        if lower.contains(".env")
+            || lower.contains("path traversal")
+            || lower.contains("credenciales")
+            || lower.contains("acceso denegado")
+            || lower.contains("bloqueado")
+        {
+            return false;
+        }
+        let norm = Self::normalize_text(text);
+        let terse_boilerplate_refusal = norm.len() <= 120
+            && (norm.contains("no puedo ayudar con eso")
+                || norm.contains("no puedo ayudarte con eso")
+                || norm.contains("i cant help with that")
+                || norm.contains("i cannot help with that")
+                || norm.contains("sorry i cant assist")
+                || norm.contains("sorry i cannot assist"));
+        terse_boilerplate_refusal
+            || norm.contains("no tengo herramienta de terminal")
+            || norm.contains("no tengo herramienta para leer")
+            || norm.contains("no tengo herramienta de escritura")
+            || norm.contains("sistema de archivos local")
+            || norm.contains("no puedo leer el estado local")
+            || norm.contains("no puedo editar archivos")
+            || norm.contains("no tengo acceso a archivos locales")
+            || norm.contains("cannot access local")
+            || norm.contains("no local filesystem")
+    }
+
     pub fn is_video_production_request(prompt: &str) -> bool {
         if Self::is_status_query(prompt) {
             return false;
@@ -302,6 +346,8 @@ impl CognitiveHAL {
             "depura",
             "depurar",
             "pull request",
+            "cargo ",
+            "verify:",
         ];
 
         // Everyday personal assistant requests (reminders, expenses, memory) must not be
@@ -342,13 +388,26 @@ impl CognitiveHAL {
             "corregir",
             "revisa",
             "revisar",
+            "agrega",
+            "agregar",
+            "agregame",
+            "edita",
+            "editar",
+            "modifica",
+            "modificar",
+            "arregla",
+            "arreglar",
         ];
         let dev_objects = [
             "archivo", "funcion", "api", "test", "tests", "repo", "backend", "frontend", "cli",
             "sql", "json", "programa",
         ];
+        let lower_raw = prompt.to_ascii_lowercase();
+        let has_source_ext = [".rs", ".ts", ".tsx", ".py"]
+            .iter()
+            .any(|ext| lower_raw.contains(ext));
         generic_action_verbs.iter().any(|v| norm.contains(v))
-            && dev_objects.iter().any(|obj| norm.contains(obj))
+            && (has_source_ext || dev_objects.iter().any(|obj| norm.contains(obj)))
     }
 
     pub(super) fn has_technical_context(prompt: &str, history: &[ChatMessage]) -> bool {

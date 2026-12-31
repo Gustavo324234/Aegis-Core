@@ -95,11 +95,29 @@ export async function checkForAppUpdate(): Promise<AppUpdateCheckResult> {
     };
   }
 
+  const allowedHosts = new Set([
+    'github.com',
+    'objects.githubusercontent.com',
+    'release-assets.githubusercontent.com',
+  ]);
+  const isAllowedDownloadUrl = (raw?: string | null): boolean => {
+    if (!raw) return false;
+    try {
+      const parsed = new URL(raw);
+      return parsed.protocol === 'https:' && allowedHosts.has(parsed.hostname.toLowerCase());
+    } catch {
+      return false;
+    }
+  };
+
   const apkAsset = chosen.assets!.find((a) => a.name === 'aegis-android.apk')!;
+  if (!isAllowedDownloadUrl(apkAsset.browser_download_url)) {
+    throw new Error('Blocked untrusted APK download URL');
+  }
   const shaAsset = chosen.assets!.find((a) => a.name === 'aegis-android.apk.sha256');
 
   let sha256: string | null = null;
-  if (shaAsset?.browser_download_url) {
+  if (shaAsset?.browser_download_url && isAllowedDownloadUrl(shaAsset.browser_download_url)) {
     try {
       const shaResp = await fetch(shaAsset.browser_download_url);
       if (shaResp.ok) {
@@ -108,7 +126,7 @@ export async function checkForAppUpdate(): Promise<AppUpdateCheckResult> {
         if (m) sha256 = m[0].toLowerCase();
       }
     } catch {
-      // Checksum asset optional
+      // Fail closed in installAppUpdate when sha256 is absent
     }
   }
 
@@ -136,6 +154,9 @@ export async function checkForAppUpdate(): Promise<AppUpdateCheckResult> {
 }
 
 export async function installAppUpdate(update: AppUpdateCheckResult): Promise<void> {
+  if (!update.sha256 || !/^[a-fA-F0-9]{64}$/.test(update.sha256)) {
+    throw new Error('Refusing to install APK update without a valid SHA-256 checksum.');
+  }
   if (!hasNativeAssistantModule() || !update.supportsInAppUpdate) {
     await Linking.openURL(update.apkUrl);
     return;

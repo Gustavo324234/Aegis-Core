@@ -104,7 +104,7 @@ pub(crate) fn spawn_aegis_connect_manager(
                     public_url: std::env::var("AEGIS_CONNECT_PUBLIC_URL").ok(),
                 };
                 if let Ok(content) = serde_json::to_string_pretty(&cfg) {
-                    let _ = std::fs::write(&config_path, content);
+                    let _ = ank_core::enclave::write_secret_file(&config_path, content.as_bytes());
                 }
             }
         }

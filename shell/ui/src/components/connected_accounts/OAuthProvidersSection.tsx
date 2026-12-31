@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Chrome, Music2, CheckCircle, Unplug, Loader2, RefreshCw, AlertCircle } from 'lucide-react';
+import { isSafeHttpUrl } from '../../utils/safeUrl';
 import { OAuthProviderStatus, getApiBase } from './types';
 
 export const OAuthProvidersSection: React.FC<{
@@ -23,6 +24,8 @@ export const OAuthProvidersSection: React.FC<{
   const [startingSpotifyOAuth, setStartingSpotifyOAuth] = useState(false);
   const [fallbackAuthUrl, setFallbackAuthUrl] = useState<string | null>(null);
   const oauthPopupTimerRef = useRef<number | null>(null);
+  const oauthPopupRef = useRef<Window | null>(null);
+  const oauthExpectedOriginRef = useRef<string | null>(null);
 
   const fetchOAuthStatus = useCallback(async () => {
     try {
@@ -45,10 +48,16 @@ export const OAuthProvidersSection: React.FC<{
   // Listen for OAuth popup postMessage completion
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
+      const samePopup = Boolean(oauthPopupRef.current && event.source === oauthPopupRef.current);
+      const allowedOrigin =
+        event.origin === window.location.origin ||
+        (oauthExpectedOriginRef.current !== null && event.origin === oauthExpectedOriginRef.current);
+      if (!samePopup && !allowedOrigin) return;
       const payload = event.data;
       if (!payload || typeof payload !== 'object') return;
       if (payload.type !== 'aegis-oauth-complete') return;
 
+      oauthPopupRef.current = null;
       if (oauthPopupTimerRef.current) {
         window.clearInterval(oauthPopupTimerRef.current);
         oauthPopupTimerRef.current = null;
@@ -101,12 +110,21 @@ export const OAuthProvidersSection: React.FC<{
       if (!res.ok) {
         throw new Error(data.error || `HTTP ${res.status}`);
       }
-      const authUrl: string = data.auth_url;
+      const authUrl = isSafeHttpUrl(data.auth_url);
+      if (!authUrl) {
+        throw new Error('URL de autorización OAuth inválida o no segura.');
+      }
+      try {
+        oauthExpectedOriginRef.current = new URL(apiBase || window.location.origin).origin;
+      } catch {
+        oauthExpectedOriginRef.current = window.location.origin;
+      }
       const popup = window.open(
         authUrl,
         `aegis-${provider}-oauth`,
         'width=540,height=680,menubar=no,toolbar=no,location=yes',
       );
+      oauthPopupRef.current = popup;
       if (!popup) {
         setFallbackAuthUrl(authUrl);
         setStarting(false);

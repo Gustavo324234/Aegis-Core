@@ -18,16 +18,20 @@ impl TenantDB {
 
         let domain = domain.trim().to_lowercase();
         let username = username.trim();
-        let secret = secret.trim();
         if domain.is_empty() || username.is_empty() || secret.is_empty() {
             anyhow::bail!("Site credential requires domain, username and secret");
         }
 
+        let aad = format!("{}:{}", self.tenant_id, domain);
         let cipher = self.vault_cipher()?;
         let mut nonce_bytes = [0u8; 12];
         OsRng.fill_bytes(&mut nonce_bytes);
+        let payload = aes_gcm::aead::Payload {
+            msg: secret.as_bytes(),
+            aad: aad.as_bytes(),
+        };
         let ciphertext = cipher
-            .encrypt(Nonce::from_slice(&nonce_bytes), secret.as_bytes())
+            .encrypt(Nonce::from_slice(&nonce_bytes), payload)
             .map_err(|e| anyhow::anyhow!("Failed to encrypt site secret: {}", e))?;
 
         let secret_b64 = BASE64_STANDARD.encode(ciphertext);
@@ -54,7 +58,7 @@ impl TenantDB {
         let domain = domain.trim().to_lowercase();
         let row = match self.connection.query_row(
             "SELECT username, secret_b64, nonce_b64 FROM site_credentials WHERE domain = ?1",
-            [domain],
+            [domain.as_str()],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -79,8 +83,19 @@ impl TenantDB {
             .decode(secret_b64)
             .map_err(|e| anyhow::anyhow!("Invalid site credential ciphertext: {}", e))?;
         let cipher = self.vault_cipher()?;
+        let aad = format!("{}:{}", self.tenant_id, domain);
         let plaintext = cipher
-            .decrypt(Nonce::from_slice(&nonce_bytes), ciphertext.as_slice())
+            .decrypt(
+                Nonce::from_slice(&nonce_bytes),
+                aes_gcm::aead::Payload {
+                    msg: ciphertext.as_slice(),
+                    aad: aad.as_bytes(),
+                },
+            )
+            .or_else(|_| {
+                // Backward-compatibility for legacy entries encrypted before AAD binding.
+                cipher.decrypt(Nonce::from_slice(&nonce_bytes), ciphertext.as_slice())
+            })
             .map_err(|_| anyhow::anyhow!("Failed to decrypt site credential"))?;
         let secret = String::from_utf8(plaintext)
             .map_err(|e| anyhow::anyhow!("Decrypted site secret is not UTF-8: {}", e))?;

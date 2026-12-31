@@ -600,45 +600,56 @@ impl MasterEnclave {
         // SECURITY (Tenant Isolation): Evict any pooled SQLCipher handles first so
         // directory deletion succeeds cleanly (especially on Windows) and purge physical
         // user directory on disk to prevent data leaks upon tenant re-creation.
+        crate::enclave::validate_tenant_id(tenant_id)?;
         crate::enclave::TenantDB::evict_tenant(tenant_id);
         let base_dir = std::env::var("AEGIS_DATA_DIR").unwrap_or_else(|_| ".".to_string());
-        let tenant_dir = std::path::Path::new(&base_dir)
-            .join("users")
-            .join(tenant_id);
+        let users_root = std::path::Path::new(&base_dir).join("users");
+        let tenant_dir = users_root.join(tenant_id);
         if tenant_dir.exists() {
-            if let Err(e) = std::fs::remove_dir_all(&tenant_dir) {
-                tracing::error!(
-                    tenant_id = %tenant_id,
-                    "Failed to delete tenant directory on disk at {}: {}",
-                    tenant_dir.display(),
-                    e
-                );
-            } else {
-                info!(
-                    tenant_id = %tenant_id,
-                    "Purged tenant physical directory at {}",
-                    tenant_dir.display()
-                );
+            if let (Ok(root_canon), Ok(dir_canon)) =
+                (users_root.canonicalize(), tenant_dir.canonicalize())
+            {
+                if dir_canon.starts_with(&root_canon) && dir_canon != root_canon {
+                    if let Err(e) = std::fs::remove_dir_all(&dir_canon) {
+                        tracing::error!(
+                            tenant_id = %tenant_id,
+                            "Failed to delete tenant directory on disk at {}: {}",
+                            dir_canon.display(),
+                            e
+                        );
+                    } else {
+                        info!(
+                            tenant_id = %tenant_id,
+                            "Purged tenant physical directory at {}",
+                            dir_canon.display()
+                        );
+                    }
+                }
             }
         }
 
-        let swap_dir = std::path::Path::new(&base_dir)
-            .join(".aegis_swap")
-            .join(tenant_id);
+        let swap_root = std::path::Path::new(&base_dir).join(".aegis_swap");
+        let swap_dir = swap_root.join(tenant_id);
         if swap_dir.exists() {
-            if let Err(e) = std::fs::remove_dir_all(&swap_dir) {
-                tracing::error!(
-                    tenant_id = %tenant_id,
-                    "Failed to delete tenant L3 swap directory at {}: {}",
-                    swap_dir.display(),
-                    e
-                );
-            } else {
-                info!(
-                    tenant_id = %tenant_id,
-                    "Purged tenant L3 swap directory at {}",
-                    swap_dir.display()
-                );
+            if let (Ok(root_canon), Ok(dir_canon)) =
+                (swap_root.canonicalize(), swap_dir.canonicalize())
+            {
+                if dir_canon.starts_with(&root_canon) && dir_canon != root_canon {
+                    if let Err(e) = std::fs::remove_dir_all(&dir_canon) {
+                        tracing::error!(
+                            tenant_id = %tenant_id,
+                            "Failed to delete tenant L3 swap directory at {}: {}",
+                            dir_canon.display(),
+                            e
+                        );
+                    } else {
+                        info!(
+                            tenant_id = %tenant_id,
+                            "Purged tenant L3 swap directory at {}",
+                            dir_canon.display()
+                        );
+                    }
+                }
             }
         }
 

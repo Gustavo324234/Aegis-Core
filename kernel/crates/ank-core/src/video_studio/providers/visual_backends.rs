@@ -812,7 +812,7 @@ pub async fn generate_with_local_ai(
                     return Ok((out_name, "image".to_string()));
                 }
                 if let Some(url) = first.get("url").and_then(Value::as_str) {
-                    let validated_img_url = validate_local_endpoint_url(url, true)?;
+                    let validated_img_url = validate_local_endpoint_url(url, false)?;
                     let bytes = download_bounded_media(&client, &validated_img_url, None).await?;
                     let out_name = format!("{}_visual.png", scene_id);
                     tokio::fs::write(project_dir.join(&out_name), &bytes)

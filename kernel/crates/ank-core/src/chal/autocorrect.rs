@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used)]
 use crate::agents::node::AgentRole;
 use crate::agents::tool_registry::ToolRegistry;
 use crate::chal::ToolCallRecord;
@@ -90,15 +89,15 @@ pub fn sanitize_json_string(s: &str) -> String {
     let mut clean = trimmed.to_string();
 
     // Eliminar triple backticks
-    if clean.starts_with("```") {
-        if let Some(first_newline) = clean.find('\n') {
-            clean = clean[first_newline..].to_string();
+    if let Some(rest) = clean.strip_prefix("```") {
+        if let Some(first_newline) = rest.find('\n') {
+            clean = rest[first_newline..].to_string();
         } else {
-            clean = clean[3..].to_string();
+            clean = rest.to_string();
         }
     }
-    if clean.ends_with("```") {
-        clean = clean[..clean.len() - 3].to_string();
+    if let Some(rest) = clean.strip_suffix("```") {
+        clean = rest.to_string();
     }
 
     let clean = clean.trim().to_string();
@@ -166,15 +165,12 @@ pub fn validate_and_sanitize_tool_call_with_extra(
         }
     };
 
-    // Asegurarse de que sea un objeto JSON
-    if !args_value.is_object() {
+    let Some(args_obj) = args_value.as_object_mut() else {
         return Err(format!(
             "Error: Los argumentos de '{}' deben ser un objeto JSON (dict). Recibido: '{}'",
             norm_name, sanitized_args_str
         ));
-    }
-
-    let args_obj = args_value.as_object_mut().unwrap();
+    };
 
     // 3. Coerción de tipos heurística según el schema de la herramienta
     if let Some(properties) = tool_def
@@ -229,7 +225,7 @@ pub fn validate_and_sanitize_tool_call_with_extra(
     {
         for req_field_val in required {
             if let Some(req_field) = req_field_val.as_str() {
-                if !args_obj.contains_key(req_field) || args_obj.get(req_field).unwrap().is_null() {
+                if matches!(args_obj.get(req_field), None | Some(Value::Null)) {
                     return Err(format!(
                         "Error: El parámetro '{}' es requerido para la herramienta '{}'. \
                          Asegurate de incluirlo en tu llamada. Parámetros esperados: {:?}",

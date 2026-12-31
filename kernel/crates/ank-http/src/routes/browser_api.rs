@@ -135,6 +135,7 @@ async fn navigate_as_user(
     auth: CitadelAuthenticated,
     Json(body): Json<NavigateBody>,
 ) -> Result<Json<Value>, AegisHttpError> {
+    crate::routes::engine::validate_engine_api_url(&body.url, auth.is_master)?;
     let snapshot = state
         .browser
         .open_and_inspect(&auth.tenant_id, &body.url, None, true)

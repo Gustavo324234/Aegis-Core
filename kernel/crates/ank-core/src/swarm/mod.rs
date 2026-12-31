@@ -72,7 +72,8 @@ impl SwarmManager {
 
     /// Inicia el anuncio mDNS de este Kernel en la red local.
     pub async fn start_broadcasting(&self) -> anyhow::Result<()> {
-        let instance_name = format!("ank-node-{}", &self.local_node_id[..4]);
+        let short_id: String = self.local_node_id.chars().take(4).collect();
+        let instance_name = format!("ank-node-{}", short_id);
         let host_name = format!("{}.local.", instance_name);
 
         // Prep de metadatos para el TXT Record

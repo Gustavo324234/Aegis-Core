@@ -82,6 +82,9 @@ pub fn project_id_for_root(root: &Path) -> String {
 /// Pre-warms `slot-0` for a Rust repository during idle periods so live
 /// supervisor test runs compile against warm fingerprints instead of cold builds.
 pub async fn maybe_prewarm_worktree(workspace_dir: &Path) -> bool {
+    if crate::git::bridge::has_active_worktrees() {
+        return false;
+    }
     if !workspace_dir.join(".git").exists() {
         return false;
     }

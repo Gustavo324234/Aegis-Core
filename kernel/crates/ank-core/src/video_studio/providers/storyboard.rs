@@ -274,7 +274,10 @@ fn parse_llm_storyboard_json(raw: &str) -> Option<Vec<VideoScene>> {
     let val = serde_json::from_str::<Value>(trimmed).ok().or_else(|| {
         let start = trimmed.find('{').or_else(|| trimmed.find('['))?;
         let end = trimmed.rfind('}').or_else(|| trimmed.rfind(']'))?;
-        serde_json::from_str::<Value>(&trimmed[start..=end]).ok()
+        if start > end {
+            return None;
+        }
+        serde_json::from_str::<Value>(trimmed.get(start..=end)?).ok()
     })?;
 
     let arr = if let Some(a) = val.as_array() {

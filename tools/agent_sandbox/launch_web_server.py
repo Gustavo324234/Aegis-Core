@@ -664,8 +664,14 @@ def launch_test_web_server(
     if fresh:
         stop_sandbox_server(port, data_dir=data_dir)
         if data_dir.exists():
-            print(f"[INFO] Reiniciando datos del sandbox en {data_dir} ...")
-            shutil.rmtree(data_dir, ignore_errors=True)
+            sandbox_root = (repo_root / "tools" / "agent_sandbox").resolve()
+            resolved_data = data_dir.resolve()
+            if not resolved_data.is_relative_to(sandbox_root) or resolved_data == sandbox_root:
+                raise RuntimeError(
+                    f"Refusing to delete data_dir outside sandbox root: {resolved_data}"
+                )
+            print(f"[INFO] Reiniciando datos del sandbox en {resolved_data} ...")
+            shutil.rmtree(resolved_data, ignore_errors=True)
         data_dir.mkdir(parents=True, exist_ok=True)
     elif restart and is_port_listening(port):
         stop_sandbox_server(port, data_dir=data_dir)

@@ -67,6 +67,10 @@
   args:
     - "-y"
     - "-p"
+  windows_args:
+    - "-y"
+    - "-p"
+    - ""
   enabled: false
   tasks:
     - code

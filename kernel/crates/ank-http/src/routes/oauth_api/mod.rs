@@ -516,7 +516,7 @@ pub(super) fn render_callback_html_for(
   <script>
     try {{
       if (window.opener) {{
-        window.opener.postMessage({payload_json}, "*");
+        window.opener.postMessage({payload_json}, window.location.origin);
       }}
     }} catch (e) {{}}
     if ({auto_close}) {{

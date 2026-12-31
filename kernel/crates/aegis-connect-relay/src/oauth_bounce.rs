@@ -130,14 +130,8 @@ pub async fn handle_oauth_token_exchange(
         .and_then(|h| h.to_str().ok())
         .and_then(|h| h.strip_prefix("Bearer "))
         .unwrap_or("");
-    let token_tenant = raw_token
-        .strip_prefix("orion_id_tok_live_aegis_")
-        .and_then(|rest| rest.rsplit_once('_').map(|(t, _)| normalize_node_id(t)))
-        .filter(|t| !t.is_empty() && t.len() <= 64);
-    let token_valid = verify_token_against_config(&state.auth, &tenant_id, raw_token)
-        || token_tenant
-            .as_deref()
-            .is_some_and(|tt| verify_token_against_config(&state.auth, tt, raw_token));
+    // SECURITY (CORE-525): Strictly bind token validation to the requested tenant_id.
+    let token_valid = verify_token_against_config(&state.auth, &tenant_id, raw_token);
     if !token_valid {
         return (
             StatusCode::UNAUTHORIZED,
@@ -203,6 +197,16 @@ pub async fn handle_oauth_token_exchange(
                 )
                     .into_response();
             };
+            let redirect_allowed = redirect_uri.starts_with("https://")
+                || redirect_uri.starts_with("http://127.0.0.1")
+                || redirect_uri.starts_with("http://localhost");
+            if !redirect_allowed {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": "invalid_redirect_uri_scheme" })),
+                )
+                    .into_response();
+            }
             form_params.push(("grant_type", "authorization_code"));
             form_params.push(("code", code));
             form_params.push(("redirect_uri", redirect_uri));

@@ -79,36 +79,45 @@ async fn list_provider_models(
     auth: CitadelAuthenticated,
     Json(req): Json<ProviderModelsRequest>,
 ) -> Result<Json<Value>, AegisHttpError> {
-    // Only validate when the operator passed a non-empty custom URL — the
-    // canonical defaults built into discovery.rs are trusted and don't need to
-    // be re-validated against the allowlist.
+    // Validate custom URLs with the strict SSRF policy (HTTPS external, loopback only for master).
     let api_url = if req.api_url.trim().is_empty() {
         None
     } else {
         validate_api_url(&req.api_url)?;
+        crate::routes::engine::validate_engine_api_url(&req.api_url, auth.is_master)?;
         Some(req.api_url.as_str())
     };
 
-    let router = state.router.read().await;
-    let api_key = if !req.api_key.trim().is_empty() {
-        req.api_key
-    } else if let Some(entry) = router
-        .get_raw_key_for_provider(&req.provider, Some(&auth.tenant_id))
-        .await
-    {
-        entry.api_key
-    } else {
-        return Err(AegisHttpError::BadRequest(
-            "api_key is required when no key is configured for provider".into(),
-        ));
+    let (api_key, effective_url) = {
+        let router = state.router.read().await;
+        if !req.api_key.trim().is_empty() {
+            (req.api_key, api_url.map(str::to_string))
+        } else if let Some(entry) = router
+            .get_raw_key_for_provider(&req.provider, Some(&auth.tenant_id))
+            .await
+        {
+            // Never combine a stored key with a caller-supplied custom api_url for non-masters.
+            let url = if !auth.is_master {
+                entry.api_url
+            } else {
+                api_url.map(str::to_string).or(entry.api_url)
+            };
+            (entry.api_key, url)
+        } else {
+            return Err(AegisHttpError::BadRequest(
+                "api_key is required when no key is configured for provider".into(),
+            ));
+        }
     };
 
-    let discovered = fetch_provider_models(&req.provider, api_url, &api_key)
+    let effective_url_owned = effective_url;
+    let discovered = fetch_provider_models(&req.provider, effective_url_owned.as_deref(), &api_key)
         .await
         .map_err(|e| {
+            tracing::warn!(provider = %req.provider, error = %e, "list_provider_models failed");
             AegisHttpError::BadGateway(format!(
-                "Provider '{}' did not return a model list: {}",
-                req.provider, e
+                "Provider '{}' did not return a model list",
+                req.provider
             ))
         })?;
 

@@ -92,9 +92,11 @@ async fn register_server(
         cfg_map.insert("cwd".to_string(), serde_json::Value::String(cwd));
     }
     if let Some(sse) = payload.sse_url {
+        crate::routes::engine::validate_engine_api_url(&sse, auth.is_master)?;
         cfg_map.insert("sseUrl".to_string(), serde_json::Value::String(sse));
     }
     if let Some(post) = payload.post_url {
+        crate::routes::engine::validate_engine_api_url(&post, auth.is_master)?;
         cfg_map.insert("postUrl".to_string(), serde_json::Value::String(post));
     }
 
@@ -167,6 +169,11 @@ async fn set_tool_policy(
     Path(name): Path<String>,
     Json(payload): Json<ToolPolicyDto>,
 ) -> Result<StatusCode, AegisHttpError> {
+    if !matches!(payload.policy.as_str(), "allow" | "deny") {
+        return Err(AegisHttpError::BadRequest(
+            "policy must be 'allow' or 'deny'".into(),
+        ));
+    }
     TenantDB::with_async(auth.tenant_id, auth.session_key_hash, move |db| {
         let policy_key = format!("mcp_tool_policy:{}", name);
         db.set_kv(&policy_key, &payload.policy)

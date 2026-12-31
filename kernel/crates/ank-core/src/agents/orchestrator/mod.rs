@@ -1,4 +1,4 @@
-mod engineering_pipeline;
+pub mod engineering_pipeline;
 mod lifecycle;
 mod runner;
 

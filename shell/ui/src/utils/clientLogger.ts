@@ -12,6 +12,8 @@ export interface ReportClientEventOptions {
 }
 
 const DEDUP_WINDOW_MS = 5000;
+import { redactClientSecrets } from './safeUrl';
+
 const RATE_WINDOW_MS = 60000;
 const MAX_EVENTS_PER_WINDOW = 25;
 
@@ -21,17 +23,19 @@ let globalHandlersInstalled = false;
 
 function readPersistedAuthHeaders(): Record<string, string> {
     try {
-        const raw = window.localStorage?.getItem('aegis-storage');
-        if (!raw) return {};
-        const parsed = JSON.parse(raw) as {
-            state?: { tenantId?: string | null; sessionKey?: string | null };
-        };
         const headers: Record<string, string> = {};
-        if (parsed?.state?.tenantId) {
-            headers['x-citadel-tenant'] = parsed.state.tenantId;
+        const raw = window.localStorage?.getItem('aegis-storage');
+        if (raw) {
+            const parsed = JSON.parse(raw) as {
+                state?: { tenantId?: string | null };
+            };
+            if (parsed?.state?.tenantId) {
+                headers['x-citadel-tenant'] = parsed.state.tenantId;
+            }
         }
-        if (parsed?.state?.sessionKey) {
-            headers['x-citadel-key'] = parsed.state.sessionKey;
+        const tabToken = window.sessionStorage?.getItem('aegis-tab-session-key');
+        if (tabToken) {
+            headers['x-citadel-key'] = tabToken;
         }
         return headers;
     } catch {
@@ -82,10 +86,10 @@ export function reportClientEvent(
     const payload = {
         level: entry.level ?? 'error',
         source: entry.source.slice(0, 120),
-        message: entry.message.slice(0, 2000),
-        path: (entry.path ?? window.location?.pathname ?? '/').slice(0, 300),
-        ...(entry.stack ? { stack: entry.stack.slice(0, 4000) } : {}),
-        ...(entry.meta ? { meta: entry.meta.slice(0, 2000) } : {}),
+        message: redactClientSecrets(entry.message).slice(0, 2000),
+        path: redactClientSecrets(entry.path ?? window.location?.pathname ?? '/').slice(0, 300),
+        ...(entry.stack ? { stack: redactClientSecrets(entry.stack).slice(0, 4000) } : {}),
+        ...(entry.meta ? { meta: redactClientSecrets(entry.meta).slice(0, 2000) } : {}),
     };
 
     try {

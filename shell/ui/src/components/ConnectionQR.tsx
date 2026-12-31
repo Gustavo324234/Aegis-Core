@@ -4,6 +4,7 @@ import { X, RefreshCw, Smartphone, Globe, Download } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore } from '../store/useAegisStore';
 import { ApiError, apiGet } from '../utils/apiClient';
+import { isSafeHttpUrl } from '../utils/safeUrl';
 
 const ANDROID_APK_NIGHTLY_URL =
   'https://github.com/Gustavo324234/Aegis-Core/releases/download/nightly/aegis-android.apk';
@@ -148,11 +149,11 @@ export const ConnectionQR: React.FC<{ onClose: () => void }> = ({ onClose }) => 
                   <Download className="w-4 h-4" />
                   Descargar APK desde GitHub
                 </a>
-                {info?.local_url && (
+                {isSafeHttpUrl(info?.local_url) && (
                   <a
-                    href={`${info.local_url}${ANDROID_APK_LOCAL_PATH}`}
+                    href={`${isSafeHttpUrl(info?.local_url)}${ANDROID_APK_LOCAL_PATH}`}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="w-full py-2 px-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white/60 text-[11px] flex items-center justify-center gap-2 transition-colors"
                   >
                     <Download className="w-3.5 h-3.5" />

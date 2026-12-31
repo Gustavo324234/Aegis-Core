@@ -323,21 +323,70 @@ impl PrManager {
         session_key_hash: &str,
         pr: &ManagedPr,
     ) -> anyhow::Result<()> {
+        // 1. Detect externally merged or closed PRs first so we stop polling them.
+        if self.git.is_pr_merged(pr.pr_number).await? {
+            if pr.status != PrStatus::Merged {
+                self.update_status(tenant_id, session_key_hash, pr.pr_number, &PrStatus::Merged)?;
+                self.send_ws_event(
+                    tenant_id,
+                    serde_json::json!({
+                        "event": "pr_merged",
+                        "data": { "pr_number": pr.pr_number, "title": pr.title }
+                    }),
+                );
+            }
+            return Ok(());
+        }
+
+        if self.git.is_pr_closed(pr.pr_number).await.unwrap_or(false) {
+            if pr.status != PrStatus::Closed {
+                self.update_status(tenant_id, session_key_hash, pr.pr_number, &PrStatus::Closed)?;
+                self.send_ws_event(
+                    tenant_id,
+                    serde_json::json!({
+                        "event": "pr_update",
+                        "data": { "pr_number": pr.pr_number, "status": "Closed", "url": pr.url }
+                    }),
+                );
+            }
+            return Ok(());
+        }
+
+        // 2. Recover from stale AutoFixInProgress (e.g., server restart or stuck agent).
+        let effective_status = if pr.status == PrStatus::AutoFixInProgress
+            && (chrono::Utc::now() - pr.updated_at).num_minutes() >= 20
+        {
+            let _ = self.update_status(
+                tenant_id,
+                session_key_hash,
+                pr.pr_number,
+                &PrStatus::CiRunning,
+            );
+            PrStatus::CiRunning
+        } else {
+            pr.status.clone()
+        };
+
         let checks = self.git.get_pr_checks(pr.pr_number).await?;
         let all_success = !checks.is_empty() && checks.iter().all(|c| c.state == CiState::Success);
         let any_failure = checks.iter().any(|c| c.state == CiState::Failure);
+        let any_running = checks.iter().any(|c| c.state == CiState::Running);
+        let any_cancelled = checks.iter().any(|c| c.state == CiState::Cancelled);
 
         if any_failure {
-            if pr.auto_fix_ci && pr.status != PrStatus::AutoFixInProgress {
-                self.trigger_auto_fix(tenant_id, session_key_hash, pr)
+            if pr.auto_fix_ci && effective_status != PrStatus::AutoFixInProgress {
+                let dispatched = self
+                    .trigger_auto_fix(tenant_id, session_key_hash, pr)
                     .await?;
-                self.update_status(
-                    tenant_id,
-                    session_key_hash,
-                    pr.pr_number,
-                    &PrStatus::AutoFixInProgress,
-                )?;
-            } else if pr.status != PrStatus::AutoFixInProgress {
+                if dispatched {
+                    self.update_status(
+                        tenant_id,
+                        session_key_hash,
+                        pr.pr_number,
+                        &PrStatus::AutoFixInProgress,
+                    )?;
+                }
+            } else if effective_status != PrStatus::AutoFixInProgress {
                 self.update_status(
                     tenant_id,
                     session_key_hash,
@@ -379,15 +428,30 @@ impl PrManager {
                     );
                 }
             }
-        }
-
-        if self.git.is_pr_merged(pr.pr_number).await? && pr.status != PrStatus::Merged {
-            self.update_status(tenant_id, session_key_hash, pr.pr_number, &PrStatus::Merged)?;
+        } else if !any_running && any_cancelled && effective_status != PrStatus::CiFailed {
+            self.update_status(
+                tenant_id,
+                session_key_hash,
+                pr.pr_number,
+                &PrStatus::CiFailed,
+            )?;
             self.send_ws_event(
                 tenant_id,
                 serde_json::json!({
-                    "event": "pr_merged",
-                    "data": { "pr_number": pr.pr_number, "title": pr.title }
+                    "event": "pr_update",
+                    "data": { "pr_number": pr.pr_number, "status": "CiCancelled", "url": pr.url }
+                }),
+            );
+            self.send_ws_event(
+                tenant_id,
+                serde_json::json!({
+                    "event": "chat_notification",
+                    "data": {
+                        "message": format!(
+                            "⚠️ Un check de CI en PR #{} ('{}') fue cancelado. Revisalo o re-ejecutalo en GitHub: {}",
+                            pr.pr_number, pr.title, pr.url
+                        )
+                    }
                 }),
             );
         }
@@ -413,6 +477,8 @@ impl PrManager {
             .await?
             .error_for_status()?;
 
+        let _ = self.git.delete_remote_branch(&pr.branch).await;
+
         self.update_status(tenant_id, session_key_hash, pr.pr_number, &PrStatus::Merged)?;
         self.send_ws_event(
             tenant_id,
@@ -432,7 +498,7 @@ impl PrManager {
         tenant_id: &str,
         session_key_hash: &str,
         pr: &ManagedPr,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         let ci_error = self
             .git
             .get_failed_ci_logs(pr.pr_number)
@@ -448,20 +514,7 @@ impl PrManager {
 
         let attempt = pr.auto_fix_attempts + 1;
 
-        self.send_ws_event(
-            tenant_id,
-            serde_json::json!({
-                "event": "ci_fix_attempt",
-                "data": {
-                    "pr_number": pr.pr_number,
-                    "attempt": attempt,
-                    "max_attempts": 3,
-                    "error_summary": ci_error
-                }
-            }),
-        );
-
-        if pr.auto_fix_attempts >= 2 {
+        if pr.auto_fix_attempts >= 3 {
             self.update_status(
                 tenant_id,
                 session_key_hash,
@@ -480,8 +533,21 @@ impl PrManager {
                     }
                 }),
             );
-            return Ok(());
+            return Ok(false);
         }
+
+        self.send_ws_event(
+            tenant_id,
+            serde_json::json!({
+                "event": "ci_fix_attempt",
+                "data": {
+                    "pr_number": pr.pr_number,
+                    "attempt": attempt,
+                    "max_attempts": 3,
+                    "error_summary": ci_error
+                }
+            }),
+        );
 
         let db = self.open_db(tenant_id, session_key_hash)?;
         db.connection().execute(
@@ -491,15 +557,18 @@ impl PrManager {
 
         if let Some(ref orch) = self.orchestrator {
             let scope = format!(
-                "Fix failing GitHub Actions CI checks on PR #{} (branch `{}`).\n\
+                "[AEGIS_CI_FIX_PR:{}:{}]\n\
+                 Fix failing GitHub Actions CI checks on PR #{} (branch `{}`).\n\
                  Title: {}\n\n\
                  [FAILED CI LOGS]\n{}\n\n\
                  [DIFF EXCERPT]\n{}\n\n\
                  Verify locally, commit with `Co-Authored-By: Aegis OS <aegisos@orioncrea.com>`, and push to `{}`.",
                 pr.pr_number,
                 pr.branch,
+                pr.pr_number,
+                pr.branch,
                 pr.title,
-                ci_error.chars().take(2500).collect::<String>(),
+                ci_error.chars().take(4500).collect::<String>(),
                 diff_truncated,
                 pr.branch
             );
@@ -521,6 +590,7 @@ impl PrManager {
                     }
                     if let Err(e) = orch.dispatch(agent_id, scope, vec![]).await {
                         warn!(pr = pr.pr_number, "CI auto-fix dispatch failed: {e}");
+                        return Ok(false);
                     } else {
                         info!(
                             pr = pr.pr_number,
@@ -528,6 +598,7 @@ impl PrManager {
                             agent = %agent_id,
                             "Auto-fix CI dispatched to ProjectSupervisor"
                         );
+                        return Ok(true);
                     }
                 }
                 Err(e) => {
@@ -535,6 +606,7 @@ impl PrManager {
                         pr = pr.pr_number,
                         "CI auto-fix failed to create supervisor: {e}"
                     );
+                    return Ok(false);
                 }
             }
         } else {
@@ -546,7 +618,7 @@ impl PrManager {
             );
         }
 
-        Ok(())
+        Ok(false)
     }
 
     /// Merge manual inmediato (para modo Manual cuando CI pasó).

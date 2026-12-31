@@ -398,6 +398,11 @@ async fn run_action(
                 .ok_or_else(|| {
                     AegisHttpError::BadRequest("Falta 'amount' en la propuesta".to_string())
                 })?;
+            if !amount.is_finite() || amount <= 0.0 {
+                return Err(AegisHttpError::BadRequest(
+                    "'amount' debe ser un número finito mayor a 0".to_string(),
+                ));
+            }
             let description = payload_str(payload, &["description", "title", "detail"])
                 .unwrap_or_else(|| title.to_string());
             let raw_category = payload_str(payload, &["category"]).unwrap_or_default();
@@ -656,6 +661,15 @@ async fn run_action(
                 if let Some(description) = description {
                     obj.insert("description".to_string(), Value::String(description));
                 }
+            }
+            if event_id.is_empty()
+                || !event_id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            {
+                return Err(AegisHttpError::BadRequest(
+                    "Invalid Google Calendar event_id".to_string(),
+                ));
             }
             let url = format!(
                 "https://www.googleapis.com/calendar/v3/calendars/primary/events/{}",

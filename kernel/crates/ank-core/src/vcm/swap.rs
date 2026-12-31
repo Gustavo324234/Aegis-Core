@@ -148,6 +148,8 @@ impl LanceSwapManager {
         tenant_id: &str,
         hint_dim: Option<usize>,
     ) -> Result<(), SwapError> {
+        crate::enclave::validate_tenant_id(tenant_id)
+            .map_err(|e| SwapError::StorageError(e.to_string()))?;
         {
             let tenants_map = self.tenants.read().await;
             if tenants_map.contains_key(tenant_id) {

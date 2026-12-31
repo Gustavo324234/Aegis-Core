@@ -299,7 +299,10 @@ function cmd_diag {
     if (Test-Path $regPath) {
         $regEnv = (Get-ItemProperty $regPath -ErrorAction SilentlyContinue).Environment
         if ($regEnv) {
-            $regEnv | ForEach-Object { Write-Host "  $_" }
+            $regEnv | ForEach-Object {
+                $varName = ($_ -split '=', 2)[0]
+                Write-Host "  $varName = [REDACTED]"
+            }
         } else {
             Write-Red "  No Environment vars in service registry."
         }

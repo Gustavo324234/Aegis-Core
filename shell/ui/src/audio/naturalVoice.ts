@@ -164,6 +164,7 @@ export function detectVoiceGender(v: SpeechSynthesisVoice): 'female' | 'male' | 
 export function cleanMarkdownForSpeech(raw: string): string {
     if (!raw) return '';
     return raw
+        .replace(/\[(?:AEGIS_[A-Z0-9_]+|MUSIC_[A-Z0-9_]+|VIDEO_[A-Z0-9_]+|CONTEXT)(?::[^\]]*)?\]/gi, ' ')
         .replace(/```[\s\S]*?```/g, ' ')
         .replace(/`([^`]+)`/g, '$1')
         .replace(/!\[[^\]]*\]\([^)]+\)/g, '')

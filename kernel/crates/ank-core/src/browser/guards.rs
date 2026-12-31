@@ -18,6 +18,9 @@ fn is_cloud_metadata_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4 == Ipv4Addr::new(169, 254, 169, 254),
         IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return mapped == Ipv4Addr::new(169, 254, 169, 254);
+            }
             let segs = v6.segments();
             segs[0] == 0xfd00 && segs[1] == 0x0ec2
         }
@@ -42,6 +45,9 @@ fn is_forbidden_ipv4(ip: Ipv4Addr) -> bool {
 }
 
 fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
+    if let Some(mapped) = ip.to_ipv4_mapped() {
+        return is_forbidden_ipv4(mapped);
+    }
     ip.is_loopback() // ::1
         || ip.is_unspecified() // ::
         || ip.is_unique_local() // fc00::/7

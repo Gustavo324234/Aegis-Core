@@ -33,19 +33,29 @@ from __future__ import annotations
 import json
 import os
 import sys
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Optional
 
 
-AEGIS_BASE_URL = os.environ.get("AEGIS_URL", "http://127.0.0.1:8000").rstrip("/")
+def _validate_base_url(raw_url: str) -> str:
+    url = raw_url.strip().rstrip("/")
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    is_loopback = host in ("127.0.0.1", "localhost", "::1")
+    if parsed.scheme == "https" or (parsed.scheme == "http" and is_loopback):
+        return url
+    return ""
+
+
+AEGIS_BASE_URL = _validate_base_url(os.environ.get("AEGIS_URL", "http://127.0.0.1:8000"))
 AEGIS_HOOK_TOKEN = os.environ.get("AEGIS_HOOK_TOKEN", "").strip()
 
 
 def _auth_headers(extra: Optional[dict[str, str]] = None) -> dict[str, str]:
     headers = dict(extra) if extra else {}
-    if AEGIS_HOOK_TOKEN:
-        headers["X-Aegis-Hook-Token"] = AEGIS_HOOK_TOKEN
+    headers["X-Aegis-Hook-Token"] = AEGIS_HOOK_TOKEN
     return headers
 
 
@@ -100,6 +110,9 @@ def pop_outbox(url: str) -> Optional[str]:
 
 
 def main() -> int:
+    if not AEGIS_BASE_URL or not AEGIS_HOOK_TOKEN:
+        return 0
+
     try:
         raw_stdin = sys.stdin.read().strip()
         hook_input = json.loads(raw_stdin) if raw_stdin else {}

@@ -55,19 +55,26 @@ pub async fn probe_models(
     auth: CitadelAuthenticated,
     Json(req): Json<ProbeModelsRequest>,
 ) -> Result<Json<ProbeModelsResponse>, AegisHttpError> {
-    let router = state.router.read().await;
-
-    let (api_key, api_url) =
+    let (api_key, api_url) = {
+        let router = state.router.read().await;
         if let Some(key_id) = req.key_id.as_deref().filter(|k| !k.trim().is_empty()) {
-            if let Some(entry) = router.get_raw_key_by_id(key_id, None).await.or(router
+            let tenant_entry = router
                 .get_raw_key_by_id(key_id, Some(&auth.tenant_id))
-                .await)
-            {
-                let key = req
-                    .api_key
-                    .filter(|k| !k.trim().is_empty())
-                    .unwrap_or(entry.api_key);
-                let url = req.api_url.or(entry.api_url);
+                .await;
+            let resolved_entry = match tenant_entry {
+                Some(entry) => Some(entry),
+                None if auth.is_master => router.get_raw_key_by_id(key_id, None).await,
+                None => None,
+            };
+            if let Some(entry) = resolved_entry {
+                let supplied_key = req.api_key.filter(|k| !k.trim().is_empty());
+                let using_stored_key = supplied_key.is_none();
+                let key = supplied_key.unwrap_or(entry.api_key);
+                let url = if using_stored_key && !auth.is_master {
+                    entry.api_url
+                } else {
+                    req.api_url.or(entry.api_url)
+                };
                 (key, url)
             } else {
                 let key = req.api_key.filter(|k| !k.trim().is_empty());
@@ -79,7 +86,12 @@ pub async fn probe_models(
                     .get_raw_key_for_provider(&req.provider, Some(&auth.tenant_id))
                     .await
                 {
-                    (entry.api_key, req.api_url.or(entry.api_url))
+                    let url = if !auth.is_master {
+                        entry.api_url
+                    } else {
+                        req.api_url.or(entry.api_url)
+                    };
+                    (entry.api_key, url)
                 } else {
                     return Err(AegisHttpError::BadRequest(
                         "api_key is required to probe this provider".into(),
@@ -94,12 +106,22 @@ pub async fn probe_models(
             .get_raw_key_for_provider(&req.provider, Some(&auth.tenant_id))
             .await
         {
-            (entry.api_key, req.api_url.or(entry.api_url))
+            let url = if !auth.is_master {
+                entry.api_url
+            } else {
+                req.api_url.or(entry.api_url)
+            };
+            (entry.api_key, url)
         } else {
             return Err(AegisHttpError::BadRequest(
                 "api_key or key_id is required to probe this provider".into(),
             ));
-        };
+        }
+    };
+
+    if let Some(ref url) = api_url {
+        crate::routes::engine::validate_engine_api_url(url, auth.is_master)?;
+    }
 
     // Normalise so the response echoes the canonical id the catalog uses,
     // not whatever spelling the UI happened to send.

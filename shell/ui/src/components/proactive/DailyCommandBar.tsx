@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { isSafeHttpUrl } from '../../utils/safeUrl';
 import {
     Calendar,
     Code2,
@@ -232,9 +233,9 @@ export const DailyCommandBar: React.FC<DailyCommandBarProps> = ({
                         ))}
                     </div>
 
-                    {compareUrl && (
+                    {isSafeHttpUrl(compareUrl) && (
                         <a
-                            href={compareUrl}
+                            href={isSafeHttpUrl(compareUrl)!}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 text-[10px] font-mono text-purple-300 hover:text-purple-200 underline underline-offset-2 shrink-0"

@@ -237,7 +237,9 @@ impl CognitiveHAL {
                                     is_free_tier: is_free_prompt,
                                 };
                                 let _ = router.add_tenant_key(tenant_id, entry.clone()).await;
-                                let _ = router.add_global_key(entry.clone()).await;
+                                if tenant_id == "root" {
+                                    let _ = router.add_global_key(entry.clone()).await;
+                                }
                                 let _ = crate::router::syncer::register_provider_models(
                                     &p,
                                     &discovered,
@@ -340,17 +342,19 @@ impl CognitiveHAL {
                         {
                             let router = router_rw.read().await;
                             let _ = router.add_tenant_key(tenant_id, entry.clone()).await;
-                            let _ = router.add_global_key(entry.clone()).await;
+                            if tenant_id == "root" {
+                                let _ = router.add_global_key(entry.clone()).await;
+                                router.invalidate_all_sticky().await;
+                            }
                             let _ = crate::router::syncer::register_provider_models(
                                 &provider,
                                 &discovered,
                                 &router.catalog_ref(),
                             )
                             .await;
-                            router.invalidate_all_sticky().await;
                         }
 
-                        if set_primary {
+                        if set_primary && tenant_id == "root" {
                             self.update_cloud_credentials(
                                 effective_url,
                                 effective_model.clone(),
@@ -400,14 +404,16 @@ impl CognitiveHAL {
                         entry.active_models = Some(models.clone());
 
                         let _ = router.add_tenant_key(tenant_id, entry.clone()).await;
-                        let _ = router.add_global_key(entry).await;
+                        if tenant_id == "root" {
+                            let _ = router.add_global_key(entry).await;
+                            router.invalidate_all_sticky().await;
+                        }
                         let _ = crate::router::syncer::register_provider_models(
                             &provider,
                             &models,
                             &router.catalog_ref(),
                         )
                         .await;
-                        router.invalidate_all_sticky().await;
 
                         serde_json::json!({
                             "status": "model_added",

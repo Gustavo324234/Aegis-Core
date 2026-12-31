@@ -148,13 +148,26 @@ impl CognitiveHAL {
                 .canonicalize()
                 .map_err(|e| format!("{{\"error\":\"invalid_path\",\"detail\":\"{}\"}}", e))?
         } else {
-            let parent = candidate.parent().ok_or_else(|| {
-                "{\"error\":\"invalid_path\",\"detail\":\"no parent\"}".to_string()
-            })?;
-            let canonical_parent = parent
+            let mut missing_parts: Vec<std::ffi::OsString> = Vec::new();
+            let mut ancestor = candidate.as_path();
+            while !ancestor.exists() {
+                if let Some(name) = ancestor.file_name() {
+                    if name == ".." {
+                        return Err("{\"error\":\"invalid_path\",\"detail\":\"parent traversal not allowed\"}".to_string());
+                    }
+                    missing_parts.push(name.to_os_string());
+                }
+                ancestor = ancestor.parent().ok_or_else(|| {
+                    "{\"error\":\"invalid_path\",\"detail\":\"no existing parent\"}".to_string()
+                })?;
+            }
+            let mut resolved = ancestor
                 .canonicalize()
-                .unwrap_or_else(|_| parent.to_path_buf());
-            canonical_parent.join(candidate.file_name().unwrap_or_default())
+                .map_err(|e| format!("{{\"error\":\"invalid_path\",\"detail\":\"{}\"}}", e))?;
+            for part in missing_parts.into_iter().rev() {
+                resolved.push(part);
+            }
+            resolved
         };
 
         // CORE-FIX: canonicalize workspace BEFORE comparing. Without this, a

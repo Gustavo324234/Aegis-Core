@@ -5,6 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore } from './store/useAegisStore';
 import { ApiError, apiGet } from './utils/apiClient';
 import { reportClientEvent } from './utils/clientLogger';
+import { installClientDiagnostics } from './utils/clientDiagnostics';
 import { useTranslation } from './i18n';
 
 const ChatTerminal = lazy(() => import('./components/ChatTerminal'));
@@ -25,6 +26,9 @@ const AgentThread = lazy(() =>
 );
 const SupervisorQuestionModal = lazy(() =>
     import('./components/SupervisorQuestionModal').then((m) => ({ default: m.SupervisorQuestionModal })),
+);
+const ReportBugWidget = lazy(() =>
+    import('./components/ReportBugWidget').then((m) => ({ default: m.ReportBugWidget })),
 );
 
 const ViewFallback = () => (
@@ -183,6 +187,10 @@ function App() {
 
     // CORE-230: si sessionKey es null pero la vista no es chat, redirigir a chat
     useEffect(() => {
+        installClientDiagnostics();
+    }, []);
+
+    useEffect(() => {
         if (_hydrated && currentView !== 'chat' && !sessionKey) {
             console.warn('[App] sessionKey null with non-chat view — redirecting to chat');
             setCurrentView('chat');
@@ -270,6 +278,7 @@ function App() {
                                     (chat / agents / dashboard) so the user can answer
                                     inline instead of hunting for the agents thread. */}
                                 <SupervisorQuestionModal />
+                                <ReportBugWidget />
                             </Suspense>
                         </motion.div>
                     )}
