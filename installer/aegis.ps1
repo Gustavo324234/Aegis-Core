@@ -327,18 +327,24 @@ function cmd_update {
     if (-not $wantsNightly) {
         # There is no literal "latest" tag: GitHub's /releases/latest endpoint
         # is polluted by per-crate release-please releases (ank-server-vX.Y.Z)
-        # that carry no OS binaries — only v* tags do. Mirror the bash
-        # wrapper: pick the newest non-prerelease v* tag, with a pinned
-        # fallback if the API is unreachable or rate-limited.
-        $tag = "v0.2.0"
+        # that carry no OS binaries — only v* tags do. Query up to 100 releases
+        # and fail clearly instead of silently downgrading to an old version.
+        $stable = $null
         try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$GITHUB_ORG/$GITHUB_REPO/releases" -UseBasicParsing
-            $stable = $releases | Where-Object { -not $_.prerelease -and $_.tag_name -like 'v*' } | Select-Object -First 1
-            if ($stable) { $tag = $stable.tag_name }
+            $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$GITHUB_ORG/$GITHUB_REPO/releases?per_page=100" -UseBasicParsing
+            $stable = $releases | Where-Object { -not $_.prerelease -and $_.tag_name -match '^v\d' } | Select-Object -First 1
         } catch {
-            Write-Yellow "  Could not resolve latest stable release from GitHub API - falling back to $tag"
+            Write-Red "  ERROR: Could not resolve latest stable release from GitHub API: $_"
+            Write-Host "  Refusing to downgrade silently. Try again later or run: aegis update --nightly"
+            exit 1
         }
+        if (-not $stable) {
+            Write-Red "  ERROR: No stable v* release found in the latest 100 GitHub releases."
+            Write-Host "  Refusing to downgrade silently. To install the latest build from main, run: aegis update --nightly"
+            exit 1
+        }
+        $tag = $stable.tag_name
     }
 
     Write-Cyan "--- Aegis OS Update ---"
