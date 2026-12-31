@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.8](https://github.com/Gustavo324234/Aegis-Core/compare/aegis-connect-relay-v0.1.7...aegis-connect-relay-v0.1.8) (2026-12-31)
+
+
+### Features
+
+* **browser,relay:** rescue browser_error UI banner and relay unit tests ([#476](https://github.com/Gustavo324234/Aegis-Core/issues/476)) ([f055fc3](https://github.com/Gustavo324234/Aegis-Core/commit/f055fc3af3df52d7bcfffa83d0f51fb7fe3f8e8b))
+
 ## [0.1.7](https://github.com/Gustavo324234/Aegis-Core/compare/aegis-connect-relay-v0.1.6...aegis-connect-relay-v0.1.7) (2026-12-31)
 
 

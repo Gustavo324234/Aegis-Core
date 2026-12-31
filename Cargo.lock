@@ -29,7 +29,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-connect-relay"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "axum 0.7.9",
