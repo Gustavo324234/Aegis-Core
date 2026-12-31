@@ -7,8 +7,7 @@ echo   AEGIS OS — Arranque Local en 1 Clic
 echo ============================================================
 echo.
 
-set "ROOT_DIR=%~dp0"
-if "%ROOT_DIR:~-1%"=="\" set "ROOT_DIR=%ROOT_DIR:~0,-1%"
+for %%I in ("%~dp0..") do set "ROOT_DIR=%%~fI"
 
 set "BIN_PATH="
 if exist "%ROOT_DIR%\ank-server.exe" set "BIN_PATH=%ROOT_DIR%\ank-server.exe"

@@ -33,7 +33,7 @@ python tools/agent_sandbox/sandbox.py
 python tools/agent_sandbox/sandbox.py --test
 ```
 
-On Windows, you can also double-click **`run_sandbox.bat`** in the root directory, which launches both the isolated test web server (`http://localhost:8090`, using `--server-only` to skip the CLI) and the interactive CLI simulator.
+On Windows, you can also double-click **`scripts\run_sandbox.bat`**, which launches both the isolated test web server (`http://localhost:8090`, using `--server-only` to skip the CLI) and the interactive CLI simulator.
 
 ### Provider Options
 

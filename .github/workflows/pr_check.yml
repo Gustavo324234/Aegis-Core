@@ -209,7 +209,7 @@ jobs:
         shell: powershell
         run: |
           $failed = $false
-          $scripts = @(Get-ChildItem installer -Filter *.ps1) + @(Get-Item update.ps1)
+          $scripts = @(Get-ChildItem installer -Filter *.ps1) + @(Get-Item scripts/update.ps1)
           $scripts | ForEach-Object {
             $rel = Resolve-Path -Relative $_.FullName
             $bytes = [System.IO.File]::ReadAllBytes($_.FullName)

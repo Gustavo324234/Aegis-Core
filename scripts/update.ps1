@@ -65,7 +65,7 @@ function Copy-FilteredTree {
     }
 }
 
-$RepoRoot  = $PSScriptRoot
+$RepoRoot  = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $BinSrc    = Join-Path $RepoRoot "target\release\ank-server.exe"
 $UiSrc     = Join-Path $RepoRoot "shell\ui\dist"
 $ModSrc    = Join-Path $RepoRoot "kernel\modules"
