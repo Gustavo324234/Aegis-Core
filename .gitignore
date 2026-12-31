@@ -4,6 +4,7 @@ target_verify_fix/
 *.rs.bk
 
 # Node / UI
+node_modules/
 shell/ui/node_modules/
 shell/ui/dist/
 tools/whatsapp_bridge/node_modules/

@@ -302,6 +302,7 @@ export interface AegisState {
     browserTitle: string;
     browserControlMode: BrowserControlMode;
     browserAgentStep: string;
+    browserError: string | null;
     browserScreencastFrame: string | null;
     browserNetworkLog: BrowserNetworkLogEntry[];
     setBrowserPanelOpen: (open: boolean) => void;
@@ -309,6 +310,7 @@ export interface AegisState {
     disconnectBrowserStream: () => void;
     browserTakeControl: () => void;
     browserReleaseControl: () => void;
+    setBrowserError: (error: string | null) => void;
     browserNavigate: (url: string) => void;
     browserNewTab: (url?: string) => void;
     browserCloseTab: (tabId: string) => void;

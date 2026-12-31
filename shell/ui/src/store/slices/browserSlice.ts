@@ -19,6 +19,7 @@ export type BrowserSlice = Pick<
     | 'browserTitle'
     | 'browserControlMode'
     | 'browserAgentStep'
+    | 'browserError'
     | 'browserScreencastFrame'
     | 'browserNetworkLog'
     | 'setBrowserPanelOpen'
@@ -26,6 +27,7 @@ export type BrowserSlice = Pick<
     | 'disconnectBrowserStream'
     | 'browserTakeControl'
     | 'browserReleaseControl'
+    | 'setBrowserError'
     | 'browserNavigate'
     | 'browserNewTab'
     | 'browserCloseTab'
@@ -52,6 +54,7 @@ export const createBrowserSlice = (set: StoreSet, get: StoreGet): BrowserSlice =
     browserTitle: '',
     browserControlMode: 'agent',
     browserAgentStep: '',
+    browserError: null,
     browserScreencastFrame: null,
     browserNetworkLog: [],
 
@@ -80,9 +83,13 @@ export const createBrowserSlice = (set: StoreSet, get: StoreGet): BrowserSlice =
             try {
                 const msg = JSON.parse(ev.data as string) as {
                     event?: string;
-                    data?: Record<string, unknown>;
+                    data?: string | Record<string, unknown>;
                 };
-                if (msg.event === 'browser_state' && msg.data) {
+                if (
+                    msg.event === 'browser_state' &&
+                    typeof msg.data === 'object' &&
+                    msg.data !== null
+                ) {
                     const d = msg.data;
                     const tabs = Array.isArray(d.tabs) ? (d.tabs as BrowserTabSummary[]) : [];
                     set({
@@ -93,13 +100,28 @@ export const createBrowserSlice = (set: StoreSet, get: StoreGet): BrowserSlice =
                         browserTitle: String(d.title || ''),
                         browserControlMode: (d.control_mode as BrowserControlMode) || 'agent',
                         browserAgentStep: String(d.agent_step || ''),
+                        browserError: null,
                     });
-                } else if (msg.event === 'screencast_frame' && msg.data) {
+                } else if (msg.event === 'browser_error') {
+                    const error =
+                        typeof msg.data === 'string'
+                            ? msg.data
+                            : (msg.data?.message ?? msg.data?.error ?? msg.data?.detail);
+                    set({ browserError: String(error || 'Browser error') });
+                } else if (
+                    msg.event === 'screencast_frame' &&
+                    typeof msg.data === 'object' &&
+                    msg.data !== null
+                ) {
                     const b64 = String(msg.data.data_base64 || '');
                     if (b64) {
                         set({ browserScreencastFrame: b64, browserActive: true });
                     }
-                } else if (msg.event === 'network_log' && msg.data) {
+                } else if (
+                    msg.event === 'network_log' &&
+                    typeof msg.data === 'object' &&
+                    msg.data !== null
+                ) {
                     const entries = Array.isArray(msg.data.entries)
                         ? (msg.data.entries as BrowserNetworkLogEntry[])
                         : [];
@@ -135,11 +157,15 @@ export const createBrowserSlice = (set: StoreSet, get: StoreGet): BrowserSlice =
         sendBrowserCmd(get, { action: 'release_control' });
     },
 
+    setBrowserError: (error: string | null) => set({ browserError: error }),
+
     browserNavigate: (url: string) => {
+        set({ browserError: null });
         sendBrowserCmd(get, { action: 'navigate', url });
     },
 
     browserNewTab: (url?: string) => {
+        set({ browserError: null });
         sendBrowserCmd(get, { action: 'new_tab', url });
     },
 
