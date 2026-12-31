@@ -3,6 +3,26 @@
 Thank you for your interest in contributing. Aegis is a solo-developer project
 opening up to the community — contributions of any kind are genuinely appreciated.
 
+## Start Here in 5 Minutes
+
+1. **Clone the repo:**
+   ```bash
+   git clone https://github.com/Gustavo324234/Aegis-Core.git
+   cd Aegis-Core
+   ```
+2. **Try the assistant without compiling Rust (Python 3.10+):**
+   ```bash
+   python tools/agent_sandbox/sandbox.py
+   ```
+3. **Full build (requires Rust 1.80+, Node.js 20+, `protoc`):**
+   ```bash
+   make build-embed
+   ```
+4. **Run checks before opening a PR:**
+   - Rust: `cargo fmt --all -- --check` and the Clippy command in [AGENTS.md](AGENTS.md)
+   - UI: `cd shell/ui && npx tsc --noEmit && npm run lint && npx vitest run`
+5. **Find a starter task:** browse [GitHub Issues labeled `good first issue`](https://github.com/Gustavo324234/Aegis-Core/issues?q=is%3Aopen+label%3A%22good+first+issue%22) or read [docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md) to orient yourself quickly.
+
 ---
 
 ## Ways to Contribute

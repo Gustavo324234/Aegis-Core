@@ -15,7 +15,8 @@
 | `shell/ui/` | React + Vite + Zustand + Tailwind desktop/web UI (proxies `/api` via `VITE_AEGIS_PORT`) |
 | `app/` | React Native / Expo mobile client |
 | `tools/` | `whatsapp_bridge/` (Node.js Baileys `:8100`), `agent_sandbox/`, `sync_tickets_master.py` |
-| `governance/` | `TICKETS_MASTER.md`, `EPIC_*.md`, `Tickets/CORE-NNN.md`, `AEGIS_MASTER_CODEX.md` |
+| `governance/` | Active `TICKETS_MASTER.md` & `Tickets/CORE-NNN.md`; historical epics, dispatches & patches archived in `governance/archive/` |
+| `scripts/` | Convenience helper scripts (`Iniciar_Aegis.bat`, `run_sandbox.bat`, `run_voice_daemon.bat`, `update.bat`, `update.ps1`, `deploy.py`) |
 | `docs/architecture/` | Deep design specs (`router_v3.md`, `autonomous_engineering.md`) |
 | `docs/WIRING_MAP.md` | End-to-end capability wiring matrix, canonical helpers ("do not reinvent"), and loose-wire backlog |
 | `docs/AEGIS_DELEGATION_PROTOCOL.md` | Standard Mission Spec template and post-execution review checklist for Aegis self-coding |
