@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/logo.png" alt="Aegis OS logo" width="88" />
+</p>
+
 # Aegis OS
 
 > **The self-hosted AI assistant that keeps working when free API tiers run out.**

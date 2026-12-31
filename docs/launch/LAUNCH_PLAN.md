@@ -18,7 +18,7 @@
   4. Expense/memory logging across turns.
 - [ ] GitHub repository settings:
   - Set Homepage to `https://aegis.orioncrea.com`.
-  - Upload a social preview image (e.g. from `Aegis-Web/og-image.png`).
+  - Upload `docs/assets/social-preview.png` (1280×640) as the repository Social Preview image.
   - Enable GitHub Discussions.
   - Review topics (`self-hosted`, `rust`, `llm-router`, `ai-assistant`, `multi-tenant`, `sqlcipher`).
 - [ ] Create the 12 starter GitHub Issues drafted below (with `good first issue` / `help wanted` labels).

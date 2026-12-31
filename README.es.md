@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/logo.png" alt="Logo de Aegis OS" width="88" />
+</p>
+
 # Aegis OS
 
 > **El asistente de IA autohospedado que sigue funcionando cuando se agotan los tiers gratuitos.**
