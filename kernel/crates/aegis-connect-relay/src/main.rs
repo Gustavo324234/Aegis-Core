@@ -593,3 +593,396 @@ async fn proxy_request(
 
     proxy_http_to_tenant(&state, &tenant, method, path, &headers, body).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::TunnelWsPayload;
+
+    fn test_state() -> Arc<RelayState> {
+        RelayState::new_with_fcm(
+            RelayAuthConfig {
+                hmac_secret: None,
+                static_tokens: HashMap::new(),
+                allow_dev_tokens: false,
+            },
+            FcmWakeConfig::from_env(),
+        )
+    }
+
+    #[tokio::test]
+    async fn routes_response_to_matching_pending_request() -> anyhow::Result<()> {
+        let state = test_state();
+        let id = Uuid::new_v4();
+        let (response_tx, response_rx) = oneshot::channel();
+        state.pending_responses.write().await.insert(
+            id,
+            PendingRequest {
+                connection_id: Uuid::new_v4(),
+                tx: response_tx,
+            },
+        );
+        let (tunnel_tx, _tunnel_rx) = mpsc::channel(1);
+        let frame = TunnelFrame::Response {
+            id,
+            status: 201,
+            headers: HashMap::new(),
+            body: Some(b"created".to_vec()),
+        };
+
+        handle_incoming_tunnel_frame(frame, &state, &tunnel_tx).await;
+
+        assert!(state.pending_responses.read().await.is_empty());
+        let response = response_rx.await?;
+        assert!(matches!(
+            response,
+            TunnelFrame::Response { status: 201, .. }
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ignores_unknown_response_and_malformed_wire_payload() {
+        let state = test_state();
+        let (tunnel_tx, _tunnel_rx) = mpsc::channel(1);
+        handle_incoming_tunnel_frame(
+            TunnelFrame::Response {
+                id: Uuid::new_v4(),
+                status: 200,
+                headers: HashMap::new(),
+                body: None,
+            },
+            &state,
+            &tunnel_tx,
+        )
+        .await;
+        assert!(state.pending_responses.read().await.is_empty());
+        assert!(serde_json::from_slice::<TunnelFrame>(b"{malformed").is_err());
+    }
+
+    #[tokio::test]
+    async fn routes_ws_data_and_removes_stream_on_close() {
+        let state = test_state();
+        let stream_id = Uuid::new_v4();
+        let (stream_tx, mut stream_rx) = mpsc::channel(1);
+        state.ws_streams.write().await.insert(
+            stream_id,
+            ActiveWsStream {
+                connection_id: Uuid::new_v4(),
+                tx: stream_tx,
+            },
+        );
+        let (tunnel_tx, _tunnel_rx) = mpsc::channel(1);
+
+        handle_incoming_tunnel_frame(
+            TunnelFrame::WsData {
+                stream_id,
+                payload: TunnelWsPayload::Text("hello".into()),
+            },
+            &state,
+            &tunnel_tx,
+        )
+        .await;
+        assert!(matches!(
+            stream_rx.recv().await,
+            Some(TunnelFrame::WsData { .. })
+        ));
+
+        handle_incoming_tunnel_frame(
+            TunnelFrame::WsClose {
+                stream_id,
+                code: Some(1000),
+                reason: Some("done".into()),
+            },
+            &state,
+            &tunnel_tx,
+        )
+        .await;
+        assert!(!state.ws_streams.read().await.contains_key(&stream_id));
+        assert!(matches!(
+            stream_rx.recv().await,
+            Some(TunnelFrame::WsClose {
+                code: Some(1000),
+                ..
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn slow_ws_stream_is_removed_and_tunnel_receives_backpressure_close() -> anyhow::Result<()>
+    {
+        let state = test_state();
+        let stream_id = Uuid::new_v4();
+        let (stream_tx, _stream_rx) = mpsc::channel(1);
+        stream_tx
+            .try_send(TunnelFrame::WsData {
+                stream_id,
+                payload: TunnelWsPayload::Text("queued".into()),
+            })
+            .map_err(|error| anyhow::anyhow!("failed to prefill stream queue: {error}"))?;
+        state.ws_streams.write().await.insert(
+            stream_id,
+            ActiveWsStream {
+                connection_id: Uuid::new_v4(),
+                tx: stream_tx,
+            },
+        );
+        let (tunnel_tx, mut tunnel_rx) = mpsc::channel(1);
+
+        handle_incoming_tunnel_frame(
+            TunnelFrame::WsData {
+                stream_id,
+                payload: TunnelWsPayload::Text("overflow".into()),
+            },
+            &state,
+            &tunnel_tx,
+        )
+        .await;
+
+        assert!(!state.ws_streams.read().await.contains_key(&stream_id));
+        let message = tunnel_rx
+            .recv()
+            .await
+            .ok_or_else(|| anyhow::anyhow!("tunnel closed before backpressure frame"))?;
+        let bytes = match message {
+            Message::Binary(bytes) => bytes,
+            other => anyhow::bail!("expected binary close frame, received {other:?}"),
+        };
+        let frame = serde_json::from_slice::<TunnelFrame>(&bytes)?;
+        assert!(matches!(
+            frame,
+            TunnelFrame::WsClose {
+                code: Some(1008),
+                ..
+            }
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn resolves_exact_and_legacy_tenant_names() {
+        let state = test_state();
+        let (tx, _rx) = mpsc::channel(1);
+        let connection_id = Uuid::new_v4();
+        state.tunnels.write().await.insert(
+            "team-a".into(),
+            TunnelRegistration {
+                connection_id,
+                token_fingerprint: "fingerprint".into(),
+                tx,
+            },
+        );
+
+        assert_eq!(
+            resolve_tunnel(&state, "team-a").await.map(|v| v.0),
+            Some(connection_id)
+        );
+        assert_eq!(
+            resolve_tunnel(&state, "TEAM_A").await.map(|v| v.0),
+            Some(connection_id)
+        );
+        assert!(resolve_tunnel(&state, "missing").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn routes_ws_handshake_results_and_ignores_unknown_streams() -> anyhow::Result<()> {
+        let state = test_state();
+        let (tunnel_tx, _tunnel_rx) = mpsc::channel(1);
+        let accepted_id = Uuid::new_v4();
+        let rejected_id = Uuid::new_v4();
+        let (accepted_tx, accepted_rx) = oneshot::channel();
+        let (rejected_tx, rejected_rx) = oneshot::channel();
+        {
+            let mut pending = state.pending_ws_opens.write().await;
+            pending.insert(
+                accepted_id,
+                PendingWsOpen {
+                    connection_id: Uuid::new_v4(),
+                    tx: accepted_tx,
+                },
+            );
+            pending.insert(
+                rejected_id,
+                PendingWsOpen {
+                    connection_id: Uuid::new_v4(),
+                    tx: rejected_tx,
+                },
+            );
+        }
+
+        handle_incoming_tunnel_frame(
+            TunnelFrame::WsAccepted {
+                stream_id: accepted_id,
+                selected_protocol: Some("chat".into()),
+            },
+            &state,
+            &tunnel_tx,
+        )
+        .await;
+        handle_incoming_tunnel_frame(
+            TunnelFrame::WsRejected {
+                stream_id: rejected_id,
+                status: 403,
+                body: Some(b"denied".to_vec()),
+            },
+            &state,
+            &tunnel_tx,
+        )
+        .await;
+        handle_incoming_tunnel_frame(
+            TunnelFrame::WsAccepted {
+                stream_id: Uuid::new_v4(),
+                selected_protocol: None,
+            },
+            &state,
+            &tunnel_tx,
+        )
+        .await;
+
+        assert!(state.pending_ws_opens.read().await.is_empty());
+        match accepted_rx.await? {
+            TunnelFrame::WsAccepted {
+                stream_id,
+                selected_protocol,
+            } => {
+                assert_eq!(stream_id, accepted_id);
+                assert_eq!(selected_protocol.as_deref(), Some("chat"));
+            }
+            _ => anyhow::bail!("expected accepted WebSocket handshake"),
+        }
+        match rejected_rx.await? {
+            TunnelFrame::WsRejected {
+                stream_id,
+                status,
+                body,
+            } => {
+                assert_eq!(stream_id, rejected_id);
+                assert_eq!(status, 403);
+                assert_eq!(body.as_deref(), Some(b"denied".as_slice()));
+            }
+            _ => anyhow::bail!("expected rejected WebSocket handshake"),
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn proxy_rejects_oversized_and_offline_requests_without_creating_pending_work() {
+        let state = test_state();
+        let headers = HeaderMap::new();
+        let too_large = proxy_http_to_tenant(
+            &state,
+            "team-a",
+            Method::GET,
+            "/".into(),
+            &headers,
+            Bytes::from(vec![0; MAX_TUNNEL_BODY_BYTES + 1]),
+        )
+        .await;
+        assert_eq!(too_large.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let offline = proxy_http_to_tenant(
+            &state,
+            "team-a",
+            Method::GET,
+            "/".into(),
+            &headers,
+            Bytes::new(),
+        )
+        .await;
+        assert_eq!(offline.status(), StatusCode::NOT_FOUND);
+        assert!(state.pending_responses.read().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn proxy_forwards_request_and_builds_response_while_filtering_hop_headers(
+    ) -> anyhow::Result<()> {
+        let state = test_state();
+        let (tunnel_tx, mut tunnel_rx) = mpsc::channel(1);
+        let connection_id = Uuid::new_v4();
+        state.tunnels.write().await.insert(
+            "team-a".into(),
+            TunnelRegistration {
+                connection_id,
+                token_fingerprint: "fp".into(),
+                tx: tunnel_tx,
+            },
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert("host", "public.example".parse()?);
+        headers.insert("x-request", "kept".parse()?);
+        let proxy_state = state.clone();
+        let request_task = tokio::spawn(async move {
+            proxy_http_to_tenant(
+                &proxy_state,
+                "team-a",
+                Method::POST,
+                "/resource".into(),
+                &headers,
+                Bytes::from_static(b"input"),
+            )
+            .await
+        });
+        let message = tunnel_rx
+            .recv()
+            .await
+            .ok_or_else(|| anyhow::anyhow!("tunnel closed before request frame"))?;
+        let bytes = match message {
+            Message::Binary(bytes) => bytes,
+            other => anyhow::bail!("expected request frame, received {other:?}"),
+        };
+        let frame: TunnelFrame = serde_json::from_slice(&bytes)?;
+        let request_id = match frame {
+            TunnelFrame::Request {
+                id,
+                method,
+                path,
+                headers,
+                body,
+            } => {
+                assert_eq!(method, "POST");
+                assert_eq!(path, "/resource");
+                assert_eq!(headers.get("x-request").map(String::as_str), Some("kept"));
+                assert!(!headers.contains_key("host"));
+                assert_eq!(body.as_deref(), Some(b"input".as_slice()));
+                id
+            }
+            _ => anyhow::bail!("expected HTTP request frame"),
+        };
+        handle_incoming_tunnel_frame(
+            TunnelFrame::Response {
+                id: request_id,
+                status: 202,
+                headers: HashMap::from([
+                    ("x-result".into(), "ok".into()),
+                    ("connection".into(), "close".into()),
+                ]),
+                body: Some(b"done".to_vec()),
+            },
+            &state,
+            &state
+                .tunnels
+                .read()
+                .await
+                .get("team-a")
+                .ok_or_else(|| anyhow::anyhow!("tunnel disappeared"))?
+                .tx,
+        )
+        .await;
+        let response = request_task.await?;
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        assert_eq!(
+            response
+                .headers()
+                .get("x-result")
+                .and_then(|v| v.to_str().ok()),
+            Some("ok")
+        );
+        assert!(!response.headers().contains_key("connection"));
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), MAX_TUNNEL_BODY_BYTES)
+                .await?
+                .as_ref(),
+            b"done"
+        );
+        Ok(())
+    }
+}

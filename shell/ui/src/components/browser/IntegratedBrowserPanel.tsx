@@ -25,6 +25,7 @@ export const IntegratedBrowserPanel: React.FC = () => {
         browserUrl,
         browserControlMode,
         browserAgentStep,
+        browserError,
         browserScreencastFrame,
         browserNetworkLog,
         setBrowserPanelOpen,
@@ -38,6 +39,7 @@ export const IntegratedBrowserPanel: React.FC = () => {
         browserSendMouse,
         browserSendKey,
         browserSendScroll,
+        setBrowserError,
     } = useAegisStore(
         useShallow((s) => ({
             tenantId: s.tenantId,
@@ -47,6 +49,7 @@ export const IntegratedBrowserPanel: React.FC = () => {
             browserUrl: s.browserUrl,
             browserControlMode: s.browserControlMode,
             browserAgentStep: s.browserAgentStep,
+            browserError: s.browserError,
             browserScreencastFrame: s.browserScreencastFrame,
             browserNetworkLog: s.browserNetworkLog,
             setBrowserPanelOpen: s.setBrowserPanelOpen,
@@ -60,6 +63,7 @@ export const IntegratedBrowserPanel: React.FC = () => {
             browserSendMouse: s.browserSendMouse,
             browserSendKey: s.browserSendKey,
             browserSendScroll: s.browserSendScroll,
+            setBrowserError: s.setBrowserError,
         })),
     );
 
@@ -319,6 +323,19 @@ export const IntegratedBrowserPanel: React.FC = () => {
             )}
 
             {/* Viewport */}
+            {browserError && (
+                <div role="alert" className="shrink-0 flex items-start justify-between gap-3 border-b border-red-500/30 bg-red-950/70 px-3 py-2 text-sm text-red-100">
+                    <p className="min-w-0 break-words">{browserError}</p>
+                    <button
+                        type="button"
+                        onClick={() => setBrowserError(null)}
+                        className="shrink-0 rounded p-0.5 text-red-200/70 hover:bg-red-400/10 hover:text-white"
+                        aria-label={t('close')}
+                    >
+                        <X className="h-4 w-4" />
+                    </button>
+                </div>
+            )}
             <div
                 className={`flex-1 min-h-0 relative bg-black flex items-center justify-center overflow-hidden ${
                     !isUserMode ? 'ring-1 ring-inset ring-cyan-500/30' : 'ring-1 ring-inset ring-emerald-500/40'
