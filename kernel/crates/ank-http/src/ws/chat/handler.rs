@@ -86,6 +86,7 @@ pub(super) async fn handle_chat(
     mut socket: WebSocket,
     tenant_id: String,
     session_key_hash: String,
+    is_master: bool,
     state: AppState,
 ) {
     let hash = session_key_hash;
@@ -611,6 +612,7 @@ pub(super) async fn handle_chat(
             }
 
             let mut pcb = PCB::new(tenant_id.clone(), 5, effective_prompt);
+            pcb.is_master = is_master;
             pcb.requires_vision = !pending_images.is_empty();
             pcb.pending_images = pending_images;
             pcb.model_pref = pref;

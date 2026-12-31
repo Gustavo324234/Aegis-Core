@@ -276,7 +276,7 @@ async fn fs_tree(
 
     let dto = tokio::task::spawn_blocking(move || -> anyhow::Result<FileTreeDto> {
         let db = TenantDB::open(&auth.tenant_id, &auth.session_key_hash)?;
-        let settings = WorkspaceConfig::load_all(&db)?;
+        let settings = WorkspaceConfig::load_all_for_tenant(&db, auth.is_master)?;
         let root_canon = resolve_tenant_project_root(
             &data_dir,
             &auth.tenant_id,
@@ -313,8 +313,8 @@ async fn fs_file(
     let result = tokio::task::spawn_blocking(move || -> Result<FileContentDto, FsFileError> {
         let db = TenantDB::open(&auth.tenant_id, &auth.session_key_hash)
             .map_err(|e| FsFileError::Internal(e.to_string()))?;
-        let settings =
-            WorkspaceConfig::load_all(&db).map_err(|e| FsFileError::Internal(e.to_string()))?;
+        let settings = WorkspaceConfig::load_all_for_tenant(&db, auth.is_master)
+            .map_err(|e| FsFileError::Internal(e.to_string()))?;
         let root_canon = resolve_tenant_project_root(
             &data_dir,
             &auth.tenant_id,

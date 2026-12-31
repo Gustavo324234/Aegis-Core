@@ -46,7 +46,9 @@ jobs:
         run: cargo test --workspace
 
       - name: agent eval smoke (CORE-497)
-        run: cargo test -p ank-core --test agent_eval_smoke -- --nocapture
+        run: |
+          cargo test -p ank-core --test agent_eval_smoke -- --nocapture
+          cargo test -p ank-core --test multi_tenant_isolation -- --nocapture
 
       - name: Clear cargo-deny advisory database
         run: rm -rf ~/.cargo/advisory-dbs

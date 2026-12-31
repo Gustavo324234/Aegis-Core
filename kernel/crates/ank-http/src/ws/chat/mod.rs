@@ -122,8 +122,9 @@ pub async fn ws_chat_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
-    let (session_key_hash, protocol_header) =
-        match crate::citadel::authenticate_ws_upgrade(&state, &tenant_id, &headers, "ChatWS").await
+    let (auth, protocol_header) =
+        match crate::citadel::authenticate_ws_upgrade_full(&state, &tenant_id, &headers, "ChatWS")
+            .await
         {
             Ok(res) => res,
             Err(resp) => return resp,
@@ -135,7 +136,15 @@ pub async fn ws_chat_handler(
         ws
     };
 
-    ws.on_upgrade(move |socket| handler::handle_chat(socket, tenant_id, session_key_hash, state))
+    ws.on_upgrade(move |socket| {
+        handler::handle_chat(
+            socket,
+            tenant_id,
+            auth.session_key_hash,
+            auth.is_master,
+            state,
+        )
+    })
 }
 
 /// CORE-FIX (A4): structured error event for the client. `code` is a stable

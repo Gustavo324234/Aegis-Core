@@ -354,6 +354,9 @@ async fn set_project_autonomous(
     auth: CitadelAuthenticated,
     Json(body): Json<SetAutonomousRequest>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
+    if !auth.is_master {
+        return Err(StatusCode::FORBIDDEN);
+    }
     let pid_for_db = project_id.clone();
     let enabled = body.enabled;
     ank_core::enclave::TenantDB::with_async(auth.tenant_id, auth.session_key_hash, move |db| {

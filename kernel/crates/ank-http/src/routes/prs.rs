@@ -38,7 +38,7 @@ async fn list_prs(
 
     let prs = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<ManagedPr>> {
         let db = TenantDB::open(&auth.tenant_id, &auth.session_key_hash)?;
-        let settings = WorkspaceConfig::load_all(&db)?;
+        let settings = WorkspaceConfig::load_all_for_tenant(&db, auth.is_master)?;
         let Ok(bridge) = GitHubBridge::new(&settings) else {
             return Ok(Vec::new());
         };
@@ -131,7 +131,7 @@ async fn patch_pr_endpoint(
 
     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
         let db = TenantDB::open(&auth.tenant_id, &auth.session_key_hash)?;
-        let settings = WorkspaceConfig::load_all(&db)?;
+        let settings = WorkspaceConfig::load_all_for_tenant(&db, auth.is_master)?;
         let bridge = Arc::new(GitHubBridge::new(&settings)?);
         let manager = PrManager::new(Arc::clone(&bridge), (*ws_tx).clone());
 

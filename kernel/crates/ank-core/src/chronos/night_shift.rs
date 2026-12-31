@@ -48,7 +48,19 @@ impl Drop for AutodevFlightGuard {
     }
 }
 
-pub fn resolve_project_root_for_tenant(tenant_id: &str, session_key: &str) -> Option<PathBuf> {
+pub fn resolve_project_root_for_tenant(
+    tenant_id: &str,
+    session_key: &str,
+    is_master: bool,
+) -> Option<PathBuf> {
+    if !is_master {
+        let data_dir = std::env::var("AEGIS_DATA_DIR").unwrap_or_else(|_| ".".to_string());
+        let isolated = PathBuf::from(data_dir)
+            .join("users")
+            .join(tenant_id)
+            .join("workspace");
+        return isolated.is_dir().then_some(isolated);
+    }
     if let Ok(env_root) = std::env::var("AEGIS_AUTODEV_REPO_PATH") {
         let p = PathBuf::from(env_root.trim());
         if p.is_dir() {
@@ -57,7 +69,9 @@ pub fn resolve_project_root_for_tenant(tenant_id: &str, session_key: &str) -> Op
     }
     if !session_key.trim().is_empty() && session_key != "default" {
         if let Ok(db) = crate::enclave::TenantDB::open(tenant_id, session_key) {
-            if let Ok(settings) = crate::workspace::config::WorkspaceConfig::load_all(&db) {
+            if let Ok(settings) =
+                crate::workspace::config::WorkspaceConfig::load_all_for_tenant(&db, true)
+            {
                 if let Some(root) = settings.project_root.as_deref().map(str::trim) {
                     let p = PathBuf::from(root);
                     if p.is_dir() {
@@ -158,7 +172,10 @@ pub async fn run_night_shift_for_tenant(
     }
     let _flight_guard = AutodevFlightGuard;
 
-    let Some(project_root) = resolve_project_root_for_tenant(tenant_id, session_key) else {
+    let autodev_host_mode = std::env::var("AEGIS_AUTODEV_ENABLED").as_deref() == Ok("1");
+    let Some(project_root) =
+        resolve_project_root_for_tenant(tenant_id, session_key, autodev_host_mode)
+    else {
         return NightShiftCycleSummary {
             project_id: "unknown".to_string(),
             dispatched_task_title: None,
