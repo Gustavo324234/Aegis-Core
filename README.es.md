@@ -87,14 +87,14 @@ Aegis está en desarrollo activo y entrando en **beta pública**. Separamos lo q
 
 ---
 
-## Cómo se compara
+## Cuándo usar Aegis
 
-Distintas herramientas autohospedadas optimizan para objetivos distintos:
+Aegis está pensado para personas y equipos chicos que buscan:
 
-- **Si buscás una UI de chat pulida sobre Ollama o modelos locales**, [Open WebUI](https://github.com/open-webui/open-webui) es excelente.
-- **Si buscás un chat multiprovedor para equipos**, [LibreChat](https://github.com/danny-avila/LibreChat) es una muy buena opción.
-- **Si buscás un espacio RAG enfocado en documentos**, [AnythingLLM](https://github.com/Mintplex-Labs/anything-llm) está muy bien resuelto.
-- **Aegis se enfoca en** un único binario en Rust que combina rotación multi-cuenta sobre tiers gratuitos (Router v3), enclaves cifrados por usuario con SQLCipher y agentes en segundo plano dentro de una sola conversación continua.
+- **Despliegue sin dependencias externas:** un único binario nativo en Rust en lugar de stacks pesados con múltiples contenedores y bases de datos.
+- **Inferencia gratuita e híbrida sin cortes:** rotación automática de cuentas y proveedores cuando una clave gratuita alcanza el límite `429`.
+- **Aislamiento real por usuario en un mismo servidor:** enclaves independientes cifrados con SQLCipher para cada cuenta en un VPS liviano o servidor casero.
+- **Ejecución continua en segundo plano:** tareas largas que notifican dentro de una misma conversación sin bloquear el chat.
 
 ---
 

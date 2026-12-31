@@ -87,14 +87,14 @@ Aegis is actively developed and entering **public beta**. We separate the parts 
 
 ---
 
-## How It Compares
+## When to Use Aegis
 
-Different self-hosted AI tools optimize for different jobs:
+Aegis is built for people and small teams who want:
 
-- **If you want a polished chat UI over Ollama or local models**, [Open WebUI](https://github.com/open-webui/open-webui) is great.
-- **If you want a multi-provider team chat frontend**, [LibreChat](https://github.com/danny-avila/LibreChat) is a strong choice.
-- **If you want an embedded RAG workspace for documents**, [AnythingLLM](https://github.com/Mintplex-Labs/anything-llm) focuses deeply on that.
-- **Aegis focuses on** a single Rust binary combining multi-account free-tier rotation (Router v3), per-user SQLCipher-encrypted enclaves, and non-blocking background agents inside one continuous conversation.
+- **Zero-dependency deployment:** a single native Rust binary instead of multi-container database and runtime stacks.
+- **Uninterrupted free & hybrid inference:** automatic account and provider rotation when individual free API keys hit `429` limits.
+- **True per-user isolation on a shared server:** separate SQLCipher-encrypted enclaves per user on a modest VPS or home machine.
+- **Continuous background execution:** long-running tasks that report back into one persistent chat without blocking the conversation.
 
 ---
 
