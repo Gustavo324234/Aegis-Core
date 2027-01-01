@@ -255,15 +255,229 @@ async fn upload(
     )
     .await?;
 
-    fs::write(&file_path, file_data)
+    fs::write(&file_path, &file_data)
         .await
         .map_err(|e| AegisHttpError::Internal(anyhow::Error::from(e)))?;
+
+    let safe_name_for_extract = safe_name.clone();
+    let bytes_for_extract = file_data;
+    let extracted = tokio::task::spawn_blocking(move || {
+        extract_uploaded_text(&safe_name_for_extract, &bytes_for_extract)
+    })
+    .await
+    .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("extraction task failed: {e}")))?;
+
+    let (extracted_text, char_count, truncated, extraction_status) = match extracted {
+        Some((text, was_truncated)) if !text.is_empty() => {
+            let count = text.chars().count();
+            (Some(text), count, was_truncated, "extracted")
+        }
+        _ => (None, 0usize, false, "stored_only"),
+    };
 
     Ok(Json(json!({
         "status": "success",
         "filename": safe_name,
-        "message": "File injected successfully"
+        "message": "File injected successfully",
+        "extracted_text": extracted_text,
+        "char_count": char_count,
+        "truncated": truncated,
+        "extraction_status": extraction_status,
     })))
+}
+
+const MAX_EXTRACTED_CHARS: usize = 12_000;
+const MAX_ZIP_XML_BYTES: u64 = 4 * 1024 * 1024;
+
+fn cap_chars(input: &str, max_chars: usize) -> (String, bool) {
+    let trimmed = input.trim();
+    let mut chars = trimmed.chars();
+    let collected: String = chars.by_ref().take(max_chars).collect();
+    let truncated = chars.next().is_some();
+    (collected, truncated)
+}
+
+fn decode_xml_entities(input: &str) -> String {
+    input
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+}
+
+fn strip_xml_to_text(xml: &str, block_end_tags: &[&str]) -> String {
+    let mut normalized = xml.to_string();
+    for tag in block_end_tags {
+        normalized = normalized.replace(tag, "\n");
+    }
+    let mut out = String::with_capacity(normalized.len() / 2);
+    let mut in_tag = false;
+    for ch in normalized.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    let decoded = decode_xml_entities(&out);
+    let mut lines = Vec::new();
+    for line in decoded.lines() {
+        let t = line.trim();
+        if !t.is_empty() {
+            lines.push(t);
+        }
+    }
+    lines.join("\n")
+}
+
+fn read_zip_entry_string<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    name: &str,
+) -> Option<String> {
+    use std::io::Read as _;
+    let entry = archive.by_name(name).ok()?;
+    let mut buf = Vec::new();
+    entry.take(MAX_ZIP_XML_BYTES).read_to_end(&mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn extract_docx_text(bytes: &[u8]) -> Option<String> {
+    let cursor = std::io::Cursor::new(bytes);
+    let mut archive = zip::ZipArchive::new(cursor).ok()?;
+    let xml = read_zip_entry_string(&mut archive, "word/document.xml")?;
+    let text = strip_xml_to_text(&xml, &["</w:p>", "</w:tr>", "<w:br/>", "<w:cr/>"]);
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+fn extract_xlsx_text(bytes: &[u8]) -> Option<String> {
+    let cursor = std::io::Cursor::new(bytes);
+    let mut archive = zip::ZipArchive::new(cursor).ok()?;
+    let mut sections = Vec::new();
+    if let Some(shared) = read_zip_entry_string(&mut archive, "xl/sharedStrings.xml") {
+        let text = strip_xml_to_text(&shared, &["</si>", "</t>"]);
+        if !text.is_empty() {
+            sections.push(format!("[Shared Strings]\n{text}"));
+        }
+    }
+    for idx in 1..=3 {
+        let sheet_name = format!("xl/worksheets/sheet{idx}.xml");
+        if let Some(sheet_xml) = read_zip_entry_string(&mut archive, &sheet_name) {
+            let text = strip_xml_to_text(&sheet_xml, &["</row>", "</c>"]);
+            if !text.is_empty() {
+                sections.push(format!("[Sheet {idx}]\n{text}"));
+            }
+        }
+    }
+    let joined = sections.join("\n\n");
+    if joined.is_empty() {
+        None
+    } else {
+        Some(joined)
+    }
+}
+
+/// Best-effort pure-Rust literal string extractor for uncompressed PDF text blocks.
+fn extract_pdf_text(bytes: &[u8]) -> Option<String> {
+    let raw = String::from_utf8_lossy(bytes);
+    let mut out = String::new();
+    let mut pos = 0usize;
+    let raw_bytes = raw.as_bytes();
+    while pos < raw_bytes.len() && out.chars().count() < MAX_EXTRACTED_CHARS {
+        let Some(bt_rel) = raw[pos..].find("BT") else {
+            break;
+        };
+        let bt_start = pos + bt_rel + 2;
+        let Some(et_rel) = raw[bt_start..].find("ET") else {
+            break;
+        };
+        let block = &raw[bt_start..bt_start + et_rel];
+        let mut chars = block.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '(' {
+                let mut segment = String::new();
+                let mut depth = 1usize;
+                while let Some(c) = chars.next() {
+                    if c == '\\' {
+                        match chars.next() {
+                            Some('n') => segment.push('\n'),
+                            Some('r') => segment.push('\r'),
+                            Some('t') => segment.push('\t'),
+                            Some('(') => segment.push('('),
+                            Some(')') => segment.push(')'),
+                            Some('\\') => segment.push('\\'),
+                            Some(other) => segment.push(other),
+                            None => break,
+                        }
+                    } else if c == '(' {
+                        depth += 1;
+                        segment.push(c);
+                    } else if c == ')' {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                        segment.push(c);
+                    } else {
+                        segment.push(c);
+                    }
+                }
+                let t = segment.trim();
+                if !t.is_empty() {
+                    if !out.is_empty() {
+                        out.push(' ');
+                    }
+                    out.push_str(t);
+                }
+            }
+        }
+        pos = bt_start + et_rel + 2;
+    }
+    let trimmed = out.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+pub(crate) fn extract_uploaded_text(filename: &str, bytes: &[u8]) -> Option<(String, bool)> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let lower = filename.to_ascii_lowercase();
+    let ext = lower
+        .rsplit_once('.')
+        .map(|(_, e)| e)
+        .unwrap_or(lower.as_str());
+
+    let raw_text = match ext {
+        "txt" | "md" | "markdown" | "csv" | "tsv" | "json" | "yaml" | "yml" | "toml" | "xml"
+        | "html" | "htm" | "css" | "js" | "ts" | "tsx" | "jsx" | "rs" | "py" | "go" | "java"
+        | "c" | "cpp" | "h" | "hpp" | "sh" | "bash" | "ps1" | "sql" | "log" | "ini" | "cfg"
+        | "conf" | "env" | "dockerfile" => {
+            if bytes.contains(&0) {
+                return None;
+            }
+            String::from_utf8_lossy(bytes).into_owned()
+        }
+        "docx" => extract_docx_text(bytes)?,
+        "xlsx" => extract_xlsx_text(bytes)?,
+        "pdf" => extract_pdf_text(bytes)?,
+        _ => return None,
+    };
+
+    let (capped, truncated) = cap_chars(&raw_text, MAX_EXTRACTED_CHARS);
+    if capped.is_empty() {
+        None
+    } else {
+        Some((capped, truncated))
+    }
 }
 
 /// Computes existing workspace usage (recursive, excluding `target_file` when overwriting)
@@ -701,5 +915,45 @@ mod tests {
             .await
             .expect_err("file count quota must reject");
         assert!(matches!(err_count, AegisHttpError::PayloadTooLarge(_)));
+    }
+
+    #[test]
+    fn extract_uploaded_text_handles_plain_binary_and_docx() {
+        use std::io::Write as _;
+
+        // Plain CSV
+        let (csv_text, truncated) =
+            super::extract_uploaded_text("report.csv", b"col1,col2\n1,2\n").expect("csv extract");
+        assert_eq!(csv_text, "col1,col2\n1,2");
+        assert!(!truncated);
+
+        // Truncation cap
+        let big = "a".repeat(super::MAX_EXTRACTED_CHARS + 50);
+        let (capped, was_truncated) =
+            super::extract_uploaded_text("notes.txt", big.as_bytes()).expect("txt extract");
+        assert_eq!(capped.chars().count(), super::MAX_EXTRACTED_CHARS);
+        assert!(was_truncated);
+
+        // Binary NUL rejected
+        assert!(super::extract_uploaded_text("fake.txt", b"hello\0world").is_none());
+
+        // Minimal valid .docx zip archive
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            let options = zip::write::SimpleFileOptions::default();
+            writer
+                .start_file("word/document.xml", options)
+                .expect("start xml");
+            writer
+                .write_all(br#"<w:document><w:body><w:p><w:r><w:t>Hello &amp; welcome</w:t></w:r></w:p><w:p><w:r><w:t>Second line</w:t></w:r></w:p></w:body></w:document>"#)
+                .expect("write xml");
+            writer.finish().expect("finish zip");
+        }
+        let docx_bytes = cursor.into_inner();
+        let (docx_text, docx_trunc) =
+            super::extract_uploaded_text("doc.docx", &docx_bytes).expect("docx extract");
+        assert_eq!(docx_text, "Hello & welcome\nSecond line");
+        assert!(!docx_trunc);
     }
 }

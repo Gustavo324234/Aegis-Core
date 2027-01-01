@@ -20,6 +20,7 @@ pub struct RouterStats {
     pub open_provider_circuits: HashMap<String, u64>,
     pub open_model_circuits: HashMap<String, u64>,
     pub sticky_decisions: Vec<StickyDecisionStat>,
+    pub resilience: rate_tracker::ResilienceMetrics,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -161,6 +162,7 @@ impl CognitiveRouter {
             open_provider_circuits: self.tracker.open_provider_circuits().await,
             open_model_circuits: self.tracker.open_model_circuits().await,
             sticky_decisions,
+            resilience: self.tracker.resilience_metrics(),
         }
     }
 

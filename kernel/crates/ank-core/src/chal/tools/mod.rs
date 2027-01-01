@@ -85,14 +85,15 @@ impl CognitiveHAL {
         if !pcb.is_master {
             return vec![];
         }
-        let tenant_id = pcb.tenant_id.as_deref().unwrap_or("default");
-        let Some(session_key) = Self::valid_pcb_session_key(pcb) else {
+        let tenant_id = pcb.tenant_id.as_deref().unwrap_or("default").to_string();
+        let Some(session_key) = Self::valid_pcb_session_key(pcb).map(str::to_string) else {
             return vec![];
         };
-        match crate::enclave::TenantDB::open(tenant_id, session_key) {
-            Ok(db) => db.get_approved_paths().unwrap_or_default(),
-            Err(_) => vec![],
-        }
+        crate::enclave::TenantDB::with_async(tenant_id, session_key, |db| {
+            Ok(db.get_approved_paths().unwrap_or_default())
+        })
+        .await
+        .unwrap_or_default()
     }
 
     /// CORE-276 (autonomous mode): whether the project the calling agent belongs
@@ -119,14 +120,15 @@ impl CognitiveHAL {
                 None => return false,
             }
         };
-        let tenant_id = pcb.tenant_id.as_deref().unwrap_or("default");
-        let Some(session_key) = Self::valid_pcb_session_key(pcb) else {
+        let tenant_id = pcb.tenant_id.as_deref().unwrap_or("default").to_string();
+        let Some(session_key) = Self::valid_pcb_session_key(pcb).map(str::to_string) else {
             return false;
         };
-        match crate::enclave::TenantDB::open(tenant_id, session_key) {
-            Ok(db) => db.is_project_autonomous(&project_id),
-            Err(_) => false,
-        }
+        crate::enclave::TenantDB::with_async(tenant_id, session_key, move |db| {
+            Ok(db.is_project_autonomous(&project_id))
+        })
+        .await
+        .unwrap_or(false)
     }
 
     pub(super) fn strip_unc_prefix(path: &std::path::Path) -> std::path::PathBuf {

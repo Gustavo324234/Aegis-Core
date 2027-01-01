@@ -1,0 +1,29 @@
+services:
+  aegis:
+    image: ghcr.io/gustavo324234/aegis-core:latest
+    container_name: aegis-os
+    restart: unless-stopped
+    ports:
+      # Bound to loopback by default; place behind Caddy, Nginx, Traefik, or Coolify proxy.
+      - "127.0.0.1:8000:8000"
+    environment:
+      AEGIS_HOST: "0.0.0.0"
+      AEGIS_PORT: "8000"
+      AEGIS_DATA_DIR: "/var/lib/aegis"
+      # Set a strong random master key before deploying in production:
+      # AEGIS_ROOT_KEY: "${AEGIS_ROOT_KEY}"
+      # Optional shared free-tier provider keys (Router v3 rotates automatically):
+      # GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      # GROQ_API_KEY: "${GROQ_API_KEY:-}"
+      # OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+    volumes:
+      - aegis_data:/var/lib/aegis
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  aegis_data:

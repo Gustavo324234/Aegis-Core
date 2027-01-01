@@ -143,6 +143,20 @@ impl MasterEnclave {
         .context("Failed to init tenant_invites table")?;
 
         conn.execute(
+            "CREATE TABLE IF NOT EXISTS virtual_api_keys (
+                key_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                label TEXT NOT NULL,
+                key_hash TEXT NOT NULL UNIQUE,
+                scope TEXT NOT NULL DEFAULT 'inference',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                revoked INTEGER NOT NULL DEFAULT 0
+            )",
+            [],
+        )
+        .context("Failed to init virtual_api_keys table")?;
+
+        conn.execute(
             "CREATE TABLE IF NOT EXISTS system_config (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL,
@@ -986,6 +1000,131 @@ impl MasterEnclave {
             .into_iter()
             .find(|cfg| cfg.tenant_id == tenant_id))
     }
+
+    // ─── Scoped Virtual API Keys (stateless /v1 inference gateway) ───────
+
+    pub async fn create_virtual_key(
+        &self,
+        tenant_id: &str,
+        label: &str,
+        scope: &str,
+    ) -> Result<CreatedVirtualKey> {
+        let key_id = uuid::Uuid::new_v4().to_string();
+        let raw_key = format!(
+            "sk-aegis-{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        let key_hash = format!("{:x}", Sha256::digest(raw_key.as_bytes()));
+        let clean_label = label.trim();
+        let stored_label = if clean_label.is_empty() {
+            "API Key".to_string()
+        } else {
+            clean_label.chars().take(64).collect()
+        };
+        let stored_scope = if scope.trim().is_empty() {
+            "inference".to_string()
+        } else {
+            scope.trim().to_string()
+        };
+
+        let conn = self.connection.lock().await;
+        conn.execute(
+            "INSERT INTO virtual_api_keys (key_id, tenant_id, label, key_hash, scope, revoked)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0)",
+            rusqlite::params![key_id, tenant_id, stored_label, key_hash, stored_scope],
+        )?;
+
+        Ok(CreatedVirtualKey {
+            key_id,
+            raw_key,
+            label: stored_label,
+            scope: stored_scope,
+        })
+    }
+
+    pub async fn verify_virtual_key(&self, raw_key: &str) -> Result<Option<VirtualKeyRecord>> {
+        let trimmed = raw_key.trim();
+        if !trimmed.starts_with("sk-aegis-") {
+            return Ok(None);
+        }
+        let key_hash = format!("{:x}", Sha256::digest(trimmed.as_bytes()));
+        let conn = self.connection.lock().await;
+        let mut stmt = conn.prepare(
+            "SELECT key_id, tenant_id, label, scope, COALESCE(created_at, ''), revoked
+             FROM virtual_api_keys
+             WHERE key_hash = ?1 AND revoked = 0
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query_map(rusqlite::params![key_hash], |row| {
+            let revoked_int: i64 = row.get(5)?;
+            Ok(VirtualKeyRecord {
+                key_id: row.get(0)?,
+                tenant_id: row.get(1)?,
+                label: row.get(2)?,
+                scope: row.get(3)?,
+                created_at: row.get(4)?,
+                revoked: revoked_int != 0,
+            })
+        })?;
+        match rows.next() {
+            Some(row) => Ok(Some(row?)),
+            None => Ok(None),
+        }
+    }
+
+    pub async fn list_virtual_keys(&self, tenant_id: &str) -> Result<Vec<VirtualKeyRecord>> {
+        let conn = self.connection.lock().await;
+        let mut stmt = conn.prepare(
+            "SELECT key_id, tenant_id, label, scope, COALESCE(created_at, ''), revoked
+             FROM virtual_api_keys
+             WHERE tenant_id = ?1
+             ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![tenant_id], |row| {
+            let revoked_int: i64 = row.get(5)?;
+            Ok(VirtualKeyRecord {
+                key_id: row.get(0)?,
+                tenant_id: row.get(1)?,
+                label: row.get(2)?,
+                scope: row.get(3)?,
+                created_at: row.get(4)?,
+                revoked: revoked_int != 0,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub async fn revoke_virtual_key(&self, tenant_id: &str, key_id: &str) -> Result<bool> {
+        let conn = self.connection.lock().await;
+        let updated = conn.execute(
+            "UPDATE virtual_api_keys SET revoked = 1 WHERE tenant_id = ?1 AND key_id = ?2 AND revoked = 0",
+            rusqlite::params![tenant_id, key_id],
+        )?;
+        Ok(updated > 0)
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct VirtualKeyRecord {
+    pub key_id: String,
+    pub tenant_id: String,
+    pub label: String,
+    pub scope: String,
+    pub created_at: String,
+    pub revoked: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CreatedVirtualKey {
+    pub key_id: String,
+    pub raw_key: String,
+    pub label: String,
+    pub scope: String,
 }
 
 impl MasterEnclave {
@@ -1246,6 +1385,43 @@ mod tests {
             enclave.get_tenant_24_7_config("alice").await?.is_none(),
             "rotating the tenant password must purge the stale 24/7 session key"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_virtual_api_key_lifecycle_and_revocation() -> anyhow::Result<()> {
+        let enclave = MasterEnclave::new_in_memory().await?;
+        let created = enclave
+            .create_virtual_key("alice", "IDE client", "inference")
+            .await?;
+        assert!(created.raw_key.starts_with("sk-aegis-"));
+        assert_eq!(created.scope, "inference");
+
+        let verified = enclave
+            .verify_virtual_key(&created.raw_key)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("expected key to verify"))?;
+        assert_eq!(verified.tenant_id, "alice");
+        assert_eq!(verified.key_id, created.key_id);
+        assert!(!verified.revoked);
+
+        let listed = enclave.list_virtual_keys("alice").await?;
+        assert_eq!(listed.len(), 1);
+        assert!(enclave.list_virtual_keys("bob").await?.is_empty());
+
+        // Cross-tenant revoke must not affect alice's key.
+        assert!(!enclave.revoke_virtual_key("bob", &created.key_id).await?);
+        assert!(enclave
+            .verify_virtual_key(&created.raw_key)
+            .await?
+            .is_some());
+
+        // Owner revoke invalidates the key.
+        assert!(enclave.revoke_virtual_key("alice", &created.key_id).await?);
+        assert!(enclave
+            .verify_virtual_key(&created.raw_key)
+            .await?
+            .is_none());
         Ok(())
     }
 }

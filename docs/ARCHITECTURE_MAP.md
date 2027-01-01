@@ -25,6 +25,7 @@
 | `tools/audit_wiring.py` | Stdlib audit scanning Axum routes, agent tools, and WS events vs UI/prompt references |
 | `tools/dispatch_to_aegis.py` | CLI helper to dispatch Mission Specs to Aegis and audit `aegis/*` branches |
 | `ank-http/src/routes/status.rs` + `shell/ui/src/components/ReportBugWidget.tsx` | 1-click tester diagnostics bundle (`POST /api/system/diagnostics/report`, `GET /api/system/diagnostics/reports`) with secret redaction & optional webhook forwarding |
+| `ank-http/src/routes/openai_compat.rs` | Stateless OpenAI-compatible inference gateway (`/v1/chat/completions`, `/v1/models`) authenticated via scoped virtual keys (`/api/router/v3/virtual-keys`, `scope: inference`, no tools/workspace/memory) |
 | `installer/docker-compose.autodev.yml` | 24/7 VPS AutoDev deployment stack (paired with `Dockerfile.autodev` and `deploy-autodev-vps.sh`) pushing to `aegis/autodev` |
 
 ---

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, Download, ExternalLink, Loader2, LogIn, Power, RefreshCw, Terminal } from 'lucide-react';
+import { Activity, Copy, Check, Download, ExternalLink, KeyRound, Loader2, LogIn, Plus, Power, RefreshCw, Terminal, Trash2 } from 'lucide-react';
 import { isSafeHttpUrl } from '../../utils/safeUrl';
 
 interface KeyInspectorEntry {
@@ -29,6 +29,14 @@ interface RouterInspectorSnapshot {
     stats: {
         open_provider_circuits: Record<string, number>;
         open_model_circuits: Record<string, number>;
+        resilience?: {
+            rate_limits_absorbed: number;
+            failures_absorbed: number;
+            failover_rotations: number;
+            free_turns_completed: number;
+            paid_turns_completed: number;
+            free_share_pct?: number | null;
+        };
     };
 }
 
@@ -59,8 +67,21 @@ interface CliHarnessLoginResult {
     output: string;
 }
 
+interface VirtualKeyItem {
+    key_id: string;
+    label: string;
+    scope: string;
+    created_at: string;
+    revoked: boolean;
+}
+
 export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sessionKey }) => {
     const [data, setData] = useState<RouterInspectorSnapshot | null>(null);
+    const [virtualKeys, setVirtualKeys] = useState<VirtualKeyItem[]>([]);
+    const [newKeyLabel, setNewKeyLabel] = useState('');
+    const [createdRawKey, setCreatedRawKey] = useState<string | null>(null);
+    const [copiedRawKey, setCopiedRawKey] = useState(false);
+    const [creatingKey, setCreatingKey] = useState(false);
     const [loading, setLoading] = useState(false);
     const [showAccounts, setShowAccounts] = useState(false);
     const [installingId, setInstallingId] = useState<string | null>(null);
@@ -82,11 +103,60 @@ export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sess
             });
             if (!res.ok) return;
             setData((await res.json()) as RouterInspectorSnapshot);
+            const vkRes = await fetch('/api/router/v3/virtual-keys', {
+                headers: {
+                    'x-citadel-tenant': tenantId,
+                    'x-citadel-key': sessionKey,
+                },
+            });
+            if (vkRes.ok) {
+                const vkJson = (await vkRes.json()) as { keys?: VirtualKeyItem[] };
+                setVirtualKeys(Array.isArray(vkJson.keys) ? vkJson.keys : []);
+            }
         } catch {
             // Keep last snapshot when backend is temporarily unreachable.
         } finally {
             setLoading(false);
         }
+    };
+
+    const createVirtualKey = async () => {
+        if (!tenantId || !sessionKey || creatingKey) return;
+        setCreatingKey(true);
+        try {
+            const res = await fetch('/api/router/v3/virtual-keys', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-citadel-tenant': tenantId,
+                    'x-citadel-key': sessionKey,
+                },
+                body: JSON.stringify({ label: newKeyLabel.trim() || 'API Client' }),
+            });
+            if (res.ok) {
+                const created = (await res.json()) as { raw_key?: string };
+                if (created.raw_key) {
+                    setCreatedRawKey(created.raw_key);
+                    setCopiedRawKey(false);
+                }
+                setNewKeyLabel('');
+                await load();
+            }
+        } finally {
+            setCreatingKey(false);
+        }
+    };
+
+    const revokeVirtualKey = async (keyId: string) => {
+        if (!tenantId || !sessionKey) return;
+        await fetch(`/api/router/v3/virtual-keys/${encodeURIComponent(keyId)}`, {
+            method: 'DELETE',
+            headers: {
+                'x-citadel-tenant': tenantId,
+                'x-citadel-key': sessionKey,
+            },
+        });
+        await load();
     };
 
     const installOne = async (harness: CliHarnessStatus): Promise<boolean> => {
@@ -256,6 +326,36 @@ export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sess
 
             {data && (
                 <>
+                    {data.stats.resilience && (
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            <div className="px-2.5 py-2 rounded-lg bg-black/30 border border-white/5 font-mono">
+                                <p className="text-[9px] uppercase tracking-wider text-white/40">429 absorbidos</p>
+                                <p className="text-sm font-semibold text-amber-300">
+                                    {data.stats.resilience.rate_limits_absorbed}
+                                </p>
+                            </div>
+                            <div className="px-2.5 py-2 rounded-lg bg-black/30 border border-white/5 font-mono">
+                                <p className="text-[9px] uppercase tracking-wider text-white/40">Rotaciones</p>
+                                <p className="text-sm font-semibold text-aegis-cyan">
+                                    {data.stats.resilience.failover_rotations}
+                                </p>
+                            </div>
+                            <div className="px-2.5 py-2 rounded-lg bg-black/30 border border-white/5 font-mono">
+                                <p className="text-[9px] uppercase tracking-wider text-white/40">Fallos absorbidos</p>
+                                <p className="text-sm font-semibold text-rose-300">
+                                    {data.stats.resilience.failures_absorbed}
+                                </p>
+                            </div>
+                            <div className="px-2.5 py-2 rounded-lg bg-black/30 border border-white/5 font-mono">
+                                <p className="text-[9px] uppercase tracking-wider text-white/40">Gratis / Local</p>
+                                <p className="text-sm font-semibold text-emerald-300">
+                                    {typeof data.stats.resilience.free_share_pct === 'number'
+                                        ? `${data.stats.resilience.free_share_pct.toFixed(1)}%`
+                                        : '—'}
+                                </p>
+                            </div>
+                        </div>
+                    )}
                     <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-black/30 border border-white/5 text-[11px] font-mono">
                             <span className="text-white/75">
@@ -447,6 +547,71 @@ export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sess
                                         <ExternalLink className="w-3 h-3" />
                                     </a>
                                 )}
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="space-y-2 pt-2 border-t border-white/10">
+                        <p className="text-[10px] font-mono uppercase tracking-wider text-white/40 flex items-center gap-1.5">
+                            <KeyRound className="w-3 h-3 text-aegis-cyan" /> OpenAI Gateway (/v1) · Virtual Keys (inference only)
+                        </p>
+                        <div className="flex items-center gap-1.5">
+                            <input
+                                type="text"
+                                value={newKeyLabel}
+                                onChange={(e) => setNewKeyLabel(e.target.value)}
+                                placeholder="Label (e.g. IDE, scripts)"
+                                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-black/30 border border-white/10 text-xs font-mono text-white placeholder-white/30 focus:outline-none focus:border-aegis-cyan"
+                            />
+                            <button
+                                type="button"
+                                onClick={() => void createVirtualKey()}
+                                disabled={creatingKey}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-aegis-cyan/40 bg-aegis-cyan/10 text-aegis-cyan hover:bg-aegis-cyan/20 text-[11px] font-mono transition disabled:opacity-40"
+                            >
+                                <Plus className="w-3 h-3" />
+                                Create
+                            </button>
+                        </div>
+                        {createdRawKey && (
+                            <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-[10px] font-mono">
+                                <span className="text-emerald-200 truncate select-all">{createdRawKey}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        void navigator.clipboard.writeText(createdRawKey);
+                                        setCopiedRawKey(true);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-100 shrink-0"
+                                >
+                                    {copiedRawKey ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                                    {copiedRawKey ? 'Copied' : 'Copy'}
+                                </button>
+                            </div>
+                        )}
+                        {virtualKeys.filter((k) => !k.revoked).length > 0 && (
+                            <div className="space-y-1">
+                                {virtualKeys
+                                    .filter((k) => !k.revoked)
+                                    .map((k) => (
+                                        <div
+                                            key={k.key_id}
+                                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-black/30 border border-white/5 text-[11px] font-mono"
+                                        >
+                                            <div className="min-w-0 truncate">
+                                                <span className="text-white/85">{k.label}</span>
+                                                <span className="ml-2 text-[10px] text-white/40">{k.scope}</span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => void revokeVirtualKey(k.key_id)}
+                                                className="p-1 rounded text-white/40 hover:text-rose-400 hover:bg-rose-500/10 transition"
+                                                title="Revoke key"
+                                            >
+                                                <Trash2 className="w-3 h-3" />
+                                            </button>
+                                        </div>
+                                    ))}
                             </div>
                         )}
                     </div>

@@ -25,6 +25,7 @@ import {
     Sparkles,
     ChevronDown,
     ChevronUp,
+    FlaskConical,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore, AgentNodeSummary, AgentRole, ProjectSummary, AgentNodeState, RoutingInfo } from '../store/useAegisStore';
@@ -323,6 +324,27 @@ const Dashboard: React.FC = () => {
     );
 
     const [activeSection, setActiveSection] = useState<SpaceSection>('overview');
+    const [labsEnabled, setLabsEnabled] = useState<boolean>(() => {
+        try {
+            return localStorage.getItem('aegis_labs_enabled') === 'true';
+        } catch {
+            return false;
+        }
+    });
+    const toggleLabs = () => {
+        setLabsEnabled((prev) => {
+            const next = !prev;
+            try {
+                localStorage.setItem('aegis_labs_enabled', String(next));
+            } catch {
+                // Ignore storage quota / privacy mode errors.
+            }
+            if (!next && activeSection !== 'overview') {
+                setActiveSection('overview');
+            }
+            return next;
+        });
+    };
     const [summaryFocus, setSummaryFocus] = useState<SummaryFocus>('smart');
     const [advancedSubTab, setAdvancedSubTab] = useState<AdvancedSubTab>('agents');
     const [selectedModuleView, setSelectedModuleView] = useState<string>('store');
@@ -498,14 +520,18 @@ const Dashboard: React.FC = () => {
                     </div>
                 </div>
 
-                {/* Clean 3-tab segmented switcher */}
+                {/* Clean segmented switcher (Essential mode by default; Labs reveals Mini-Apps & Dev Hub) */}
                 <div className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/10">
                     {(
                         [
-                            { id: 'overview', label: t('space_tab_overview'), icon: Sparkles },
-                            { id: 'apps', label: t('space_tab_apps'), icon: Puzzle },
-                            { id: 'advanced', label: t('space_tab_advanced'), icon: Code2 },
-                        ] as const
+                            { id: 'overview' as SpaceSection, label: t('space_tab_overview'), icon: Sparkles },
+                            ...(labsEnabled
+                                ? [
+                                      { id: 'apps' as SpaceSection, label: t('space_tab_apps'), icon: Puzzle },
+                                      { id: 'advanced' as SpaceSection, label: t('space_tab_advanced'), icon: Code2 },
+                                  ]
+                                : []),
+                        ]
                     ).map((tab) => {
                         const Icon = tab.icon;
                         const isActive = activeSection === tab.id;
@@ -528,6 +554,21 @@ const Dashboard: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={toggleLabs}
+                        aria-pressed={labsEnabled}
+                        title={labsEnabled ? t('labs_toggle_on') : t('labs_toggle_off')}
+                        className={cn(
+                            'flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono transition-all',
+                            labsEnabled
+                                ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                                : 'bg-white/[0.04] border-white/10 text-white/50 hover:text-white/80 hover:border-white/25',
+                        )}
+                    >
+                        <FlaskConical className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">{t('labs_toggle_label')}</span>
+                    </button>
                     <button
                         onClick={() => { void fetchWorkspaceOverview(); }}
                         disabled={loadingSummary}

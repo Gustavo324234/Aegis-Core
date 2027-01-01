@@ -2,7 +2,7 @@ use crate::pcb::TaskType;
 use chrono::{Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
@@ -44,6 +44,24 @@ pub struct ModelUsageTracker {
     /// CORE-322: set whenever durable state (daily counts / outcomes) changes,
     /// consumed by the persistence loop so it only writes when needed.
     dirty: AtomicBool,
+    /// Observable resilience counters (no counterfactual estimates).
+    rate_limits_absorbed: AtomicU64,
+    failures_absorbed: AtomicU64,
+    failover_rotations: AtomicU64,
+    free_turns_completed: AtomicU64,
+    paid_turns_completed: AtomicU64,
+}
+
+/// Observable resilience metrics exposed via `/api/router/stats` and the
+/// Router Inspector. Every field counts events that actually occurred.
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+pub struct ResilienceMetrics {
+    pub rate_limits_absorbed: u64,
+    pub failures_absorbed: u64,
+    pub failover_rotations: u64,
+    pub free_turns_completed: u64,
+    pub paid_turns_completed: u64,
+    pub free_share_pct: Option<f64>,
 }
 
 /// EWMA (α = 0.3) over a sample window, oldest → newest. None when empty.
@@ -106,6 +124,54 @@ impl ModelUsageTracker {
             model_unavailable: Arc::new(RwLock::new(HashMap::new())),
             half_open_probes: Arc::new(RwLock::new(HashMap::new())),
             dirty: AtomicBool::new(false),
+            rate_limits_absorbed: AtomicU64::new(0),
+            failures_absorbed: AtomicU64::new(0),
+            failover_rotations: AtomicU64::new(0),
+            free_turns_completed: AtomicU64::new(0),
+            paid_turns_completed: AtomicU64::new(0),
+        }
+    }
+
+    /// Record an observed failure absorbed by the router (distinguishing HTTP 429).
+    pub fn record_classified_failure_metric(&self, is_rate_limit: bool) {
+        if is_rate_limit {
+            self.rate_limits_absorbed.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.failures_absorbed.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Record a completed failover rotation to an alternate key/model/provider.
+    pub fn record_failover_rotation(&self) {
+        self.failover_rotations.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Record a completed turn broken down by free/local vs paid routing.
+    pub fn record_turn_completed(&self, is_free_or_local: bool) {
+        if is_free_or_local {
+            self.free_turns_completed.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.paid_turns_completed.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Return snapshot of observable resilience metrics.
+    pub fn resilience_metrics(&self) -> ResilienceMetrics {
+        let free = self.free_turns_completed.load(Ordering::Relaxed);
+        let paid = self.paid_turns_completed.load(Ordering::Relaxed);
+        let total = free + paid;
+        let free_share_pct = if total == 0 {
+            None
+        } else {
+            Some(((free as f64 / total as f64) * 1000.0).round() / 10.0)
+        };
+        ResilienceMetrics {
+            rate_limits_absorbed: self.rate_limits_absorbed.load(Ordering::Relaxed),
+            failures_absorbed: self.failures_absorbed.load(Ordering::Relaxed),
+            failover_rotations: self.failover_rotations.load(Ordering::Relaxed),
+            free_turns_completed: free,
+            paid_turns_completed: paid,
+            free_share_pct,
         }
     }
 
@@ -885,5 +951,28 @@ mod tests {
         let ttft = t.observed_ttft_ms("cerebras/llama").await.unwrap();
         assert!((200..=300).contains(&ttft), "unexpected TTFT EWMA: {ttft}");
         assert_eq!(t.observed_latency_ms("cerebras/llama").await, None);
+    }
+
+    #[test]
+    fn resilience_metrics_tracks_observable_counters() {
+        let t = ModelUsageTracker::new();
+        assert_eq!(t.resilience_metrics().free_share_pct, None);
+
+        t.record_classified_failure_metric(true);
+        t.record_classified_failure_metric(true);
+        t.record_classified_failure_metric(false);
+        t.record_failover_rotation();
+        t.record_turn_completed(true);
+        t.record_turn_completed(true);
+        t.record_turn_completed(true);
+        t.record_turn_completed(false);
+
+        let m = t.resilience_metrics();
+        assert_eq!(m.rate_limits_absorbed, 2);
+        assert_eq!(m.failures_absorbed, 1);
+        assert_eq!(m.failover_rotations, 1);
+        assert_eq!(m.free_turns_completed, 3);
+        assert_eq!(m.paid_turns_completed, 1);
+        assert_eq!(m.free_share_pct, Some(75.0));
     }
 }

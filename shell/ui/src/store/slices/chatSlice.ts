@@ -339,6 +339,21 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
                     }
                     break;
                 }
+                case 'stream_reset': {
+                    const targetPid =
+                        (typeof (data as { pid?: string } | null)?.pid === 'string' &&
+                            (data as { pid?: string }).pid) ||
+                        pid ||
+                        get().activePid;
+                    if (targetPid) {
+                        set((state) => ({
+                            messages: state.messages.map((m) =>
+                                m.id === targetPid && m.role === 'assistant' ? { ...m, content: '' } : m,
+                            ),
+                        }));
+                    }
+                    break;
+                }
                 case 'kernel_event': {
                     const payload = data as Record<string, unknown>;
                     const resolvedPid =

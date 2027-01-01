@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Shield, Loader2, Sparkles, User, Lock, Key, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Shield, Loader2, Sparkles, User, Lock, Key, CheckCircle2, AlertCircle, Plus, Trash2 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore } from '../store/useAegisStore';
 import { useTranslation } from '../i18n';
@@ -11,18 +11,35 @@ interface PersonalQuickSetupProps {
     onSwitchToEnterprise?: () => void;
 }
 
-const BASE_PROVIDERS = [
-    { id: 'gemini', name: 'Google Gemini (Gratis AI Studio)', defaultModel: 'gemini-3.6-flash', requiresKey: true, placeholder: 'AIzaSy...' },
-    { id: 'openrouter', name: 'OpenRouter (Gratis :free o Pagos)', defaultModel: 'openrouter/free', requiresKey: true, placeholder: 'sk-or-v1-...' },
-    { id: 'groq', name: 'Groq (Gratis Ultra rápido)', defaultModel: 'openai/gpt-oss-120b', requiresKey: true, placeholder: 'gsk_...' },
-    { id: 'deepseek', name: 'DeepSeek (Ultra-eficiente pago)', defaultModel: 'deepseek-chat', requiresKey: true, placeholder: 'sk-...' },
-    { id: 'ollama', name: 'Ollama Local (Gratis sin API Key)', defaultModel: 'llama3.2', requiresKey: false, placeholder: '' },
-    { id: 'openai', name: 'OpenAI', defaultModel: 'openai/gpt-4o-mini', requiresKey: true, placeholder: 'sk-proj-...' },
-    { id: 'anthropic', name: 'Anthropic Claude (vía OpenRouter)', defaultModel: 'anthropic/claude-sonnet-4-6', requiresKey: true, placeholder: 'sk-or-v1-...' },
+interface ProviderOption {
+    id: string;
+    nameEs: string;
+    nameEn: string;
+    defaultModel: string;
+    requiresKey: boolean;
+    placeholder: string;
+}
+
+const BASE_PROVIDERS: ProviderOption[] = [
+    { id: 'gemini', nameEs: 'Google Gemini (Gratis AI Studio)', nameEn: 'Google Gemini (Free AI Studio)', defaultModel: 'gemini-2.5-flash', requiresKey: true, placeholder: 'AIzaSy...' },
+    { id: 'groq', nameEs: 'Groq (Gratis ultra rápido)', nameEn: 'Groq (Free ultra-fast)', defaultModel: 'openai/gpt-oss-120b', requiresKey: true, placeholder: 'gsk_...' },
+    { id: 'openrouter', nameEs: 'OpenRouter (Gratis :free o Pagos)', nameEn: 'OpenRouter (Free :free or Paid)', defaultModel: 'openrouter/free', requiresKey: true, placeholder: 'sk-or-v1-...' },
+    { id: 'cerebras', nameEs: 'Cerebras (Gratis ultra rápido)', nameEn: 'Cerebras (Free ultra-fast)', defaultModel: 'llama-3.3-70b', requiresKey: true, placeholder: 'csk-...' },
+    { id: 'sambanova', nameEs: 'SambaNova (Tier gratuito)', nameEn: 'SambaNova (Free tier)', defaultModel: 'Meta-Llama-3.3-70B-Instruct', requiresKey: true, placeholder: 'sn_...' },
+    { id: 'github', nameEs: 'GitHub Models (Gratis con PAT)', nameEn: 'GitHub Models (Free with PAT)', defaultModel: 'gpt-4o-mini', requiresKey: true, placeholder: 'ghp_...' },
+    { id: 'mistral', nameEs: 'Mistral AI (Tier gratuito)', nameEn: 'Mistral AI (Free tier)', defaultModel: 'mistral-small-latest', requiresKey: true, placeholder: 'mis-...' },
+    { id: 'cohere', nameEs: 'Cohere (Trial gratuito)', nameEn: 'Cohere (Free trial)', defaultModel: 'command-r-plus', requiresKey: true, placeholder: 'co_...' },
+    { id: 'nvidia', nameEs: 'NVIDIA NIM (Créditos gratis)', nameEn: 'NVIDIA NIM (Free credits)', defaultModel: 'meta/llama-3.3-70b-instruct', requiresKey: true, placeholder: 'nvapi-...' },
+    { id: 'fireworks', nameEs: 'Fireworks AI', nameEn: 'Fireworks AI', defaultModel: 'accounts/fireworks/models/llama-v3p3-70b-instruct', requiresKey: true, placeholder: 'fw_...' },
+    { id: 'together', nameEs: 'Together AI', nameEn: 'Together AI', defaultModel: 'meta-llama/Llama-3.3-70B-Instruct-Turbo', requiresKey: true, placeholder: 'tgp_...' },
+    { id: 'deepseek', nameEs: 'DeepSeek (Económico)', nameEn: 'DeepSeek (Low-cost)', defaultModel: 'deepseek-chat', requiresKey: true, placeholder: 'sk-...' },
+    { id: 'ollama', nameEs: 'Ollama Local (Gratis sin API Key)', nameEn: 'Ollama Local (Free, no API key)', defaultModel: 'llama3.2', requiresKey: false, placeholder: '' },
+    { id: 'openai', nameEs: 'OpenAI', nameEn: 'OpenAI', defaultModel: 'openai/gpt-4o-mini', requiresKey: true, placeholder: 'sk-proj-...' },
+    { id: 'anthropic', nameEs: 'Anthropic Claude (vía OpenRouter)', nameEn: 'Anthropic Claude (via OpenRouter)', defaultModel: 'anthropic/claude-sonnet-4-6', requiresKey: true, placeholder: 'sk-or-v1-...' },
 ];
 
 export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupToken, onSwitchToEnterprise }) => {
-    const { t } = useTranslation();
+    const { t, lang } = useTranslation();
     const { setAuth, setEngineConfigured, fetchSystemState } = useAegisStore(
         useShallow((s) => ({
             setAuth: s.setAuth,
@@ -39,6 +56,7 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
     const [passphrase, setPassphrase] = useState('');
     const [provider, setProvider] = useState('gemini');
     const [apiKey, setApiKey] = useState('');
+    const [extraKeys, setExtraKeys] = useState<Array<{ provider: string; apiKey: string }>>([]);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [success, setSuccess] = useState(false);
@@ -85,18 +103,25 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
         };
     }, [setupToken]);
 
+    const localizedBaseProviders = BASE_PROVIDERS.map((p) => ({
+        ...p,
+        name: lang === 'en' ? p.nameEn : p.nameEs,
+    }));
+
     const providers = systemEngineReady
         ? [
               {
                   id: 'system',
                   name: t('pqs_provider_system_env'),
+                  nameEs: t('pqs_provider_system_env'),
+                  nameEn: t('pqs_provider_system_env'),
                   defaultModel: 'openrouter/free',
                   requiresKey: false,
                   placeholder: '',
               },
-              ...BASE_PROVIDERS,
+              ...localizedBaseProviders,
           ]
-        : BASE_PROVIDERS;
+        : localizedBaseProviders;
 
     const activeProvider = providers.find((p) => p.id === provider) || providers[0];
 
@@ -146,6 +171,13 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
 
             if (activeProvider.requiresKey) {
                 payload.api_key = apiKey.trim();
+            }
+
+            const cleanedExtras = extraKeys
+                .filter((k) => k.apiKey.trim().length > 0)
+                .map((k) => ({ provider: k.provider, api_key: k.apiKey.trim() }));
+            if (cleanedExtras.length > 0) {
+                payload.extra_keys = cleanedExtras;
             }
 
             const res = await fetch('/api/auth/quick-personal-setup', {
@@ -350,6 +382,82 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
                                 />
                             </div>
                         )}
+
+                        {/* Optional Backup Keys (anti-429) */}
+                        <div className="space-y-2 pt-1">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-mono uppercase tracking-wider text-white/50">
+                                    {t('pqs_backup_keys_title')}
+                                </span>
+                                {extraKeys.length < 3 && (
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setExtraKeys((prev) => [
+                                                ...prev,
+                                                {
+                                                    provider: prev.length === 0 ? 'groq' : prev.length === 1 ? 'openrouter' : 'cerebras',
+                                                    apiKey: '',
+                                                },
+                                            ])
+                                        }
+                                        className="flex items-center gap-1 text-[10px] font-mono text-aegis-cyan hover:text-aegis-cyan/80 transition-colors"
+                                    >
+                                        <Plus className="w-3 h-3" />
+                                        <span>{t('pqs_add_backup_key')}</span>
+                                    </button>
+                                )}
+                            </div>
+                            {extraKeys.length === 0 && (
+                                <p className="text-[10px] font-mono text-white/35 leading-relaxed">
+                                    {t('pqs_backup_keys_hint')}
+                                </p>
+                            )}
+                            {extraKeys.map((row, idx) => {
+                                const rowProv = localizedBaseProviders.find((p) => p.id === row.provider) || localizedBaseProviders[0];
+                                return (
+                                    <div key={`extra-key-${idx}`} className="flex items-center gap-1.5">
+                                        <select
+                                            value={row.provider}
+                                            onChange={(e) =>
+                                                setExtraKeys((prev) =>
+                                                    prev.map((item, i) => (i === idx ? { ...item, provider: e.target.value } : item)),
+                                                )
+                                            }
+                                            className="w-36 shrink-0 px-2 py-2 rounded-lg bg-white/5 border border-white/10 text-white text-[11px] focus:outline-none focus:border-aegis-cyan"
+                                        >
+                                            {localizedBaseProviders
+                                                .filter((p) => p.requiresKey)
+                                                .map((p) => (
+                                                    <option key={p.id} value={p.id} className="bg-neutral-900 text-white">
+                                                        {p.id}
+                                                    </option>
+                                                ))}
+                                        </select>
+                                        <input
+                                            type="password"
+                                            value={row.apiKey}
+                                            onChange={(e) =>
+                                                setExtraKeys((prev) =>
+                                                    prev.map((item, i) => (i === idx ? { ...item, apiKey: e.target.value } : item)),
+                                                )
+                                            }
+                                            placeholder={rowProv.placeholder}
+                                            className="flex-1 min-w-0 px-2.5 py-2 rounded-lg bg-white/5 border border-white/10 text-white placeholder-white/20 text-xs font-mono focus:outline-none focus:border-aegis-cyan"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setExtraKeys((prev) => prev.filter((_, i) => i !== idx))}
+                                            className="p-2 rounded-lg text-white/40 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                                            title={t('pqs_remove_backup_key')}
+                                            aria-label={t('pqs_remove_backup_key')}
+                                        >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                    </div>
+                                );
+                            })}
+                        </div>
 
                         {/* Submit Button */}
                         <button

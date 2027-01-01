@@ -7,16 +7,17 @@ import { AgentBadge } from '../AgentBadge';
 import { cn } from './chatUtils';
 
 const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
+    const { t } = useTranslation();
     const lastError = useAegisStore((s) => s.lastError);
     const config: Record<string, { color: string, label: string }> = {
-        idle: { color: 'bg-green-500', label: 'En línea' },
-        thinking: { color: 'bg-aegis-purple animate-pulse shadow-[0_0_8px_rgba(191,0,255,0.6)]', label: 'Pensando...' },
-        executing_syscall: { color: 'bg-aegis-cyan animate-pulse', label: 'Ejecutando acción...' },
-        disconnected: { color: 'bg-red-500', label: 'Desconectado' },
-        connecting: { color: 'bg-yellow-500 animate-bounce', label: 'Conectando...' },
-        error: { color: 'bg-red-600 shadow-[0_0_10px_rgba(255,0,0,0.5)]', label: lastError || 'Error de conexión' },
-        listening: { color: 'bg-blue-500 animate-pulse shadow-[0_0_10px_rgba(59,130,246,0.8)]', label: 'Listening' },
-        transcribing: { color: 'bg-pink-500 animate-pulse shadow-[0_0_10px_rgba(236,72,153,0.8)]', label: 'Transcribing' },
+        idle: { color: 'bg-green-500', label: t('ws_status_idle') },
+        thinking: { color: 'bg-aegis-purple animate-pulse shadow-[0_0_8px_rgba(191,0,255,0.6)]', label: t('ws_status_thinking') },
+        executing_syscall: { color: 'bg-aegis-cyan animate-pulse', label: t('ws_status_syscall') },
+        disconnected: { color: 'bg-red-500', label: t('ws_status_disconnected') },
+        connecting: { color: 'bg-yellow-500 animate-bounce', label: t('ws_status_connecting') },
+        error: { color: 'bg-red-600 shadow-[0_0_10px_rgba(255,0,0,0.5)]', label: lastError || t('ws_status_error') },
+        listening: { color: 'bg-blue-500 animate-pulse shadow-[0_0_10px_rgba(59,130,246,0.8)]', label: t('ws_status_listening') },
+        transcribing: { color: 'bg-pink-500 animate-pulse shadow-[0_0_10px_rgba(236,72,153,0.8)]', label: t('ws_status_transcribing') },
     };
     const current = config[status] || config.disconnected;
     return (

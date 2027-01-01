@@ -261,6 +261,7 @@ dependencies = [
  "utoipa-swagger-ui",
  "uuid",
  "webrtc",
+ "zip",
 ]
 
 [[package]]

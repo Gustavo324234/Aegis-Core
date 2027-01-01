@@ -11,7 +11,7 @@ import { loadVoicePrefs } from '../audio/naturalVoice';
 import { CatalogModel, MAX_CHAT_IMAGES, resizeImageToAttachment } from './chat/chatUtils';
 import { ChatHeader } from './chat/ChatHeader';
 import { MessageList } from './chat/MessageList';
-import { ChatComposer } from './chat/ChatComposer';
+import { ChatComposer, type PendingFileAttachment } from './chat/ChatComposer';
 
 const SettingsPanel = lazy(() => import('./SettingsPanel'));
 const MusicPlayer = lazy(() => import('./MusicPlayer'));
@@ -92,6 +92,7 @@ const ChatTerminal: React.FC = () => {
     const processingBannerTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [input, setInput] = useState('');
     const [pendingImages, setPendingImages] = useState<ChatImageAttachment[]>([]);
+    const [pendingFiles, setPendingFiles] = useState<PendingFileAttachment[]>([]);
     const isLongInput = input.length > 85 || input.includes('\n');
     const [showProcessingBanner, setShowProcessingBanner] = useState(false);
     const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -324,11 +325,11 @@ const ChatTerminal: React.FC = () => {
             setTimeout(() => { isAtBottom.current = true; scrollToBottom('auto'); }, 10);
             return;
         }
-        if (!input.trim() && pendingImages.length === 0) return;
+        if (!input.trim() && pendingImages.length === 0 && pendingFiles.length === 0) return;
 
         // Atajo local: "gracias" suelto se responde al instante sin consumir tokens.
         // Si hay ANY pedido junto al agradecimiento, sigue por el flujo normal.
-        if (pendingImages.length === 0 && isPureThanks(input)) {
+        if (pendingImages.length === 0 && pendingFiles.length === 0 && isPureThanks(input)) {
             const now = Date.now();
             const replies = getLanguage() === 'en' ? THANKS_REPLIES_EN : THANKS_REPLIES_ES;
             const reply = replies[now % replies.length];
@@ -348,9 +349,23 @@ const ChatTerminal: React.FC = () => {
         }
 
         const imgsToSend = pendingImages.length > 0 ? [...pendingImages] : undefined;
-        sendMessage(input.trim() || 'Analizá esta imagen.', selectedModelId, false, imgsToSend);
+        let promptToSend = input.trim();
+        if (pendingFiles.length > 0) {
+            const fileBlocks = pendingFiles
+                .map((f) => {
+                    if (f.extractedText && f.extractedText.trim().length > 0) {
+                        const snippet = f.extractedText.slice(0, 8000);
+                        return `[ATTACHED FILE: ${f.filename}]\n${snippet}\n[/ATTACHED FILE]`;
+                    }
+                    return `[ATTACHED WORKSPACE FILE: ${f.filename}]`;
+                })
+                .join('\n\n');
+            promptToSend = `${fileBlocks}\n\n${promptToSend || t('composer_file_attached_default')}`;
+        }
+        sendMessage(promptToSend || 'Analizá esta imagen.', selectedModelId, false, imgsToSend);
         setInput('');
         setPendingImages([]);
+        setPendingFiles([]);
         setTimeout(() => { isAtBottom.current = true; scrollToBottom('auto'); }, 10);
 
         if (thinkingTimeoutRef.current) clearTimeout(thinkingTimeoutRef.current);
@@ -471,7 +486,19 @@ const ChatTerminal: React.FC = () => {
                 const errData = await response.json().catch(() => ({})) as { detail?: string };
                 throw new Error(errData.detail || 'Upload failed');
             }
-            addSystemMessage(t('file_injected_success', { name: file.name }));
+            const data = await response.json().catch(() => ({})) as {
+                filename?: string;
+                extracted_text?: string | null;
+                char_count?: number;
+                truncated?: boolean;
+            };
+            const attachment: PendingFileAttachment = {
+                filename: data.filename || file.name,
+                extractedText: data.extracted_text ?? undefined,
+                charCount: typeof data.char_count === 'number' ? data.char_count : 0,
+                truncated: Boolean(data.truncated),
+            };
+            setPendingFiles((prev) => [...prev.slice(-3), attachment]);
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : 'Unknown error';
             addSystemMessage(t('file_injection_error', { error: message }));
@@ -593,6 +620,8 @@ const ChatTerminal: React.FC = () => {
                     pendingRetryPrompt={pendingRetryPrompt}
                     pendingImages={pendingImages}
                     onSetPendingImages={setPendingImages}
+                    pendingFiles={pendingFiles}
+                    onRemovePendingFile={(idx) => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
                     isUploading={isUploading}
                     availableModels={availableModels}
                     selectedModelId={selectedModelId}

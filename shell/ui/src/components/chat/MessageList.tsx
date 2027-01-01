@@ -1,8 +1,9 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Settings, AlertCircle, Loader2, ArrowUp, History } from 'lucide-react';
+import { Settings, AlertCircle, Loader2, ArrowUp, History, Copy, Check, Download, Eye } from 'lucide-react';
+import { CodePreviewDrawer } from './CodePreviewDrawer';
 import { Message } from '../../store/useAegisStore';
 import { useTranslation } from '../../i18n';
 import { AssistantAvatar } from '../AssistantAvatar';
@@ -147,6 +148,106 @@ const MARKDOWN_COMPONENTS: Components = {
 };
 
 
+const CodeBlockToolbar: React.FC<{
+    code: string;
+    language: string;
+    onPreview?: (code: string, lang: 'html' | 'svg') => void;
+}> = ({ code, language, onPreview }) => {
+    const [copied, setCopied] = useState(false);
+    const lowerLang = language.toLowerCase();
+    const canPreview = (lowerLang === 'html' || lowerLang === 'svg') && Boolean(onPreview);
+
+    const handleCopy = async () => {
+        try {
+            await navigator.clipboard.writeText(code);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+        } catch {
+            // Ignore clipboard errors.
+        }
+    };
+
+    const handleDownload = () => {
+        const ext = lowerLang || 'txt';
+        const blob = new Blob([code], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `snippet.${ext}`;
+        a.click();
+        URL.revokeObjectURL(url);
+    };
+
+    return (
+        <div className="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-3 py-1.5 font-mono text-[10px] text-white/50">
+            <span className="uppercase tracking-wider">{language || 'code'}</span>
+            <div className="flex items-center gap-1.5">
+                {canPreview && (
+                    <button
+                        type="button"
+                        onClick={() => onPreview?.(code, lowerLang as 'html' | 'svg')}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-aegis-cyan hover:bg-aegis-cyan/15"
+                        title="Preview"
+                    >
+                        <Eye className="h-3 w-3" />
+                        <span>Preview</span>
+                    </button>
+                )}
+                <button
+                    type="button"
+                    onClick={() => {
+                        void handleCopy();
+                    }}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-white/10 hover:text-white"
+                    title="Copy"
+                >
+                    {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    <span>{copied ? 'Copied' : 'Copy'}</span>
+                </button>
+                <button
+                    type="button"
+                    onClick={handleDownload}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-white/10 hover:text-white"
+                    title="Download"
+                >
+                    <Download className="h-3 w-3" />
+                </button>
+            </div>
+        </div>
+    );
+};
+
+function buildMarkdownComponents(
+    onPreviewCode: (code: string, lang: 'html' | 'svg') => void,
+): Components {
+    return {
+        ...MARKDOWN_COMPONENTS,
+        pre: ({ children }) => {
+            let lang = '';
+            let rawCode = '';
+            if (React.isValidElement<{ className?: string; children?: React.ReactNode }>(children)) {
+                const match = /language-([A-Za-z0-9_-]+)/.exec(children.props.className ?? '');
+                if (match) lang = match[1];
+                rawCode = String(children.props.children ?? '').replace(/\n$/, '');
+            }
+            return (
+                <div className="my-2 overflow-hidden rounded-lg border border-white/10 bg-black/50">
+                    {rawCode && (
+                        <CodeBlockToolbar
+                            code={rawCode}
+                            language={lang}
+                            onPreview={onPreviewCode}
+                        />
+                    )}
+                    <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-white/90">
+                        {children}
+                    </pre>
+                </div>
+            );
+        },
+    };
+}
+
 const MessageItem: React.FC<{
     message: Message;
     tenantId?: string | null;
@@ -157,6 +258,7 @@ const MessageItem: React.FC<{
     skipInitialAnim?: boolean;
     onSelectSuggestion: (suggestion: string) => void;
     onOpenVideoStudio?: (projectId: string) => void;
+    markdownComponents: Components;
 }> = ({
     message,
     tenantId,
@@ -167,6 +269,7 @@ const MessageItem: React.FC<{
     skipInitialAnim,
     onSelectSuggestion,
     onOpenVideoStudio,
+    markdownComponents,
 }) => {
     const isAssistant = message.role === 'assistant';
     const isUser = message.role === 'user';
@@ -244,7 +347,7 @@ const MessageItem: React.FC<{
                         {message.type === 'thought' ? (
                             <p>{cleanContent}</p>
                         ) : cleanContent ? (
-                            <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>{cleanContent}</ReactMarkdown>
+                            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{cleanContent}</ReactMarkdown>
                         ) : null}
                         {optionsExtracted.optionsData && (
                             <ProjectOptionsCard
@@ -363,6 +466,11 @@ export const MessageList: React.FC<MessageListProps> = ({
     onOpenVideoStudio,
 }) => {
     const { t } = useTranslation();
+    const [previewState, setPreviewState] = useState<{ code: string; language: 'html' | 'svg' } | null>(null);
+    const markdownComponents = React.useMemo(
+        () => buildMarkdownComponents((code, language) => setPreviewState({ code, language })),
+        [],
+    );
 
     return (
                 <main
@@ -460,12 +568,20 @@ export const MessageList: React.FC<MessageListProps> = ({
                                         onOpenVideoStudio={(pid) => {
                                             onOpenVideoStudio(pid);
                                         }}
+                                        markdownComponents={markdownComponents}
                                     />
                                 );
                             })
                         )}
                     </AnimatePresence>
                     <div className="h-12" />
+                    {previewState && (
+                        <CodePreviewDrawer
+                            code={previewState.code}
+                            language={previewState.language}
+                            onClose={() => setPreviewState(null)}
+                        />
+                    )}
                 </main>
     );
 };
