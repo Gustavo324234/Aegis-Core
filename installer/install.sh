@@ -42,11 +42,13 @@ AI_API_KEY=""
 AI_MODEL=""
 AEGIS_HTTP_PORT="8000"
 ADVANCED_INSTALL="${AEGIS_ADVANCED_INSTALL:-false}"
+DRY_RUN="false"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --advanced|-a) ADVANCED_INSTALL="true"; shift ;;
         --docker)      INSTALL_MODE="2"; shift ;;
+        --dry-run)     DRY_RUN="true"; shift ;;
         --nightly)     RELEASE_TAG_EXPLICIT="nightly"; shift ;;
         --stable)      RELEASE_TAG_EXPLICIT=""; shift ;;
         --tag)         RELEASE_TAG_EXPLICIT="${2:-}"; shift; [[ $# -gt 0 ]] && shift ;;
@@ -936,7 +938,67 @@ wait_and_show() {
     fi
 }
 
+print_dry_run_plan() {
+    local arch_detected
+    case "$(uname -m)" in
+        x86_64)  arch_detected="x86_64" ;;
+        aarch64) arch_detected="arm64" ;;
+        *)       arch_detected="$(uname -m)" ;;
+    esac
+
+    local resolved_tag
+    resolved_tag=$(resolve_release_candidates | head -n 1)
+    [[ -z "$resolved_tag" ]] && resolved_tag="nightly"
+
+    local candidate_port="8000"
+    if command -v ss &>/dev/null; then
+        for p in 8000 8080 8090; do
+            if ! ss -tln 2>/dev/null | grep -q ":${p} "; then
+                candidate_port="$p"
+                break
+            fi
+        done
+    fi
+
+    local mode_label="native (systemd)"
+    [[ "$INSTALL_MODE" == "2" ]] && mode_label="docker"
+    local base_url="https://github.com/${GITHUB_ORG}/${GITHUB_REPO}/releases/download/${resolved_tag}"
+
+    echo -e "${YELLOW}[DRY RUN] No changes will be made to this system.${NC}"
+    echo ""
+    echo "  Architecture:   ${arch_detected}"
+    echo "  Install mode:   ${mode_label}"
+    echo "  Release tag:    ${resolved_tag}"
+    echo "  HTTP port:      ${candidate_port} (read-only probe)"
+    echo ""
+    echo "  Planned directories:"
+    echo "    Config dir:   ${CONFIG_DIR}  (env: ${ENV_FILE})"
+    echo "    Binary dir:   ${BIN_DIR}"
+    echo "    Data dir:     ${DATA_DIR}"
+    echo "    UI dist:      ${UI_DIST_PATH}"
+    echo "    Install root: ${INSTALL_ROOT}"
+    echo "    Log file:     ${LOG_FILE}"
+    echo ""
+    echo "  Planned downloads:"
+    echo "    Server:       ${base_url}/ank-server-linux-${arch_detected}.tar.gz"
+    echo "    UI bundle:    ${base_url}/ui-dist.tar.gz"
+    echo ""
+    if [[ "$INSTALL_MODE" == "1" ]]; then
+        echo "  Systemd unit:   /etc/systemd/system/aegis.service"
+    else
+        echo "  Docker root:    ${INSTALL_ROOT} (docker compose)"
+    fi
+    echo ""
+    echo "  Run without --dry-run (as root) to perform the installation."
+}
+
 # --- Main ---
+if [[ "$DRY_RUN" == "true" ]]; then
+    print_banner
+    print_dry_run_plan
+    exit 0
+fi
+
 check_root
 detect_arch
 run_system_audit
