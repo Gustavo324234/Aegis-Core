@@ -42,6 +42,13 @@
 
 
 
+## [0.1.113](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.112...ank-http-v0.1.113) (2027-01-01)
+
+
+### Features
+
+* **chat,installer:** add streaming stop/redirect/keepalive and installer dry-run ([#480](https://github.com/Gustavo324234/Aegis-Core/issues/480)) ([d42e9a6](https://github.com/Gustavo324234/Aegis-Core/commit/d42e9a6e807937f4e772c7aeb2f386fe7c363d81))
+
 ## [0.1.112](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.111...ank-http-v0.1.112) (2026-12-31)
 
 

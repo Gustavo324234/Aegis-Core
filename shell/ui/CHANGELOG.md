@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.46.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.45.0...shell-ui-v1.46.0) (2027-01-01)
+
+
+### Features
+
+* **chat,installer:** add streaming stop/redirect/keepalive and installer dry-run ([#480](https://github.com/Gustavo324234/Aegis-Core/issues/480)) ([d42e9a6](https://github.com/Gustavo324234/Aegis-Core/commit/d42e9a6e807937f4e772c7aeb2f386fe7c363d81))
+
 ## [1.45.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.44.0...shell-ui-v1.45.0) (2026-12-31)
 
 
