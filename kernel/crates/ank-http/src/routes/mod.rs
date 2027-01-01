@@ -10,6 +10,7 @@ pub mod mcp_api;
 pub mod memory_api;
 pub mod music_api;
 pub mod oauth_api;
+pub mod openai_compat;
 pub mod openapi;
 pub mod persona_api;
 pub mod personal;
@@ -235,6 +236,11 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/api/telegram", telegram_api::router())
         .nest("/api/browser", browser_api::router())
         .nest("/api/router", router_api::router())
+        .nest(
+            "/api/router/v3/virtual-keys",
+            openai_compat::management_router(),
+        )
+        .nest("/v1", openai_compat::v1_router())
         .nest("/api/chat", chat_history::router())
         .nest("/api/workspace", workspace::router())
         .nest("/api/fs", fs::router())
