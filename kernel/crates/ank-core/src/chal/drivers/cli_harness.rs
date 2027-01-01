@@ -365,6 +365,22 @@ pub fn resolve_binary_path(binary: &str) -> Option<PathBuf> {
             }
         }
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let data_dir = std::env::var_os("AEGIS_DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/var/lib/aegis"));
+        let local_candidate = data_dir.join("npm-global").join("bin").join(binary);
+        let is_exec = local_candidate.is_file()
+            && local_candidate
+                .metadata()
+                .map(|m| m.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false);
+        if is_exec {
+            return Some(local_candidate);
+        }
+    }
     None
 }
 
@@ -663,22 +679,29 @@ pub async fn install_cli_harness(id: &str) -> Result<CliHarnessInstallResult, St
         .ok_or_else(|| format!("CLI harness '{id}' has no configured install_package"))?
         .to_string();
 
-    let npm_bin = resolve_binary_path("npm").unwrap_or_else(|| {
-        #[cfg(windows)]
-        {
-            PathBuf::from("npm.cmd")
-        }
-        #[cfg(not(windows))]
-        {
-            PathBuf::from("npm")
-        }
-    });
+    let npm_bin = resolve_binary_path("npm").ok_or_else(|| {
+        "Node.js / npm is not installed on this host. Install Node.js (v20+) on the server to install optional CLI harnesses.".to_string()
+    })?;
     let npm_label = npm_bin.display().to_string();
+
+    let mut npm_args: Vec<String> = vec!["install".to_string(), "-g".to_string()];
+    #[cfg(not(windows))]
+    {
+        let data_dir = std::env::var_os("AEGIS_DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/var/lib/aegis"));
+        let prefix_dir = data_dir.join("npm-global");
+        if std::fs::create_dir_all(&prefix_dir).is_ok() {
+            npm_args.push("--prefix".to_string());
+            npm_args.push(prefix_dir.to_string_lossy().into_owned());
+        }
+    }
+    npm_args.push(package.clone());
 
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(180),
         Command::new(&npm_bin)
-            .args(["install", "-g", &package])
+            .args(&npm_args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

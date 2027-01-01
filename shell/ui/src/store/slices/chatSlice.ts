@@ -93,6 +93,22 @@ function sanitizeHistoricalMessages<T extends { content: string }>(messages: T[]
     }));
 }
 
+function maskApiKeysForDisplay(text: string): string {
+    return text
+        .replace(
+            /\b(gsk_|AIza|sk-or-|sk-ant-|xai-|sk-)[A-Za-z0-9_-]{16,}\b/g,
+            (match) => `${match.slice(0, 4)}••••${match.slice(-4)}`,
+        )
+        .replace(
+            /\b[0-9a-fA-F]{32}\.[A-Za-z0-9_-]{16,}\b/g,
+            (match) => `${match.slice(0, 4)}••••${match.slice(-4)}`,
+        )
+        .replace(
+            /\b[0-9a-fA-F]{64}\b/g,
+            (match) => `${match.slice(0, 4)}••••${match.slice(-4)}`,
+        );
+}
+
 export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
     proactiveProposals: [],
     queuedOutbox: [],
@@ -954,10 +970,7 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
     sendMessage: (prompt, modelOverride, isRetry = false, images) => {
         clearPendingRetryTimer();
         const { socket, messages } = get();
-        const displayPrompt = prompt.replace(
-            /\b(gsk_|AIza|sk-or-|sk-ant-|xai-|sk-)[A-Za-z0-9_-]{16,}\b/g,
-            (match) => `${match.slice(0, 4)}••••${match.slice(-4)}`,
-        );
+        const displayPrompt = maskApiKeysForDisplay(prompt);
         const prevAutoCount = isRetry
             ? (get().lastSubmittedPrompt?.autoRetryCount ?? get().pendingRetryPrompt?.autoRetryCount ?? 0) + 1
             : 0;
@@ -1035,10 +1048,7 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
         clearPendingRetryTimer();
         stopSpeaking();
         const { socket, activePid, messages } = get();
-        const displayPrompt = trimmed.replace(
-            /\b(gsk_|AIza|sk-or-|sk-ant-|xai-|sk-)[A-Za-z0-9_-]{16,}\b/g,
-            (match) => `${match.slice(0, 4)}••••${match.slice(-4)}`,
-        );
+        const displayPrompt = maskApiKeysForDisplay(trimmed);
         set({
             messages: [
                 ...messages,

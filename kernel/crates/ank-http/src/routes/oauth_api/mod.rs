@@ -321,7 +321,8 @@ pub(super) fn resolve_oauth_redirect_and_state(
                 if let Some(host) = parsed.host_str() {
                     let is_loopback =
                         host == "localhost" || host == "::1" || host.starts_with("127.");
-                    if !is_loopback {
+                    let is_ephemeral_cf = host.ends_with(".trycloudflare.com");
+                    if !is_loopback && !is_ephemeral_cf {
                         let host_fmt = if host.contains(':') && !host.starts_with('[') {
                             format!("[{}]", host)
                         } else {
@@ -598,4 +599,64 @@ pub fn router() -> axum::Router<crate::AppState> {
             axum::routing::get(spotify_oauth_callback),
         )
         .route("/:provider", axum::routing::delete(disconnect_provider))
+}
+
+#[cfg(test)]
+mod cf_redirect_tests {
+    use super::resolve_oauth_redirect_and_state;
+    use axum::http::HeaderMap;
+
+    #[test]
+    fn oauth_redirect_ignores_ephemeral_trycloudflare_and_uses_orion_broker() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::HOST,
+            axum::http::HeaderValue::from_static("aegistest.orioncrea.com"),
+        );
+        headers.insert(
+            "x-forwarded-proto",
+            axum::http::HeaderValue::from_static("https"),
+        );
+
+        let (cf_google, cf_state) = resolve_oauth_redirect_and_state(
+            Some("https://random-words-here.trycloudflare.com"),
+            &headers,
+            None,
+            None,
+            "google",
+            "tavo",
+            "nonce123",
+        );
+        assert!(
+            !cf_google.contains("trycloudflare.com"),
+            "must never use ephemeral trycloudflare URL for OAuth, got {cf_google}"
+        );
+        assert_eq!(cf_state, "nonce123");
+
+        let (cf_spotify, _) = resolve_oauth_redirect_and_state(
+            Some("https://random-words-here.trycloudflare.com"),
+            &headers,
+            None,
+            None,
+            "spotify",
+            "tavo",
+            "nonce456",
+        );
+        assert!(!cf_spotify.contains("trycloudflare.com"));
+
+        let (broker_google, broker_state) = resolve_oauth_redirect_and_state(
+            Some("https://connect.orioncrea.com/u/tavo"),
+            &headers,
+            None,
+            None,
+            "google",
+            "tavo",
+            "nonce789",
+        );
+        assert_eq!(
+            broker_google,
+            "https://connect.orioncrea.com/oauth/callback/google"
+        );
+        assert_eq!(broker_state, "tavo.nonce789");
+    }
 }

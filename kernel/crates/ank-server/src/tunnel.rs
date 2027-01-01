@@ -19,6 +19,15 @@ pub(crate) fn spawn_cloudflare_tunnel_manager(
     tunnel_url_state: Arc<RwLock<Option<String>>>,
     shutdown_tx: watch::Sender<bool>,
 ) {
+    let cf_opt_in = std::env::var("AEGIS_ENABLE_CLOUDFLARE_TUNNEL")
+        .ok()
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    if !cf_opt_in {
+        info!("TunnelManager: Cloudflare quick-tunnel disabled by default (use Orion ID / Aegis Connect or a reverse proxy for HTTPS)");
+        return;
+    }
+
     let mut cf_shutdown_rx = shutdown_tx.subscribe();
     tokio::spawn(async move {
         // CORE-257: verificar que cloudflared está instalado antes de entrar al loop.
