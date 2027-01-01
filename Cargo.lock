@@ -169,7 +169,7 @@ dependencies = [
 
 [[package]]
 name = "ank-core"
-version = "0.1.102"
+version = "0.1.103"
 dependencies = [
  "aes-gcm",
  "ank-mcp",
@@ -223,7 +223,7 @@ dependencies = [
 
 [[package]]
 name = "ank-http"
-version = "0.1.112"
+version = "0.1.113"
 dependencies = [
  "ank-core",
  "ank-proto",
@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "ank-server"
-version = "0.1.119"
+version = "0.1.120"
 dependencies = [
  "ank-core",
  "ank-http",
