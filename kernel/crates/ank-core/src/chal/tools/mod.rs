@@ -36,6 +36,16 @@ impl CognitiveHAL {
     // --- CORE-275: Filesystem helpers ---
 
     pub(super) fn get_tenant_workspace(pcb: &PCB) -> std::path::PathBuf {
+        let data_dir = std::env::var("AEGIS_DATA_DIR").unwrap_or_else(|_| ".".to_string());
+        let tenant = pcb.tenant_id.as_deref().unwrap_or("default");
+        let isolated = std::path::Path::new(&data_dir)
+            .join("users")
+            .join(tenant)
+            .join("workspace");
+        // Non-master tenants are always confined to their isolated workspace directory.
+        if !pcb.is_master {
+            return isolated;
+        }
         if let Some(agent_id) = pcb.agent_id {
             if let Ok(map) = AGENT_WORKSPACE_OVERRIDES.lock() {
                 if let Some(override_dir) = map.get(&agent_id) {
@@ -49,7 +59,9 @@ impl CognitiveHAL {
             (pcb.tenant_id.as_deref(), Self::valid_pcb_session_key(pcb))
         {
             if let Ok(db) = crate::enclave::TenantDB::open(tenant_id, session_key) {
-                if let Ok(settings) = crate::workspace::config::WorkspaceConfig::load_all(&db) {
+                if let Ok(settings) =
+                    crate::workspace::config::WorkspaceConfig::load_all_for_tenant(&db, true)
+                {
                     if let Some(root) = settings.project_root {
                         let p = std::path::PathBuf::from(root.trim());
                         if p.is_dir() {
@@ -59,12 +71,7 @@ impl CognitiveHAL {
                 }
             }
         }
-        let data_dir = std::env::var("AEGIS_DATA_DIR").unwrap_or_else(|_| ".".to_string());
-        let tenant = pcb.tenant_id.as_deref().unwrap_or("default");
-        std::path::Path::new(&data_dir)
-            .join("users")
-            .join(tenant)
-            .join("workspace")
+        isolated
     }
 
     pub(super) fn valid_pcb_session_key(pcb: &PCB) -> Option<&str> {
@@ -75,6 +82,9 @@ impl CognitiveHAL {
     }
 
     pub(super) async fn get_approved_paths(pcb: &PCB) -> Vec<String> {
+        if !pcb.is_master {
+            return vec![];
+        }
         let tenant_id = pcb.tenant_id.as_deref().unwrap_or("default");
         let Some(session_key) = Self::valid_pcb_session_key(pcb) else {
             return vec![];
@@ -91,6 +101,9 @@ impl CognitiveHAL {
     /// prompts). Resolves the agent's project via the orchestrator tree, then
     /// checks the tenant enclave. Defaults to false (locked down) on any miss.
     pub(super) async fn is_project_autonomous(&self, pcb: &PCB) -> bool {
+        if !pcb.is_master {
+            return false;
+        }
         let agent_id = match pcb.agent_id {
             Some(id) => id,
             None => return false,

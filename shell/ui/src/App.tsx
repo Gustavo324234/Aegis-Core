@@ -17,6 +17,9 @@ const EngineSetupWizard = lazy(() => import('./components/EngineSetupWizard'));
 const PersonalQuickSetup = lazy(() =>
     import('./components/PersonalQuickSetup').then((m) => ({ default: m.PersonalQuickSetup })),
 );
+const InviteAcceptScreen = lazy(() =>
+    import('./components/InviteAcceptScreen').then((m) => ({ default: m.InviteAcceptScreen })),
+);
 const Dashboard = lazy(() => import('@/components/Dashboard'));
 const AgentInboxList = lazy(() =>
     import('./components/AgentInboxList').then((m) => ({ default: m.AgentInboxList })),
@@ -132,6 +135,7 @@ function App() {
     );
     
     const [setupToken, setSetupToken] = useState<string | null>(null);
+    const [inviteToken, setInviteToken] = useState<string | null>(null);
     const [forceEnterpriseBootstrap, setForceEnterpriseBootstrap] = useState(false);
     // CORE-232: pre-rellenar el campo tenant en LoginScreen tras logout forzado por sessionKey null
     const [prefillTenantId, setPrefillTenantId] = useState<string | null>(null);
@@ -145,8 +149,13 @@ function App() {
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
         const token = params.get('setup_token');
+        const inv = params.get('invite');
         if (token) {
             setSetupToken(token);
+            window.history.replaceState({}, document.title, window.location.pathname);
+        }
+        if (inv) {
+            setInviteToken(inv);
             window.history.replaceState({}, document.title, window.location.pathname);
         }
     }, []);
@@ -201,7 +210,20 @@ function App() {
         <div className="bg-black min-h-screen text-white overflow-hidden">
             <AegisErrorBoundary>
                 <AnimatePresence mode="wait">
-                    {!_hydrated || systemState === 'UNKNOWN' ? (
+                    {inviteToken ? (
+                        <motion.div key="invite_accept">
+                            <Suspense fallback={<ViewFallback />}>
+                                <InviteAcceptScreen
+                                    token={inviteToken}
+                                    onDone={(createdUser) => {
+                                        setInviteToken(null);
+                                        if (createdUser) setPrefillTenantId(createdUser);
+                                        fetchSystemState();
+                                    }}
+                                />
+                            </Suspense>
+                        </motion.div>
+                    ) : !_hydrated || systemState === 'UNKNOWN' ? (
                         <motion.div key="loading_state" className="flex items-center justify-center h-screen">
                             <Shield className="w-10 h-10 text-white/20 animate-pulse" />
                         </motion.div>

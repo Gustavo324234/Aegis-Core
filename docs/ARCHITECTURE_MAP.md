@@ -36,6 +36,7 @@
 |---|---|
 | `mod.rs` | `CognitiveRouter`, `decide`, `decide_excluding`, `decide_excluding_providers`, `STICKY_DECISION_TTL` (240s), `health_snap` |
 | `health.rs` | `AccountTier`, `FailureClass`, `RateLimitHeaders` (`x-ratelimit-*`), `KeyHealthMatrix`, 60s TPM window, `HealthSnapshot` |
+| `fair_share.rs` | `FairShareTracker` — sliding-window hourly/daily budget for non-master tenants using shared global keys (BYOK & masters exempt) |
 | `scoring.rs` | `compute_model_score`, `cost_band` (Band 0/1/2), `should_escalate_frugal` |
 | `benchmarks.rs` | `BenchmarkFeed::load_bundled`, `score_for_task`, `bayesian_blended_quality` (`total >= 3` threshold) |
 | `rate_tracker.rs` | `ModelUsageTracker`, `ttft_samples` (`record_ttft_ms`/`observed_ttft_ms`), outcomes, circuits (`checked_sub` safe on fresh Windows boot) |

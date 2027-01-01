@@ -10,6 +10,11 @@ pub const DEFAULT_ALLOWED_PROGRAMS: &[&str] = &[
     "bun", "go", "gradle", "mvn", "make", "ls", "echo", "pwd", "cat", "head", "tail", "protoc",
 ];
 
+/// Minimal non-interpreter allowlist for non-master tenants when opt-in
+/// command execution is explicitly enabled. Excludes arbitrary interpreters
+/// (`python`, `python3`, `node`, etc.) and raw file readers (`cat`, `head`, `tail`).
+pub const NON_MASTER_ALLOWED_PROGRAMS: &[&str] = &["ls", "pwd", "echo"];
+
 /// Default hard timeout for agent tool commands (seconds). Overridable with
 /// `AEGIS_COMMAND_TIMEOUT`.
 pub const DEFAULT_COMMAND_TIMEOUT_SECS: u64 = 300;
@@ -31,6 +36,8 @@ pub enum CommandError {
     InvalidQuoting(String),
     #[error("path traversal '..' is not allowed in arguments")]
     PathTraversal,
+    #[error("absolute or home-relative paths are not allowed for non-master tenants")]
+    AbsolutePathNotAllowed,
     #[error("working directory is outside the workspace")]
     InvalidCwd,
     #[error("command timed out after {0}s")]
@@ -73,6 +80,31 @@ pub fn find_forbidden_operator(raw: &str) -> Option<String> {
 
 fn has_parent_component(arg: &str) -> bool {
     arg.split(['/', '\\']).any(|part| part == "..")
+}
+
+/// Detects absolute POSIX/Windows paths or home-directory prefixes in a CLI argument.
+pub fn has_absolute_path_arg(arg: &str) -> bool {
+    let trimmed = arg.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed == "~"
+        || trimmed.starts_with("~/")
+        || trimmed.starts_with("~\\")
+    {
+        return true;
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return true;
+    }
+    // Also reject `--flag=/abs/path` or `--flag=C:\...`
+    if let Some((_, value)) = trimmed.split_once('=') {
+        return has_absolute_path_arg(value);
+    }
+    false
 }
 
 /// Parses a command line into argv without invoking a shell.
@@ -187,6 +219,24 @@ pub fn validate_argv(argv: &[String], allowed_programs: &[&str]) -> Result<(), C
         }
         if has_parent_component(arg) {
             return Err(CommandError::PathTraversal);
+        }
+    }
+    Ok(())
+}
+
+/// Validates argv against the allowlist, shell metacharacters, path traversal,
+/// and (for non-master tenants) absolute/home-relative path arguments.
+pub fn validate_argv_for_tenant(
+    argv: &[String],
+    allowed_programs: &[&str],
+    is_master: bool,
+) -> Result<(), CommandError> {
+    validate_argv(argv, allowed_programs)?;
+    if !is_master {
+        for arg in &argv[1..] {
+            if has_absolute_path_arg(arg) {
+                return Err(CommandError::AbsolutePathNotAllowed);
+            }
         }
     }
     Ok(())

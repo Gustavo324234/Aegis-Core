@@ -184,9 +184,20 @@ impl WorkspaceConfig {
         db.workspace_config_set(key, value)
     }
 
-    /// Carga toda la configuración del workspace como struct tipado.
-    /// Los campos faltantes retornan sus valores por defecto.
+    /// Carga toda la configuración del workspace como struct tipado en modo
+    /// fail-closed (`is_master = false`: sin fallbacks de host/entorno).
     pub fn load_all(db: &TenantDB) -> anyhow::Result<WorkspaceSettings> {
+        Self::load_all_for_tenant(db, false)
+    }
+
+    /// Carga toda la configuración del workspace respetando el privilegio del
+    /// principal. Los tenants `!is_master` nunca heredan `GITHUB_TOKEN`,
+    /// `AEGIS_GITHUB_TOKEN`, `AEGIS_PROJECT_ROOT`, `AEGIS_GITHUB_REPO` ni el
+    /// `current_dir()` del proceso host.
+    pub fn load_all_for_tenant(
+        db: &TenantDB,
+        is_master: bool,
+    ) -> anyhow::Result<WorkspaceSettings> {
         let env_non_empty = |name: &str| {
             std::env::var(name)
                 .ok()
@@ -196,25 +207,41 @@ impl WorkspaceConfig {
         let github_token = db
             .workspace_config_get("github_token")?
             .filter(|v| !v.trim().is_empty())
-            .or_else(resolve_github_token_fallback);
+            .or_else(|| {
+                if is_master {
+                    resolve_github_token_fallback()
+                } else {
+                    None
+                }
+            });
         let project_root = db
             .workspace_config_get("project_root")?
             .filter(|v| !v.trim().is_empty())
-            .or_else(|| env_non_empty("AEGIS_PROJECT_ROOT"))
             .or_else(|| {
-                std::env::current_dir()
-                    .ok()
-                    .and_then(|d| detect_git_repo_root(&d))
-                    .map(|p| p.to_string_lossy().to_string())
+                if is_master {
+                    env_non_empty("AEGIS_PROJECT_ROOT").or_else(|| {
+                        std::env::current_dir()
+                            .ok()
+                            .and_then(|d| detect_git_repo_root(&d))
+                            .map(|p| p.to_string_lossy().to_string())
+                    })
+                } else {
+                    None
+                }
             });
         let github_repo = db
             .workspace_config_get("github_repo")?
             .filter(|v| !v.trim().is_empty())
-            .or_else(|| env_non_empty("AEGIS_GITHUB_REPO"))
             .or_else(|| {
-                project_root
-                    .as_deref()
-                    .and_then(|r| detect_github_repo_from_git_config(Path::new(r)))
+                if is_master {
+                    env_non_empty("AEGIS_GITHUB_REPO").or_else(|| {
+                        project_root
+                            .as_deref()
+                            .and_then(|r| detect_github_repo_from_git_config(Path::new(r)))
+                    })
+                } else {
+                    None
+                }
             });
         let orion_id_token = db.workspace_config_get("orion_id_token")?;
 

@@ -496,13 +496,13 @@ pub async fn authenticate_ws_upgrade_with_enclave(
 /// CORE-398 / CORE-402: Authenticates a WebSocket upgrade request against `AppState` BEFORE calling
 /// `on_upgrade`. Uses `CitadelSessionStore` in O(1) when given a `cst_*` token, otherwise falls
 /// back to validating against a cloned `MasterEnclave` without holding `state.citadel`.
-/// Returns `(session_key_hash, protocol_header)` on success.
-pub async fn authenticate_ws_upgrade(
+/// Returns `(CitadelAuthenticated, protocol_header)` on success so WS handlers preserve `is_master`.
+pub async fn authenticate_ws_upgrade_full(
     state: &crate::state::AppState,
     tenant_id: &str,
     headers: &axum::http::HeaderMap,
     ws_label: &str,
-) -> Result<(String, Option<String>), axum::response::Response> {
+) -> Result<(CitadelAuthenticated, Option<String>), axum::response::Response> {
     let (Some(cred), protocol_header) = extract_ws_session_key_and_protocol(headers) else {
         tracing::warn!(
             tenant = %tenant_id,
@@ -514,7 +514,7 @@ pub async fn authenticate_ws_upgrade(
 
     if cred.trim().starts_with(CITADEL_TOKEN_PREFIX) {
         return match state.session_store.resolve(&cred, Some(tenant_id)) {
-            Ok(auth) => Ok((auth.session_key_hash, protocol_header)),
+            Ok(auth) => Ok((auth, protocol_header)),
             Err(err) => {
                 tracing::warn!(
                     tenant = %tenant_id,
@@ -541,7 +541,43 @@ pub async fn authenticate_ws_upgrade(
         return Err(err.into_response());
     }
 
-    Ok((hash_passphrase(&cred), protocol_header))
+    let session_key_hash = hash_passphrase(&cred);
+    let is_master = if enclave
+        .authenticate_master(tenant_id, &session_key_hash)
+        .await
+        .unwrap_or(false)
+    {
+        true
+    } else {
+        enclave
+            .get_tenant_role(tenant_id)
+            .await
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("owner")
+    };
+
+    Ok((
+        CitadelAuthenticated {
+            tenant_id: tenant_id.to_string(),
+            session_key_hash,
+            is_master,
+        },
+        protocol_header,
+    ))
+}
+
+/// Backward-compatible wrapper returning `(session_key_hash, protocol_header)`.
+pub async fn authenticate_ws_upgrade(
+    state: &crate::state::AppState,
+    tenant_id: &str,
+    headers: &axum::http::HeaderMap,
+    ws_label: &str,
+) -> Result<(String, Option<String>), axum::response::Response> {
+    authenticate_ws_upgrade_full(state, tenant_id, headers, ws_label)
+        .await
+        .map(|(auth, proto)| (auth.session_key_hash, proto))
 }
 
 fn header_str(parts: &Parts, name: &str) -> Result<String, CitadelError> {

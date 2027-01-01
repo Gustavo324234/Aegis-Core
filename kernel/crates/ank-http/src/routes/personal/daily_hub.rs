@@ -14,15 +14,18 @@ pub(super) async fn get_daily_hub(
     let tid = auth.tenant_id.clone();
     let sk = auth.session_key_hash.clone();
 
+    let is_master = auth.is_master;
     let (google_token, spotify_connected, settings, reminders) =
-        TenantDB::with_async(tid.clone(), sk.clone(), |db| {
+        TenantDB::with_async(tid.clone(), sk.clone(), move |db| {
             let google_token = db.get_valid_access_token("google").ok().flatten();
             let spotify_connected = db
                 .get_valid_access_token("spotify")
                 .ok()
                 .flatten()
                 .is_some();
-            let settings = ank_core::workspace::config::WorkspaceConfig::load_all(db).ok();
+            let settings =
+                ank_core::workspace::config::WorkspaceConfig::load_all_for_tenant(db, is_master)
+                    .ok();
             let reminders = db.get_reminders(50).unwrap_or_default();
             Ok((google_token, spotify_connected, settings, reminders))
         })
@@ -70,6 +73,7 @@ pub(super) async fn get_daily_hub(
     let project_root = ank_core::chronos::night_shift::resolve_project_root_for_tenant(
         &auth.tenant_id,
         &auth.session_key_hash,
+        auth.is_master,
     );
     let github_repo = settings
         .as_ref()

@@ -23,6 +23,125 @@ pub fn router() -> Router<AppState> {
         .route("/setup-token", post(setup_token))
         .route("/change_password", post(change_password))
         .route("/quick-personal-setup", post(quick_personal_setup))
+        .route("/invite/:token", axum::routing::get(get_invite_status))
+        .route("/invite/:token/accept", post(accept_invite))
+}
+
+#[derive(serde::Serialize)]
+pub struct InviteStatusResponse {
+    pub valid: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daily_global_quota: Option<u32>,
+}
+
+#[derive(Deserialize)]
+pub struct AcceptInviteRequest {
+    pub username: String,
+    pub passphrase: String,
+}
+
+async fn get_invite_status(
+    State(state): State<AppState>,
+    axum::extract::Path(token): axum::extract::Path<String>,
+) -> Result<Json<InviteStatusResponse>, AegisHttpError> {
+    let trimmed = token.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 {
+        return Ok(Json(InviteStatusResponse {
+            valid: false,
+            expires_at: None,
+            daily_global_quota: None,
+        }));
+    }
+    let enclave = {
+        let citadel = state.citadel.lock().await;
+        citadel.enclave.clone()
+    };
+    match enclave.get_invite_status(trimmed).await {
+        Ok(Some((expires_at, daily_global_quota))) => Ok(Json(InviteStatusResponse {
+            valid: true,
+            expires_at: Some(expires_at),
+            daily_global_quota,
+        })),
+        Ok(None) => Ok(Json(InviteStatusResponse {
+            valid: false,
+            expires_at: None,
+            daily_global_quota: None,
+        })),
+        Err(e) => Err(AegisHttpError::Kernel(e.to_string())),
+    }
+}
+
+async fn accept_invite(
+    State(state): State<AppState>,
+    OptionalPeerAddr(peer): OptionalPeerAddr,
+    axum::extract::Path(token): axum::extract::Path<String>,
+    Json(body): Json<AcceptInviteRequest>,
+) -> Result<Json<serde_json::Value>, AegisHttpError> {
+    let ip = peer
+        .map(|a| a.ip())
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    if let RateLimitOutcome::Blocked { retry_after_secs } = state
+        .auth_rate_limiter
+        .check_and_record_failed(ip, "__invite_accept__")
+    {
+        return Err(AegisHttpError::RateLimitExceeded(retry_after_secs));
+    }
+
+    let username = body.username.trim().to_ascii_lowercase();
+    if username.len() < 2
+        || username.len() > 32
+        || !username
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(AegisHttpError::BadRequest(
+            "Username must be 2–32 chars (letters, numbers, '_' or '-')".into(),
+        ));
+    }
+    if body.passphrase.chars().count() < MIN_PASSPHRASE_CHARS {
+        return Err(AegisHttpError::BadRequest(format!(
+            "Password must be at least {MIN_PASSPHRASE_CHARS} characters long"
+        )));
+    }
+
+    let pw_hash = hash_passphrase(&body.passphrase);
+    let enclave = {
+        let citadel = state.citadel.lock().await;
+        citadel.enclave.clone()
+    };
+    let (_port, daily_quota) = enclave
+        .accept_invite(token.trim(), &username, &pw_hash)
+        .await
+        .map_err(|e| {
+            let msg = e.to_string();
+            if msg.contains("INVITE_INVALID_OR_EXPIRED") {
+                AegisHttpError::BadRequest(
+                    "Invite link is invalid, expired, or already used".into(),
+                )
+            } else {
+                AegisHttpError::BadRequest(msg)
+            }
+        })?;
+
+    if let Some(q) = daily_quota {
+        state
+            .router
+            .read()
+            .await
+            .fair_share
+            .set_tenant_daily_limit(&username, q as usize)
+            .await;
+    }
+
+    state.auth_rate_limiter.reset(ip, "__invite_accept__");
+    Ok(Json(serde_json::json!({
+        "status": "created",
+        "tenant_id": username,
+        "daily_global_quota": daily_quota,
+        "message": "Account created successfully. You can sign in now."
+    })))
 }
 
 #[derive(Deserialize, ToSchema)]
