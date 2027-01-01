@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 
 const GUARDED_EXTENSIONS: &[&str] = &[
@@ -205,12 +205,14 @@ pub fn shell_mismatch_hint(command: &str, err_detail: &str) -> Option<String> {
 }
 
 /// Detects stagnant agent loops where consecutive steps neither mutate state
-/// nor observe novel tool output signatures.
+/// nor observe novel tool output signatures, including alternating `A <-> B`
+/// two-step cycles.
 #[derive(Debug, Clone)]
 pub struct NoProgressDetector {
     max_stagnant_steps: usize,
     stagnant_steps: usize,
     seen_signatures: HashSet<u64>,
+    recent_signatures: VecDeque<u64>,
 }
 
 impl NoProgressDetector {
@@ -219,15 +221,33 @@ impl NoProgressDetector {
             max_stagnant_steps: max_stagnant_steps.max(2),
             stagnant_steps: 0,
             seen_signatures: HashSet::new(),
+            recent_signatures: VecDeque::with_capacity(6),
         }
     }
 
-    /// Returns `true` when the agent has hit `max_stagnant_steps` without progress.
+    /// Returns `true` when the agent has hit `max_stagnant_steps` without progress
+    /// or entered an alternating `A <-> B` cycle without mutating state.
     pub fn observe_step(&mut self, mutated_state: bool, output_signature: u64) -> bool {
         if mutated_state {
             self.stagnant_steps = 0;
+            self.recent_signatures.clear();
             self.seen_signatures.insert(output_signature);
             return false;
+        }
+        self.recent_signatures.push_back(output_signature);
+        if self.recent_signatures.len() > 6 {
+            self.recent_signatures.pop_front();
+        }
+        if self.recent_signatures.len() >= 4 {
+            let n = self.recent_signatures.len();
+            let a = self.recent_signatures[n - 4];
+            let b = self.recent_signatures[n - 3];
+            let c = self.recent_signatures[n - 2];
+            let d = self.recent_signatures[n - 1];
+            if a != b && a == c && b == d {
+                self.stagnant_steps = self.max_stagnant_steps;
+                return true;
+            }
         }
         if self.seen_signatures.insert(output_signature) {
             self.stagnant_steps = 0;
@@ -240,6 +260,32 @@ impl NoProgressDetector {
     pub fn stagnant_steps(&self) -> usize {
         self.stagnant_steps
     }
+}
+
+/// Computes a timestamp- and digit-insensitive error signature so repeating
+/// failures with changing timestamps still trigger anti-stagnation guards.
+pub fn normalize_error_signature(tool_name: &str, err: &str) -> u64 {
+    let normalized: String = err
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '#' } else { c })
+        .collect();
+    fnv1a_signature(&[tool_name, normalized.trim()])
+}
+
+/// Returns the trailing `keep_recent` messages without splitting between an
+/// assistant `tool_calls` message and its corresponding `Tool` result.
+pub fn safe_compact_window(
+    messages: &[crate::chal::ChatMessage],
+    keep_recent: usize,
+) -> Vec<crate::chal::ChatMessage> {
+    if messages.len() <= keep_recent {
+        return messages.to_vec();
+    }
+    let mut start = messages.len().saturating_sub(keep_recent);
+    while start > 0 && messages[start].role == crate::chal::ChatRole::Tool {
+        start -= 1;
+    }
+    messages[start..].to_vec()
 }
 
 /// FNV-1a 64-bit hash helper for deterministic output signatures without extra deps.
@@ -313,5 +359,48 @@ mod tests {
 
         assert!(!det.observe_step(true, sig));
         assert_eq!(det.stagnant_steps(), 0);
+    }
+
+    #[test]
+    fn no_progress_detector_catches_ab_cycle_and_normalizes_errors() {
+        let mut det = NoProgressDetector::new(4);
+        let a = fnv1a_signature(&["read_file", "a"]);
+        let b = fnv1a_signature(&["list_files", "b"]);
+        assert!(!det.observe_step(false, a));
+        assert!(!det.observe_step(false, b));
+        assert!(!det.observe_step(false, a));
+        assert!(
+            det.observe_step(false, b),
+            "alternating A<->B cycle must trip"
+        );
+
+        let e1 = normalize_error_signature("exec", "timeout at 12:34:56 after 10s");
+        let e2 = normalize_error_signature("exec", "timeout at 12:39:01 after 10s");
+        assert_eq!(e1, e2);
+    }
+
+    #[test]
+    fn safe_compact_window_never_splits_tool_call_pair() {
+        let msgs = vec![
+            crate::chal::ChatMessage {
+                role: crate::chal::ChatRole::User,
+                content: Some("old".into()),
+                ..Default::default()
+            },
+            crate::chal::ChatMessage {
+                role: crate::chal::ChatRole::Assistant,
+                content: Some("calling tool".into()),
+                ..Default::default()
+            },
+            crate::chal::ChatMessage {
+                role: crate::chal::ChatRole::Tool,
+                content: Some("tool output".into()),
+                ..Default::default()
+            },
+        ];
+        let compacted = safe_compact_window(&msgs, 1);
+        assert_eq!(compacted.len(), 2);
+        assert_eq!(compacted[0].role, crate::chal::ChatRole::Assistant);
+        assert_eq!(compacted[1].role, crate::chal::ChatRole::Tool);
     }
 }
