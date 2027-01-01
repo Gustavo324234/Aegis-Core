@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.103](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.102...ank-core-v0.1.103) (2027-01-01)
+
+
+### Features
+
+* **chat,installer:** add streaming stop/redirect/keepalive and installer dry-run ([#480](https://github.com/Gustavo324234/Aegis-Core/issues/480)) ([d42e9a6](https://github.com/Gustavo324234/Aegis-Core/commit/d42e9a6e807937f4e772c7aeb2f386fe7c363d81))
+
 ## [0.1.102](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.101...ank-core-v0.1.102) (2026-12-31)
 
 
