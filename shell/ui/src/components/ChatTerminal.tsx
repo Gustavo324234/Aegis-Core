@@ -27,7 +27,7 @@ const IntegratedBrowserPanel = lazy(() =>
 const ChatTerminal: React.FC = () => {
     const { t } = useTranslation();
     const {
-        messages, sendMessage, status, isRecording, startSirenStream, stopSirenStream,
+        messages, sendMessage, cancelGeneration, redirectGeneration, status, isRecording, startSirenStream, stopSirenStream,
         tenantId, sessionKey, addSystemMessage, logout, fetchSirenConfig, lastRoutingInfo,
         voiceEnabled, setVoiceEnabled, agentName, wakePhrase, fetchAgentName,
         inputMode, setInputMode, isWakewordListening,
@@ -39,6 +39,8 @@ const ChatTerminal: React.FC = () => {
         useShallow((s) => ({
             messages: s.messages,
             sendMessage: s.sendMessage,
+            cancelGeneration: s.cancelGeneration,
+            redirectGeneration: s.redirectGeneration,
             status: s.status,
             isRecording: s.isRecording,
             startSirenStream: s.startSirenStream,
@@ -299,8 +301,30 @@ const ChatTerminal: React.FC = () => {
             .catch(() => {});
     }, [tenantId, sessionKey]);
 
+    const handleStop = () => {
+        if (thinkingTimeoutRef.current) {
+            clearTimeout(thinkingTimeoutRef.current);
+            thinkingTimeoutRef.current = null;
+        }
+        if (processingBannerTimeoutRef.current) {
+            clearTimeout(processingBannerTimeoutRef.current);
+            processingBannerTimeoutRef.current = null;
+        }
+        setShowProcessingBanner(false);
+        cancelGeneration();
+    };
+
     const handleSend = () => {
-        if ((!input.trim() && pendingImages.length === 0) || useAegisStore.getState().status === 'thinking') return;
+        const currentStatus = useAegisStore.getState().status;
+        if (currentStatus === 'thinking') {
+            const trimmed = input.trim();
+            if (!trimmed) return;
+            redirectGeneration(trimmed);
+            setInput('');
+            setTimeout(() => { isAtBottom.current = true; scrollToBottom('auto'); }, 10);
+            return;
+        }
+        if (!input.trim() && pendingImages.length === 0) return;
 
         // Atajo local: "gracias" suelto se responde al instante sin consumir tokens.
         // Si hay ANY pedido junto al agradecimiento, sigue por el flujo normal.
@@ -352,7 +376,7 @@ const ChatTerminal: React.FC = () => {
     const handleKeyPress = (e: React.KeyboardEvent) => {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            if (status !== 'thinking') {
+            if (status !== 'thinking' || input.trim().length > 0) {
                 handleSend();
             }
         }
@@ -586,6 +610,7 @@ const ChatTerminal: React.FC = () => {
                     onVoiceToggle={handleVoiceToggle}
                     onToggleMic={handleToggleMic}
                     onSend={handleSend}
+                    onStop={handleStop}
                 />
             </div>
 

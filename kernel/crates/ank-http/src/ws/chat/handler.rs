@@ -181,6 +181,7 @@ pub(super) async fn handle_chat(
     // 4. Loop
     let mut last_failed_prompt: Option<String> = None;
     let mut last_ui_lang = String::new();
+    let mut queued_redirect: Option<String> = None;
     loop {
         // Forward pending workspace events for this tenant before waiting
         loop {
@@ -193,91 +194,103 @@ pub(super) async fn handle_chat(
             }
         }
 
-        let msg = tokio::select! {
-            ws_next = socket.recv() => {
-                match ws_next {
-                    Some(Ok(m)) => m,
-                    _ => break,
-                }
+        let action: ChatAction = if let Some(redirect_prompt) = queued_redirect.take() {
+            ChatAction {
+                action: "submit".to_string(),
+                prompt: Some(redirect_prompt),
+                pid: None,
+                model_override: None,
+                ui_lang: None,
+                images: Vec::new(),
+                client_msg_id: None,
             }
-            ws_ev = workspace_rx.recv() => {
-                match ws_ev {
-                    Ok(event) if event.tenant_id == tenant_id || event.tenant_id == "*" => {
-                        let _ = socket.send(Message::Text(event.payload.to_string())).await;
+        } else {
+            let msg = tokio::select! {
+                ws_next = socket.recv() => {
+                    match ws_next {
+                        Some(Ok(m)) => m,
+                        _ => break,
                     }
-                    Err(broadcast::error::RecvError::Lagged(n)) => {
-                        warn!("[ChatWS] tenant={} workspace_rx lagged by {} events", tenant_id, n);
-                    }
-                    _ => {}
                 }
-                continue;
-            }
-            event_result = agent_event_rx.recv() => {
-                // CORE-274: envelope estándar { "event": "agent_event", "data": {...} }
-                match event_result {
-                    Ok(event) => {
-                        // CORE-FIX (security): the AgentEvent broadcast is global —
-                        // only forward events that belong to THIS tenant.
-                        if state
-                            .agent_orchestrator
-                            .agent_event_belongs_to_tenant(&event, &tenant_id)
-                            .await
-                        {
-                            let _ = history_traces::append_to_agent_traces(&tenant_id, &event).await;
+                ws_ev = workspace_rx.recv() => {
+                    match ws_ev {
+                        Ok(event) if event.tenant_id == tenant_id || event.tenant_id == "*" => {
+                            let _ = socket.send(Message::Text(event.payload.to_string())).await;
+                        }
+                        Err(broadcast::error::RecvError::Lagged(n)) => {
+                            warn!("[ChatWS] tenant={} workspace_rx lagged by {} events", tenant_id, n);
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                event_result = agent_event_rx.recv() => {
+                    // CORE-274: envelope estándar { "event": "agent_event", "data": {...} }
+                    match event_result {
+                        Ok(event) => {
+                            // CORE-FIX (security): the AgentEvent broadcast is global —
+                            // only forward events that belong to THIS tenant.
+                            if state
+                                .agent_orchestrator
+                                .agent_event_belongs_to_tenant(&event, &tenant_id)
+                                .await
+                            {
+                                let _ = history_traces::append_to_agent_traces(&tenant_id, &event).await;
 
-                            if let Ok(data) = serde_json::to_value(&event) {
-                                let frame = json!({ "event": "agent_event", "data": data });
-                                let _ = socket.send(Message::Text(frame.to_string())).await;
+                                if let Ok(data) = serde_json::to_value(&event) {
+                                    let frame = json!({ "event": "agent_event", "data": data });
+                                    let _ = socket.send(Message::Text(frame.to_string())).await;
+                                }
                             }
                         }
+                        Err(broadcast::error::RecvError::Lagged(n)) => {
+                            warn!("[ChatWS] tenant={} agent_event_rx lagged by {} events", tenant_id, n);
+                        }
+                        Err(_) => {}
                     }
-                    Err(broadcast::error::RecvError::Lagged(n)) => {
-                        warn!("[ChatWS] tenant={} agent_event_rx lagged by {} events", tenant_id, n);
-                    }
-                    Err(_) => {}
+                    continue;
                 }
-                continue;
-            }
-            // CORE-279: ping keepalive
-            _ = ping_interval.tick() => {
-                if socket.send(Message::Ping(vec![])).await.is_err() {
-                    break;
-                }
-                continue;
-            }
-            rt_ev = realtime_rx.recv() => {
-                match rt_ev {
-                    Ok(ev) if ev.tenant_id == tenant_id => {
-                        let frame = json!({ "event": ev.event_type, "data": ev.payload });
-                        let _ = socket.send(Message::Text(frame.to_string())).await;
+                // CORE-279: ping keepalive
+                _ = ping_interval.tick() => {
+                    if socket.send(Message::Ping(vec![])).await.is_err() {
+                        break;
                     }
-                    Err(broadcast::error::RecvError::Lagged(n)) => {
-                        warn!("[ChatWS] tenant={} realtime_rx lagged by {} events", tenant_id, n);
-                    }
-                    _ => {}
+                    continue;
                 }
-                continue;
-            }
-        };
+                rt_ev = realtime_rx.recv() => {
+                    match rt_ev {
+                        Ok(ev) if ev.tenant_id == tenant_id => {
+                            let frame = json!({ "event": ev.event_type, "data": ev.payload });
+                            let _ = socket.send(Message::Text(frame.to_string())).await;
+                        }
+                        Err(broadcast::error::RecvError::Lagged(n)) => {
+                            warn!("[ChatWS] tenant={} realtime_rx lagged by {} events", tenant_id, n);
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+            };
 
-        let msg_text = match msg {
-            Message::Text(t) => t,
-            Message::Pong(_) => continue, // CORE-279: el browser responde automáticamente
-            Message::Close(_) => break,
-            _ => continue,
-        };
+            let msg_text = match msg {
+                Message::Text(t) => t,
+                Message::Pong(_) => continue, // CORE-279: el browser responde automáticamente
+                Message::Close(_) => break,
+                _ => continue,
+            };
 
-        let action: ChatAction = match serde_json::from_str(&msg_text) {
-            Ok(a) => a,
-            Err(e) => {
-                let _ = socket
-                    .send(Message::Text(super::error_event(
-                        "invalid_payload",
-                        "El mensaje no tiene el formato esperado. Reintentá.",
-                        Some(&e.to_string()),
-                    )))
-                    .await;
-                continue;
+            match serde_json::from_str::<ChatAction>(&msg_text) {
+                Ok(a) => a,
+                Err(e) => {
+                    let _ = socket
+                        .send(Message::Text(super::error_event(
+                            "invalid_payload",
+                            "El mensaje no tiene el formato esperado. Reintentá.",
+                            Some(&e.to_string()),
+                        )))
+                        .await;
+                    continue;
+                }
             }
         };
 
@@ -740,14 +753,20 @@ pub(super) async fn handle_chat(
             // CORE-FIX (C): pasamos el receiver de AgentEvents para que las preguntas
             // del supervisor (y demás eventos) sigan llegando a la UI mientras el turno
             // streamea, no solo cuando el handler queda ocioso entre turnos.
-            let full_response = streaming::stream_with_receiver(
+            let outcome = streaming::stream_with_receiver(
                 &mut socket,
+                &pid,
+                &state.scheduler_tx,
                 receiver,
                 &mut agent_event_rx,
                 &tenant_id,
                 &state.agent_orchestrator,
             )
             .await;
+            let full_response = outcome.full_output;
+            if outcome.redirect_prompt.is_some() {
+                queued_redirect = outcome.redirect_prompt;
+            }
 
             // CORE-357: Evict completed task channel from event_broker to prevent memory leak.
             state.event_broker.write().await.remove(&pid);
@@ -806,7 +825,7 @@ pub(super) async fn handle_chat(
                 while history.len() > history_window {
                     history.pop_front();
                 }
-            } else {
+            } else if !outcome.cancelled {
                 last_failed_prompt = Some(prompt.clone());
             }
         }
