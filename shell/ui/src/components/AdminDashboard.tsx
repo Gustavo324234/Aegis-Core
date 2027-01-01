@@ -41,6 +41,49 @@ const UsersTab: React.FC<{ tenantId: string | null; sessionKey: string | null }>
     const [isDeleting, setIsDeleting] = useState(false);
     const [resetResult, setResetResult] = useState<{ tenant_id: string, key: string } | null>(null);
     const [copied, setCopied] = useState(false);
+    const [inviteQuota, setInviteQuota] = useState('');
+    const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+    const [inviteCopied, setInviteCopied] = useState(false);
+    const [isGeneratingInvite, setIsGeneratingInvite] = useState(false);
+
+    const handleGenerateInvite = async () => {
+        if (!tenantId || !sessionKey) return;
+        setIsGeneratingInvite(true);
+        setError(null);
+        setInviteUrl(null);
+        setInviteCopied(false);
+        try {
+            const parsedQuota = inviteQuota.trim() ? Number(inviteQuota.trim()) : undefined;
+            const res = await fetch('/api/admin/invites', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-citadel-tenant': tenantId,
+                    'x-citadel-key': sessionKey,
+                },
+                body: JSON.stringify({
+                    ttl_hours: 24,
+                    daily_global_quota: parsedQuota && Number.isFinite(parsedQuota) && parsedQuota > 0 ? Math.floor(parsedQuota) : null,
+                }),
+            });
+            const data = (await res.json().catch(() => ({}))) as { token?: string; error?: string };
+            if (!res.ok || !data.token) {
+                throw new Error(data.error || 'Could not generate invite link');
+            }
+            const url = `${window.location.origin}/?invite=${data.token}`;
+            setInviteUrl(url);
+            try {
+                await navigator.clipboard.writeText(url);
+                setInviteCopied(true);
+            } catch {
+                // clipboard may be blocked in insecure contexts
+            }
+        } catch (err: unknown) {
+            setError(err instanceof Error ? err.message : t('initialization_error'));
+        } finally {
+            setIsGeneratingInvite(false);
+        }
+    };
 
     useEffect(() => {
         if (tenantId && sessionKey) fetchTenants();
@@ -100,6 +143,22 @@ const UsersTab: React.FC<{ tenantId: string | null; sessionKey: string | null }>
                                 Last Sync: {lastTenantsUpdate}
                             </span>
                         )}
+                        <input
+                            type="number"
+                            min={1}
+                            placeholder="Daily quota"
+                            value={inviteQuota}
+                            onChange={(e) => setInviteQuota(e.target.value)}
+                            className="w-28 px-2.5 py-1.5 bg-white/5 border border-white/10 rounded-lg text-[10px] font-mono text-white placeholder:text-white/30"
+                        />
+                        <button
+                            onClick={() => { void handleGenerateInvite(); }}
+                            disabled={isGeneratingInvite}
+                            className="flex items-center gap-1.5 px-3 py-1.5 bg-aegis-cyan/15 border border-aegis-cyan/30 rounded-lg hover:bg-aegis-cyan/25 disabled:opacity-50 transition-colors text-[10px] font-mono uppercase text-aegis-cyan"
+                        >
+                            <Copy className="w-3 h-3" />
+                            {isGeneratingInvite ? '...' : 'Generate Invite Link'}
+                        </button>
                         <button 
                             onClick={fetchTenants} 
                             disabled={isFetchingTenants}
@@ -110,6 +169,20 @@ const UsersTab: React.FC<{ tenantId: string | null; sessionKey: string | null }>
                         </button>
                     </div>
                 </div>
+
+                {inviteUrl && (
+                    <div className="mb-6 p-4 bg-aegis-cyan/10 border border-aegis-cyan/30 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <span className="text-[11px] font-mono text-aegis-cyan break-all">{inviteUrl}</span>
+                        <button
+                            onClick={() => {
+                                void navigator.clipboard.writeText(inviteUrl).then(() => setInviteCopied(true));
+                            }}
+                            className="shrink-0 px-3 py-1 rounded-lg border border-aegis-cyan/40 text-[10px] font-mono uppercase text-aegis-cyan hover:bg-aegis-cyan/20"
+                        >
+                            {inviteCopied ? 'Copied' : 'Copy'}
+                        </button>
+                    </div>
+                )}
 
                 {tenantsError && (
                     <div className="mb-6 p-4 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-3">

@@ -454,24 +454,29 @@ cmd_update() {
     local remote_date=""
 
     if [[ "$TAG" == "latest" ]]; then
-        remote_api="https://api.github.com/repos/${GITHUB_ORG}/${GITHUB_REPO}/releases"
-        remote_info=$(curl -s "$remote_api")
+        remote_api="https://api.github.com/repos/${GITHUB_ORG}/${GITHUB_REPO}/releases?per_page=100"
+        remote_info=$(curl -sf "$remote_api") || {
+            printf '%bERROR: Could not query GitHub releases API.%b\n' "$RED" "$NC" >&2
+            printf 'Try again later or run: aegis update --nightly\n' >&2
+            exit 1
+        }
         remote_tag=$(echo "$remote_info" | \
             grep -oP '"tag_name":\s*"\K[^"]+|"prerelease":\s*\K[a-z]+' | \
             awk '
             NR % 2 == 1 { tag = $1 }
             NR % 2 == 0 {
-                if (tag ~ /^v/ && $1 == "false") {
+                if (tag ~ /^v[0-9]/ && $1 == "false") {
                     print tag
                     exit
                 }
             }
             ')
-        if [[ -n "$remote_tag" ]]; then
-            TAG="$remote_tag"
-        else
-            TAG="v0.2.0" # absolute fallback
+        if [[ -z "$remote_tag" ]]; then
+            printf '%bERROR: No stable v* release found in the latest 100 GitHub releases.%b\n' "$RED" "$NC" >&2
+            printf 'Refusing to downgrade silently. To install the latest build from main, run: aegis update --nightly\n' >&2
+            exit 1
         fi
+        TAG="$remote_tag"
         
         # Now resolve the specific release's metadata for tag info and date
         remote_api="https://api.github.com/repos/${GITHUB_ORG}/${GITHUB_REPO}/releases/tags/${TAG}"

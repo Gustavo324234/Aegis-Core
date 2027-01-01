@@ -46,7 +46,9 @@ jobs:
         run: cargo test --workspace
 
       - name: agent eval smoke (CORE-497)
-        run: cargo test -p ank-core --test agent_eval_smoke -- --nocapture
+        run: |
+          cargo test -p ank-core --test agent_eval_smoke -- --nocapture
+          cargo test -p ank-core --test multi_tenant_isolation -- --nocapture
 
       - name: Clear cargo-deny advisory database
         run: rm -rf ~/.cargo/advisory-dbs
@@ -209,7 +211,7 @@ jobs:
         shell: powershell
         run: |
           $failed = $false
-          $scripts = @(Get-ChildItem installer -Filter *.ps1) + @(Get-Item update.ps1)
+          $scripts = @(Get-ChildItem installer -Filter *.ps1) + @(Get-Item scripts/update.ps1)
           $scripts | ForEach-Object {
             $rel = Resolve-Path -Relative $_.FullName
             $bytes = [System.IO.File]::ReadAllBytes($_.FullName)

@@ -1,34 +1,39 @@
-# Aegis Core — Public Roadmap
+# Aegis OS — Public Roadmap
 
-> Sovereign AI Operating System kernel in Rust (`AGPL-3.0-only`).  
-> This roadmap tracks high-level product capabilities rather than internal engineering notes.
+> Honest view of what is stable, in beta, experimental, and coming next.
 
-## Stable Today
-- **Rust microkernel & unified binary** (`ank-core`, `ank-http`, `ank-server`, `ank-cli`, `ank-mcp`) with zero-panic CI gates (`-D clippy::unwrap_used -D clippy::expect_used`).
-- **Cognitive Router v3** with multi-account key pooling, rate-limit header awareness, latency/TTFT tracking, live quality benchmarks, and multi-iteration failover across cloud and local providers.
-- **Per-tenant encrypted enclaves** (SQLCipher) with cross-tenant isolation tests.
-- **Local CLI harness pool** (`claude`, `opencode`, `freebuff`, `codex`, `gemini`) with 1-click install/login, task specialization, least-in-flight balancing, and CLI-to-CLI failover.
-- **End-to-end autonomous engineering pipeline** (`agents/orchestrator/engineering_pipeline.rs`) with reusable fixed Git worktree slots (`slot-0`, `slot-1`), deterministic build/test verification, cross-model adversarial review (up to 3 attempts with arena engine rotation), protected-branch guards (`main`/`master`), and official `Co-Authored-By: Aegis OS <aegisos@orioncrea.com>` attribution.
-- **Runtime mechanical guards** (`chal/runtime_guards.rs`): truncated-write protection (`check_truncated_write`), argv-only shell mismatch hints (`shell_mismatch_hint`), stagnant-loop detection (`NoProgressDetector`), and cached `sccache` detection.
-- **Evolutionary `ProjectLedger` v2** (`agents/project_ledger.rs`) with backwards-compatible structured `backlog`, learned `playbook_rules`, `night_shift_config`, and `morning_briefings`.
-- **Anticipatory Radar** for proactive reminders, calendar checks, and sandboxed external signals.
-- **Proactive `ProjectScout` & zero-config workspace binding** (`workspace/scout.rs`, `chal/execution.rs`) with deterministic pre-flight disk scans and guaranteed interactive option/follow-up cards.
-- **24/7 `Night Shift` & continuous headless server `AutoDev`** (`chronos/night_shift.rs`, `installer/docker-compose.autodev.yml`) with a native kernel ReAct worker fallback, Safe Hybrid merge policy, and isolated `aegis/autodev` verification staging branch pushes.
-- **Automated CI repair loop** (`PrManager` polls check runs, patches failures on existing PR branches, and pushes follow-up commits).
-- **Daily Assistant Hub & voice/media polish** (`GET /api/personal/daily-hub`, `DailyCommandBar.tsx`, default Gmail anticipation, native Spotify SDK first-track controls, music-resistant VAD & phonetic wake-word matching, and Groq STT 429 multi-key cooldown).
-- **`Aegis Dev & Contributor Studio`** (`aegis.domain.dev`, `DevStudioTab.tsx`, `AGENTS.md`, refreshed `CONTRIBUTING.md`) with `Auto-Mejora 24/7 (Servidor)` and `Colaboradores & Onboarding` (`dev_sync_scout_issues` Good First Issues generator).
-- **Chat Mission Control & Night Shift UI cards** (`MissionControlCard.tsx`, `ProjectOptionsCard.tsx`, `FollowupChips.tsx`, `NightShiftCard.tsx`).
-- **Desktop/Web Shell UI** (`shell/ui`) and **Mobile App** (`app`).
+## Stable
+- **Cognitive Router v3** — multi-account key pooling, rate-limit header awareness, latency/TTFT tracking, live quality benchmarks, and mid-loop failover across 14+ cloud and local providers.
+- **Single Rust binary & installers** — native builds for Linux (`x86_64`, `arm64`), macOS (`arm64`, `x86_64`), and Windows (`x86_64`) with SHA-256 verification and Docker Compose support.
+- **Multi-tenant SQLCipher enclaves** — per-user encrypted storage with isolated tenants.
+- **Embedded React Web UI** — unified chat interface, Router v3 Inspector, and settings.
+- **Layered memory** — persistent conversation context and personal ledger.
+- **`aegis` CLI** — status, logs, diagnostics, restart, and updates across Linux/macOS and Windows.
 
-## In Progress
-- **Multi-project workspace selector** in chat and Settings for switching between multiple local repositories seamlessly.
-- **Cross-platform CI matrix** (`ubuntu-latest`, `windows-latest`, `macos-latest`) on every Pull Request.
+## Beta
+- **Autonomous engineering pipeline** — isolated Git worktrees, build/test verification, cross-model review, and PR workflows.
+- **Night Shift / AutoDev** — scheduled background missions with morning briefings and isolated branch pushes.
+- **Anticipatory Radar** — proactive reminders, calendar checks, and sandboxed external signals.
+- **WhatsApp & Telegram bridges** — messaging integrations for daily use.
+- **MCP client** — connect external Model Context Protocol servers.
+- **Chromium CDP browser** — integrated browser automation support.
+- **Google Calendar** — OAuth-based agenda integration.
 
-## Planned
-- **Reproducible public router benchmarks** with a single command and published methodology.
-- **Code coverage reporting & input fuzzing** over protocol frames, provider payloads, and external parsers.
-- **Signed release artifacts & SBOM generation** for native binaries.
-- **Gradual removal of relaxed clippy lints** (`double-must-use`, `result-large-err`).
+## Experimental (Labs)
+- **Siren voice, biometrics & wake-word** — real-time audio and hands-free voice experiments.
+- **Mobile app** — React Native / Expo client (`app/`).
+- **Maker / Wasm plugin sandbox** — dynamic plugin authoring and execution.
+- **Video Studio** — video tooling experiments.
+- **NixOS distro flake** — immutable self-hosted Linux distribution (`distro/`).
+- **Aegis Connect relay / Orion ID** — persistent WebSocket tunnel service.
+
+## Next
+- **First-run onboarding polish** — faster setup from fresh install to first response using free-tier keys.
+- **Public beta hardening** — fix installation, login, routing, and UI issues reported by beta testers.
+- **Reproducible router benchmarks** — single-command public benchmark suite with documented methodology.
+- **Signed release artifacts & SBOM** — supply-chain hardening for native binaries.
+- **Gradual removal of relaxed Clippy lints** — tighten static analysis across the workspace.
+- **Cross-platform PR test matrix** — expand CI checks across Linux, Windows, and macOS.
 
 ## Contributing
-Read [docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md) and [docs/architecture/autonomous_engineering.md](docs/architecture/autonomous_engineering.md) first to navigate the repository quickly, then open a Pull Request from a feature branch.
+Start with [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md), then check [GitHub Issues (`good first issue`)](https://github.com/Gustavo324234/Aegis-Core/issues?q=is%3Aopen+label%3A%22good+first+issue%22).

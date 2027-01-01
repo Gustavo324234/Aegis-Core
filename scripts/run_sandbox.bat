@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 title Aegis Agent Sandbox
-cd /d "%~dp0"
+cd /d "%~dp0.."
 set PYTHONIOENCODING=utf-8
 
 echo ========================================================

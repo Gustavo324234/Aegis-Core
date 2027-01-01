@@ -557,6 +557,12 @@ pub struct PCB {
     /// CORE-439: Imágenes adjuntas del turno actual para inyectar en `ChatMessage` al construir el prompt.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_images: Vec<crate::chal::ImageAttachment>,
+
+    /// Whether the originating authenticated principal is a server master/owner.
+    /// Defaults to `false` (fail-closed) so non-master tenants stay confined to
+    /// their isolated workspace and restricted command policy.
+    #[serde(default)]
+    pub is_master: bool,
 }
 
 use std::cmp::Ordering;
@@ -658,6 +664,7 @@ impl PCB {
             pending_tool_calls: Vec::new(),
             requires_vision: false,
             pending_images: Vec::new(),
+            is_master: false,
         }
     }
 

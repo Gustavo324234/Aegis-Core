@@ -450,7 +450,8 @@ return a * b;
 async fn test_execute_command_configurable_timeout() -> anyhow::Result<()> {
     let pm = Arc::new(RwLock::new(PluginManager::new()?));
     let hal = CognitiveHAL::new(pm)?;
-    let pcb = PCB::new("test_tenant".into(), 5, "hola".into());
+    let mut pcb = PCB::new("test_tenant".into(), 5, "hola".into());
+    pcb.is_master = true;
 
     // 1. Test standard success command with a moderate timeout
     std::env::set_var("AEGIS_COMMAND_TIMEOUT", "10");
@@ -496,7 +497,8 @@ async fn test_execute_command_configurable_timeout() -> anyhow::Result<()> {
 async fn test_execute_command_rejects_shell_operators_and_non_allowlisted() -> anyhow::Result<()> {
     let pm = Arc::new(RwLock::new(PluginManager::new()?));
     let hal = CognitiveHAL::new(pm)?;
-    let pcb = PCB::new("test_tenant".into(), 5, "hola".into());
+    let mut pcb = PCB::new("test_tenant".into(), 5, "hola".into());
+    pcb.is_master = true;
 
     let call = |command: &str| ToolCallRecord {
         id: "call-sec".to_string(),
@@ -541,6 +543,33 @@ async fn test_execute_command_rejects_shell_operators_and_non_allowlisted() -> a
         traversal.contains("path_traversal_not_allowed"),
         "traversal command was: {}",
         traversal
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_execute_command_blocks_non_master_by_default() -> anyhow::Result<()> {
+    let pm = Arc::new(RwLock::new(PluginManager::new()?));
+    let hal = CognitiveHAL::new(pm)?;
+    let pcb = PCB::new("test_tenant".into(), 5, "hola".into());
+    assert!(!pcb.is_master);
+
+    let cmd = ToolCallRecord {
+        id: "call-non-master".to_string(),
+        type_: "function".to_string(),
+        function: FunctionCallRecord {
+            name: "execute_command".to_string(),
+            arguments: "{\"command\": \"echo test_ok\"}".to_string(),
+        },
+    };
+    let res = hal
+        .execute_tool_call_internal(&cmd, "some_agent", &pcb)
+        .await;
+    assert!(
+        res.contains("forbidden"),
+        "expected non-master execute_command to be forbidden, got: {}",
+        res
     );
 
     Ok(())

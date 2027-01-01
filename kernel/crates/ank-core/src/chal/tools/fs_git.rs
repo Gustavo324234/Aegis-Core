@@ -40,6 +40,13 @@ impl CognitiveHAL {
 
             // CORE-263: supervisor pausa su ejecución esperando respuesta del usuario
             "approve_path" => {
+                if !pcb.is_master {
+                    return serde_json::json!({
+                        "error": "forbidden",
+                        "detail": "Only the server owner can approve external host paths."
+                    })
+                    .to_string();
+                }
                 let path = args["path"].as_str().unwrap_or("").to_string();
 
                 if path.is_empty() {
@@ -474,9 +481,20 @@ impl CognitiveHAL {
             // CORE-496: ejecuta herramientas por argv en el executor seguro compartido.
             "execute_command" => {
                 use crate::executor::command::{
-                    parse_and_validate, run_command, CommandError, DEFAULT_ALLOWED_PROGRAMS,
-                    DEFAULT_COMMAND_TIMEOUT_SECS, DEFAULT_MAX_OUTPUT_BYTES,
+                    parse_command_line, run_command, validate_argv_for_tenant, CommandError,
+                    DEFAULT_ALLOWED_PROGRAMS, DEFAULT_COMMAND_TIMEOUT_SECS,
+                    DEFAULT_MAX_OUTPUT_BYTES, NON_MASTER_ALLOWED_PROGRAMS,
                 };
+
+                if !pcb.is_master
+                    && std::env::var("AEGIS_ALLOW_NON_MASTER_EXEC").as_deref() != Ok("1")
+                {
+                    return serde_json::json!({
+                        "error": "forbidden",
+                        "detail": "Host command execution is restricted to the server owner."
+                    })
+                    .to_string();
+                }
 
                 let timeout_secs = std::env::var("AEGIS_COMMAND_TIMEOUT")
                     .ok()
@@ -489,7 +507,16 @@ impl CognitiveHAL {
                     return serde_json::json!({ "error": "empty_command" }).to_string();
                 }
 
-                let argv = match parse_and_validate(command, DEFAULT_ALLOWED_PROGRAMS) {
+                let allowed_programs = if pcb.is_master {
+                    DEFAULT_ALLOWED_PROGRAMS
+                } else {
+                    NON_MASTER_ALLOWED_PROGRAMS
+                };
+
+                let argv = match parse_command_line(command).and_then(|parsed| {
+                    validate_argv_for_tenant(&parsed, allowed_programs, pcb.is_master)
+                        .map(|_| parsed)
+                }) {
                     Ok(argv) => argv,
                     Err(CommandError::ProgramNotAllowed(program)) => {
                         let detail = format!("'{}' is not whitelisted", program);
@@ -499,7 +526,7 @@ impl CognitiveHAL {
                             "error": "command_not_allowed",
                             "detail": detail,
                             "hint": hint,
-                            "allowed": DEFAULT_ALLOWED_PROGRAMS,
+                            "allowed": allowed_programs,
                         })
                         .to_string();
                     }
@@ -507,6 +534,7 @@ impl CognitiveHAL {
                         let error_code = match e {
                             CommandError::ForbiddenOperator(_) => "forbidden_shell_operator",
                             CommandError::PathTraversal => "path_traversal_not_allowed",
+                            CommandError::AbsolutePathNotAllowed => "absolute_path_not_allowed",
                             CommandError::InvalidQuoting(_) | CommandError::EmptyCommand => {
                                 "invalid_command"
                             }
@@ -555,7 +583,7 @@ impl CognitiveHAL {
                     &argv,
                     &cwd,
                     &workspace,
-                    DEFAULT_ALLOWED_PROGRAMS,
+                    allowed_programs,
                     std::time::Duration::from_secs(timeout_secs),
                     DEFAULT_MAX_OUTPUT_BYTES,
                     &envs,
@@ -628,7 +656,10 @@ impl CognitiveHAL {
                     }
                 };
                 match action {
-                    "get" => match crate::workspace::config::WorkspaceConfig::load_all(&db) {
+                    "get" => match crate::workspace::config::WorkspaceConfig::load_all_for_tenant(
+                        &db,
+                        pcb.is_master,
+                    ) {
                         Ok(s) => serde_json::json!({
                             "project_root": s.project_root,
                             "github_repo": s.github_repo,
@@ -638,6 +669,13 @@ impl CognitiveHAL {
                         Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
                     },
                     "set" => {
+                        if !pcb.is_master {
+                            return serde_json::json!({
+                                "error": "forbidden",
+                                "detail": "Only the server owner can bind external host directories as project_root."
+                            })
+                            .to_string();
+                        }
                         let raw_root = args
                             .get("project_root")
                             .and_then(|v| v.as_str())
@@ -711,7 +749,7 @@ impl CognitiveHAL {
                 let session_key_opt = Self::valid_pcb_session_key(pcb);
 
                 let project_root = Self::get_tenant_workspace(pcb);
-                let effective_root = if project_root.join(".git").exists() {
+                let effective_root = if project_root.join(".git").exists() || !pcb.is_master {
                     project_root
                 } else {
                     std::env::current_dir()
@@ -898,8 +936,12 @@ impl CognitiveHAL {
                     .to_string();
                 };
                 let settings = match crate::enclave::TenantDB::open(tenant_id, session_key)
-                    .and_then(|db| crate::workspace::config::WorkspaceConfig::load_all(&db))
-                {
+                    .and_then(|db| {
+                        crate::workspace::config::WorkspaceConfig::load_all_for_tenant(
+                            &db,
+                            pcb.is_master,
+                        )
+                    }) {
                     Ok(s) => s,
                     Err(e) => {
                         return serde_json::json!({
@@ -909,14 +951,28 @@ impl CognitiveHAL {
                         .to_string();
                     }
                 };
-                let project_root = match settings.project_root.as_deref().map(str::trim) {
-                    Some(r) if !r.is_empty() && std::path::Path::new(r).is_dir() => r.to_string(),
-                    _ => {
+                let project_root = if !pcb.is_master {
+                    let isolated = Self::get_tenant_workspace(pcb);
+                    if !isolated.is_dir() {
                         return serde_json::json!({
                             "error": "project_root_not_configured",
-                            "message": "Configurá project_root en Ajustes -> Sistema -> Workspace y GitHub."
+                            "message": "El workspace del tenant no existe todavía."
                         })
                         .to_string();
+                    }
+                    isolated.to_string_lossy().to_string()
+                } else {
+                    match settings.project_root.as_deref().map(str::trim) {
+                        Some(r) if !r.is_empty() && std::path::Path::new(r).is_dir() => {
+                            r.to_string()
+                        }
+                        _ => {
+                            return serde_json::json!({
+                                "error": "project_root_not_configured",
+                                "message": "Configurá project_root en Ajustes -> Sistema -> Workspace y GitHub."
+                            })
+                            .to_string();
+                        }
                     }
                 };
 

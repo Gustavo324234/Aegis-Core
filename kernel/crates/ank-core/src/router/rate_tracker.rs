@@ -511,8 +511,7 @@ impl ModelUsageTracker {
         }
     }
 
-    /// CORE-FIX (inspired by OpenClaw's per-profile cooldown tracking):
-    /// returns the number of seconds until this provider's circuit closes
+    /// Returns the number of seconds until this provider's circuit closes
     /// (i.e. its oldest failure in active window slides out), or None if
     /// the circuit is currently closed (provider is OK to try).
     ///

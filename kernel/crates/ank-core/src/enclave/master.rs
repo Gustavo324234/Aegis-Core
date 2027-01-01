@@ -129,6 +129,20 @@ impl MasterEnclave {
         .context("Failed to init setup_tokens table")?;
 
         conn.execute(
+            "CREATE TABLE IF NOT EXISTS tenant_invites (
+                token TEXT PRIMARY KEY,
+                expires_at DATETIME NOT NULL,
+                used INTEGER NOT NULL DEFAULT 0,
+                used_by TEXT,
+                daily_global_quota INTEGER,
+                created_by TEXT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )",
+            [],
+        )
+        .context("Failed to init tenant_invites table")?;
+
+        conn.execute(
             "CREATE TABLE IF NOT EXISTS system_config (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL,
@@ -726,6 +740,107 @@ impl MasterEnclave {
             |row| row.get(0),
         )?;
         Ok(token)
+    }
+
+    // ── Single-use Tenant Invites ────────────────────────────────────────────
+
+    /// Creates a cryptographically random single-use invite token valid for `ttl_hours`.
+    pub async fn create_invite(
+        &self,
+        created_by: &str,
+        ttl_hours: u64,
+        daily_global_quota: Option<u32>,
+    ) -> Result<(String, String)> {
+        let token = format!(
+            "inv_{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        let clamped_hours = ttl_hours.clamp(1, 24 * 30);
+        let modifier = format!("+{clamped_hours} hours");
+
+        let conn = self.connection.lock().await;
+        let expires_at: String =
+            conn.query_row("SELECT datetime('now', ?1)", [&modifier], |row| row.get(0))?;
+        conn.execute(
+            "INSERT INTO tenant_invites (token, expires_at, used, daily_global_quota, created_by)
+             VALUES (?1, ?2, 0, ?3, ?4)",
+            rusqlite::params![token, expires_at, daily_global_quota, created_by],
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to create invite: {}", e))?;
+        Ok((token, expires_at))
+    }
+
+    /// Checks whether an invite token is valid (exists, unused, unexpired) without consuming it.
+    pub async fn get_invite_status(&self, token: &str) -> Result<Option<(String, Option<u32>)>> {
+        let conn = self.connection.lock().await;
+        let result: rusqlite::Result<(String, Option<u32>)> = conn.query_row(
+            "SELECT expires_at, daily_global_quota
+             FROM tenant_invites
+             WHERE token = ?1 AND used = 0 AND expires_at > datetime('now')",
+            [token],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        );
+        match result {
+            Ok(info) => Ok(Some(info)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(anyhow::anyhow!("Invite status query error: {}", e)),
+        }
+    }
+
+    /// Atomically validates and consumes an invite token, creating the new personal tenant.
+    /// Returns `(network_port, daily_global_quota)`.
+    pub async fn accept_invite(
+        &self,
+        token: &str,
+        tenant_id: &str,
+        passphrase_sha256: &str,
+    ) -> Result<(u32, Option<u32>)> {
+        use anyhow::Context;
+        let hash = Self::hash_password_async(passphrase_sha256.to_string())
+            .await
+            .context("Failed to hash passphrase")?;
+
+        let mut conn = self.connection.lock().await;
+        let tx = conn.transaction().context("Failed to start invite tx")?;
+
+        let quota: Option<u32> = tx
+            .query_row(
+                "SELECT daily_global_quota
+                 FROM tenant_invites
+                 WHERE token = ?1 AND used = 0 AND expires_at > datetime('now')",
+                [token],
+                |row| row.get(0),
+            )
+            .map_err(|_| anyhow::anyhow!("INVITE_INVALID_OR_EXPIRED"))?;
+
+        let max_port: Option<u32> = tx
+            .query_row("SELECT MAX(network_port) FROM tenants", [], |row| {
+                row.get(0)
+            })
+            .unwrap_or(Some(50051));
+        let next_port = match max_port {
+            Some(p) if p >= 50052 => p + 1,
+            _ => 50052,
+        };
+
+        tx.execute(
+            "INSERT INTO tenants (tenant_id, username, network_port, password_must_change, password_hash)
+             VALUES (?1, ?1, ?2, 0, ?3)",
+            rusqlite::params![tenant_id, next_port, hash],
+        )
+        .with_context(|| format!("Failed to create invited tenant {}", tenant_id))?;
+
+        let updated = tx.execute(
+            "UPDATE tenant_invites SET used = 1, used_by = ?2 WHERE token = ?1 AND used = 0",
+            rusqlite::params![token, tenant_id],
+        )?;
+        if updated != 1 {
+            anyhow::bail!("INVITE_INVALID_OR_EXPIRED");
+        }
+
+        tx.commit().context("Failed to commit invite tx")?;
+        Ok((next_port, quota))
     }
 
     // ── SystemConfig API ─────────────────────────────────────────────────────────────

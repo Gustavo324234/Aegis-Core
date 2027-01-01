@@ -34,7 +34,7 @@ async fn get_config(
 ) -> Result<Json<WorkspaceSettingsDto>, AegisHttpError> {
     let dto = tokio::task::spawn_blocking(move || -> anyhow::Result<WorkspaceSettingsDto> {
         let db = TenantDB::open(&auth.tenant_id, &auth.session_key_hash)?;
-        let settings = WorkspaceConfig::load_all(&db)?;
+        let settings = WorkspaceConfig::load_all_for_tenant(&db, auth.is_master)?;
         Ok(WorkspaceSettingsDto::from(settings))
     })
     .await
@@ -238,6 +238,23 @@ async fn upload(
         return Err(AegisHttpError::BadRequest("Path traversal detected".into()));
     }
 
+    let max_storage_bytes = std::env::var("AEGIS_TENANT_MAX_STORAGE_BYTES")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(100 * 1024 * 1024);
+    let max_files = std::env::var("AEGIS_TENANT_MAX_FILES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(200);
+    check_workspace_upload_quota(
+        &base_canon,
+        &file_path,
+        file_data.len() as u64,
+        max_storage_bytes,
+        max_files,
+    )
+    .await?;
+
     fs::write(&file_path, file_data)
         .await
         .map_err(|e| AegisHttpError::Internal(anyhow::Error::from(e)))?;
@@ -249,6 +266,61 @@ async fn upload(
     })))
 }
 
+/// Computes existing workspace usage (recursive, excluding `target_file` when overwriting)
+/// and enforces per-tenant total byte and file-count limits.
+pub(crate) async fn check_workspace_upload_quota(
+    base_canon: &std::path::Path,
+    target_file: &std::path::Path,
+    incoming_bytes: u64,
+    max_storage_bytes: u64,
+    max_files: usize,
+) -> Result<(), AegisHttpError> {
+    let base_owned = base_canon.to_path_buf();
+    let target_owned = target_file.to_path_buf();
+    let (used_bytes, file_count) = tokio::task::spawn_blocking(move || {
+        let mut total_bytes = 0u64;
+        let mut count = 0usize;
+        let mut stack = vec![base_owned];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if meta.file_type().is_symlink() {
+                    continue;
+                }
+                if meta.is_dir() {
+                    stack.push(path);
+                } else if meta.is_file() && path != target_owned {
+                    total_bytes = total_bytes.saturating_add(meta.len());
+                    count = count.saturating_add(1);
+                }
+            }
+        }
+        (total_bytes, count)
+    })
+    .await
+    .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("quota scan failed: {e}")))?;
+
+    if max_files > 0 && file_count.saturating_add(1) > max_files {
+        return Err(AegisHttpError::PayloadTooLarge(format!(
+            "Workspace file-count quota exceeded ({file_count}/{max_files} files). Delete old files before uploading more."
+        )));
+    }
+    if max_storage_bytes > 0 && used_bytes.saturating_add(incoming_bytes) > max_storage_bytes {
+        return Err(AegisHttpError::PayloadTooLarge(format!(
+            "Workspace storage quota exceeded ({} / {} bytes). Delete old files before uploading more.",
+            used_bytes.saturating_add(incoming_bytes),
+            max_storage_bytes
+        )));
+    }
+    Ok(())
+}
+
 // ── GET /api/workspace/scout ─────────────────────────────────────────────────
 
 async fn get_scout(
@@ -258,6 +330,7 @@ async fn get_scout(
     let root_opt = ank_core::chronos::night_shift::resolve_project_root_for_tenant(
         &auth.tenant_id,
         &auth.session_key_hash,
+        auth.is_master,
     );
     let Some(project_root) = root_opt else {
         return Ok(Json(json!({
@@ -347,6 +420,7 @@ async fn create_backlog_item(
     let project_root = ank_core::chronos::night_shift::resolve_project_root_for_tenant(
         &auth.tenant_id,
         &auth.session_key_hash,
+        auth.is_master,
     )
     .ok_or_else(|| AegisHttpError::BadRequest("No active project workspace found".into()))?;
     let project_id = ank_core::chronos::night_shift::project_id_for_root(&project_root);
@@ -430,6 +504,7 @@ async fn patch_backlog_item(
     let project_root = ank_core::chronos::night_shift::resolve_project_root_for_tenant(
         &auth.tenant_id,
         &auth.session_key_hash,
+        auth.is_master,
     )
     .ok_or_else(|| AegisHttpError::BadRequest("No active project workspace found".into()))?;
     let project_id = ank_core::chronos::night_shift::project_id_for_root(&project_root);
@@ -474,6 +549,7 @@ async fn delete_backlog_item(
     let project_root = ank_core::chronos::night_shift::resolve_project_root_for_tenant(
         &auth.tenant_id,
         &auth.session_key_hash,
+        auth.is_master,
     )
     .ok_or_else(|| AegisHttpError::BadRequest("No active project workspace found".into()))?;
     let project_id = ank_core::chronos::night_shift::project_id_for_root(&project_root);
@@ -516,6 +592,7 @@ async fn update_night_shift(
     let project_root = ank_core::chronos::night_shift::resolve_project_root_for_tenant(
         &auth.tenant_id,
         &auth.session_key_hash,
+        auth.is_master,
     )
     .ok_or_else(|| AegisHttpError::BadRequest("No active project workspace found".into()))?;
     let project_id = ank_core::chronos::night_shift::project_id_for_root(&project_root);
@@ -588,4 +665,41 @@ async fn run_night_shift_now(
     )
     .await;
     Ok(Json(json!({ "summary": summary })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_workspace_upload_quota;
+    use crate::error::AegisHttpError;
+
+    #[tokio::test]
+    async fn upload_quota_enforces_bytes_and_file_count() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = tmp.path();
+        let f1 = base.join("a.txt");
+        tokio::fs::write(&f1, vec![b'x'; 60]).await.expect("write");
+
+        // Valid upload within both limits (60 + 30 <= 100 bytes, 2 <= 2 files)
+        let f2 = base.join("b.txt");
+        assert!(check_workspace_upload_quota(base, &f2, 30, 100, 2)
+            .await
+            .is_ok());
+
+        // Overwriting existing file excludes its previous size
+        assert!(check_workspace_upload_quota(base, &f1, 90, 100, 1)
+            .await
+            .is_ok());
+
+        // Exceeds byte quota (60 + 50 > 100)
+        let err_bytes = check_workspace_upload_quota(base, &f2, 50, 100, 10)
+            .await
+            .expect_err("byte quota must reject");
+        assert!(matches!(err_bytes, AegisHttpError::PayloadTooLarge(_)));
+
+        // Exceeds file-count quota (1 existing + 1 new > 1)
+        let err_count = check_workspace_upload_quota(base, &f2, 10, 1000, 1)
+            .await
+            .expect_err("file count quota must reject");
+        assert!(matches!(err_count, AegisHttpError::PayloadTooLarge(_)));
+    }
 }

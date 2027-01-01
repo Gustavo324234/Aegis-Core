@@ -1,65 +1,38 @@
 # Aegis OS — Dogfooding & Real-World Operations Notes
 
-> **Version:** 1.0.0
-> **Target:** Transparency, SRE Resilience, and Real-World Usage Experience
+> Honest notes from running Aegis OS as a solo-maintainer project.
 
 ---
 
-## 1. Overview & Setup
+## 1. Current Setup
 
-Aegis OS is not designed solely as a theoretical framework; it is actively deployed and executed daily by its core maintainers as the primary personal cognitive operating system ("CIO of personal life").
+Aegis OS is built and maintained by a solo developer (`Gustavo Aversente`) and runs in two environments:
 
-This document provides transparent, unvarnished insight into our production dogfooding environment, hardware profiles, operational workloads, encountered failures, and architectural remediations.
+- **Development workstation (Windows):** local development, testing, and desktop usage.
+- **VPS (Hostinger, 2 vCPU / 8 GB RAM, Linux x86_64):** runs `ank-server` natively as a `systemd` service (`aegis.service`) behind Nginx Proxy Manager (TLS termination) for multi-tenant beta testing.
 
----
-
-## 2. Infrastructure & Deployment Topology
-
-Our primary dogfooding environment consists of two dedicated nodes:
-
-### Primary Workstation (Windows 11 Pro / x86_64)
-* **CPU:** AMD Ryzen 9 7950X (16 Cores / 32 Threads)
-* **RAM:** 64 GB DDR5-6000
-* **Storage:** PCIe Gen4 NVMe (SQLCipher Encrypted Enclave)
-* **Runtime:** `ank-server` running as a background Windows Service (`AegisOS`) managed via SCM and the `aegis` CLI.
-* **Inference Profile:** Hybrid (Local Ollama for syntactical/privacy tasks + OpenRouter/Anthropic/Google Cloud for heavy reasoning).
-
-### Secondary Home Server (Ubuntu 24.04 LTS / Linux x86_64)
-* **CPU:** Intel Core i7-13700K
-* **RAM:** 32 GB DDR4
-* **Runtime:** Native Systemd Daemon (`aegis.service`) with `aegis-connect-relay` active for persistent WebSocket tunneling to Orion ID.
+We do **not** publish usage counts, routing percentages, or cost-savings numbers until we have a reproducible benchmark script checked into the repository.
 
 ---
 
-## 3. Daily Workload & Real-World Metrics
+## 2. Real Issues Found & Fixed
 
-Over months of daily operations, Aegis OS processes an average of:
+Running the server day-to-day surfaced concrete bugs that shaped the current architecture (tracked in `governance/Tickets/`):
 
-* **Daily User Interactions:** 45 - 120 agent thread exchanges per day across developer workspace tasks, project ledgers, and context queries.
-* **Multi-Agent Task Trees:** ~15 autonomous sub-agent tree spawns daily (`AgentOrchestrator`) handling code refactoring, Git commits, and documentation updates.
-* **Ledger & Memory Growth:** ~2,500 local SQLCipher database transactions per week tracking task completions, financial entries, and project states.
-* **Routing Efficiency:** **78.4%** of routine queries (formatting, status checks, L1 memory lookups) are handled by local Ollama models (`qwen2.5-coder` / `llama3.1-8b`) or low-cost Flash models, reducing external API costs by over 80%.
+### Infinite synthesis loop (`CORE-288`)
+- **Problem:** A sub-agent reporting back to its parent supervisor could re-trigger a synthesis step and risk an infinite loop.
+- **Fix:** Added single-report idempotency guards in the orchestrator so child-report synthesis cannot recurse indefinitely.
 
----
+### Repeated enclave reopen on keep-alive (`CORE-189`)
+- **Problem:** Periodic session keep-alive requests were reopening the SQLCipher enclave unnecessarily every ~126 seconds.
+- **Fix:** Avoided unnecessary enclave initialization on session keep-alive requests.
 
-## 4. Real-World Failures & SRE Hardening
-
-Dogfooding in real environments exposed critical edge cases that directly shaped the architecture of Aegis Core:
-
-### Incident 1: Infinite Synthesis Loops (`CORE-288`)
-* **Problem:** During early multi-agent supervisor testing, a sub-agent reporting back to its parent supervisor re-triggered a synthesis event, causing a cyclical response cascade that consumed rate limits.
-* **Fix:** Implemented single-report idempotency in `AgentOrchestrator` and boundary limits on synthesis events (`synthesis_done` auto-closes the agent communication channel).
-
-### Incident 2: Database Lockups on Keep-Alive (`CORE-189`)
-* **Problem:** A 126-second session ping interval was reopening the SQLCipher database handle repeatedly, triggering high disk I/O and occasional lock contention on Windows.
-* **Fix:** Introduced sticky session context caching (`SessionHistoryCache`) and connection pooling for the Citadel Enclave.
-
-### Incident 3: Non-Deterministic Model Tool Calls (`CORE-303`)
-* **Problem:** Certain cloud models returned slightly malformed JSON block wrappers during tool execution, causing standard parsers to fail.
-* **Fix:** Developed **Defensive Cognitive Loops & Boundary Autocorrection** (`CORE-303`), enabling `ank-core` to self-correct tool execution payloads before throwing runtime errors.
+### Malformed model tool-call payloads (`CORE-303`)
+- **Problem:** Cloud models occasionally returned malformed tool-call payloads that broke strict parsing mid-loop.
+- **Fix:** Added defensive cognitive loop handling and boundary autocorrection before surfacing errors.
 
 ---
 
-## 5. Conclusion
+## 3. Private Beta Status
 
-Running Aegis OS on a daily basis has validated our core philosophy: **LLMs are ALUs, not oracles.** Stability comes from deterministic kernel scheduling, Zero-Panic error boundaries in Rust, and local-first data sovereignty.
+A small private beta (up to 5 invited testers) is being used to collect real-world logs, installation friction points, and routing failures before a broader public release.

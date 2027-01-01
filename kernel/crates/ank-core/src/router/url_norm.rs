@@ -4,9 +4,9 @@ use super::catalog::ModelEntry;
 /// key pool, ToolRegistry, discovery, circuit breaker) never silently disagree
 /// on casing, punctuation, or branding aliases.
 ///
-/// Inspired by OpenClaw's `normalizeProviderId` helper. Aegis previously hit
-/// real bugs from this: `"gemini"` vs `"google"` matched different code paths,
-/// and `"openai"` vs `"OPENAI"` failed sticky-cache lookups silently.
+/// Prevents silent mismatches across subsystems (e.g. `"gemini"` vs `"google"`
+/// hitting different code paths, or `"openai"` vs `"OPENAI"` missing sticky-cache
+/// lookups).
 ///
 /// Always returns lowercase, no punctuation/whitespace, and maps common
 /// aliases to a single canonical id:

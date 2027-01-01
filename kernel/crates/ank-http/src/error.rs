@@ -20,6 +20,8 @@ pub enum AegisHttpError {
     Forbidden(String),
     #[error("Rate limit exceeded. Retry after {0} seconds")]
     RateLimitExceeded(u64),
+    #[error("Payload too large: {0}")]
+    PayloadTooLarge(String),
     /// 502 — an upstream provider (Anthropic, Gemini, OpenAI, …) rejected
     /// the request or was unreachable. Used by router probe / discovery so
     /// the UI can distinguish "your key is bad" from "our server crashed".
@@ -64,6 +66,10 @@ impl IntoResponse for AegisHttpError {
                     axum::http::HeaderValue::from(retry_after),
                 );
                 (StatusCode::TOO_MANY_REQUESTS, response).into_response()
+            }
+            AegisHttpError::PayloadTooLarge(m) => {
+                tracing::warn!(status = 413, detail = %m, "HTTP 413 PayloadTooLarge");
+                (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({ "error": m }))).into_response()
             }
             AegisHttpError::BadGateway(m) => {
                 tracing::warn!(status = 502, detail = %m, "HTTP 502 BadGateway");

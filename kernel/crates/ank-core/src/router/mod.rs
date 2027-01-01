@@ -1,6 +1,7 @@
 pub mod benchmarks;
 pub mod catalog;
 pub mod discovery;
+pub mod fair_share;
 pub mod health;
 pub mod key_pool;
 pub mod module_runtime;
@@ -91,6 +92,8 @@ pub struct CognitiveRouter {
     pub(in crate::router) tracker: Arc<ModelUsageTracker>,
     /// Router v3 Phase 1: per-account (`key_id`) health, tier, TPM & in-flight state.
     pub health: Arc<health::KeyHealthMatrix>,
+    /// Fair-share rate budget for non-master tenants using shared global keys.
+    pub fair_share: Arc<fair_share::FairShareTracker>,
     /// CORE-FIX (B4): cache of the last routing decision per conversation
     /// intent. Keeps consecutive turns on the same model so the persona/style
     /// stays consistent. Invalidated on failure (see `invalidate_sticky`).
@@ -105,6 +108,7 @@ impl CognitiveRouter {
             key_pool,
             tracker: Arc::new(ModelUsageTracker::new()),
             health: Arc::new(health::KeyHealthMatrix::new()),
+            fair_share: Arc::new(fair_share::FairShareTracker::from_env()),
             sticky: Arc::new(RwLock::new(HashMap::new())),
             modules: Arc::new(RwLock::new(HashMap::new())),
         }
@@ -212,6 +216,29 @@ impl CognitiveRouter {
 
     pub async fn last_synced(&self) -> Option<chrono::DateTime<chrono::Utc>> {
         self.catalog.last_synced().await
+    }
+
+    /// Enforces fair-share sliding-window quotas when a non-master tenant is routed
+    /// onto a shared server-wide API key (BYOK tenant keys and masters are exempt).
+    async fn enforce_fair_share(
+        &self,
+        pcb: &PCB,
+        tenant_id: &str,
+        key_id: &str,
+    ) -> Result<(), SystemError> {
+        if pcb.is_master {
+            return Ok(());
+        }
+        let is_own_key = self
+            .key_pool
+            .list_tenant_keys(tenant_id)
+            .await
+            .iter()
+            .any(|k| k.key_id == key_id);
+        self.fair_share
+            .check_and_record(tenant_id, pcb.is_master, is_own_key)
+            .await
+            .map_err(|e| SystemError::DecisionError(e.to_string()))
     }
 
     pub async fn decide(&self, pcb: &PCB) -> Result<RoutingDecision, SystemError> {
@@ -396,6 +423,7 @@ impl CognitiveRouter {
                         let fallback_chain = self
                             .build_fallback_chain(&entry.provider, &fb_refs, tenant_id, needs_tools)
                             .await;
+                        self.enforce_fair_share(pcb, tenant_id, &key.key_id).await?;
                         return Ok(RoutingDecision {
                             model_id: bare_model_id(&entry.model_id, &effective_provider),
                             provider: effective_provider.clone(),
@@ -939,6 +967,8 @@ impl CognitiveRouter {
             "CognitiveRouter: routing decision"
         );
 
+        self.enforce_fair_share(pcb, tenant_id, &primary_key.key_id)
+            .await?;
         let decision = RoutingDecision {
             model_id: api_model_id,
             provider: primary_effective_provider.clone(),

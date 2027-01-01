@@ -15,7 +15,8 @@
 | `shell/ui/` | React + Vite + Zustand + Tailwind desktop/web UI (proxies `/api` via `VITE_AEGIS_PORT`) |
 | `app/` | React Native / Expo mobile client |
 | `tools/` | `whatsapp_bridge/` (Node.js Baileys `:8100`), `agent_sandbox/`, `sync_tickets_master.py` |
-| `governance/` | `TICKETS_MASTER.md`, `EPIC_*.md`, `Tickets/CORE-NNN.md`, `AEGIS_MASTER_CODEX.md` |
+| `governance/` | Active `TICKETS_MASTER.md` & `Tickets/CORE-NNN.md`; historical epics, dispatches & patches archived in `governance/archive/` |
+| `scripts/` | Convenience helper scripts (`Iniciar_Aegis.bat`, `run_sandbox.bat`, `run_voice_daemon.bat`, `update.bat`, `update.ps1`, `deploy.py`) |
 | `docs/architecture/` | Deep design specs (`router_v3.md`, `autonomous_engineering.md`) |
 | `docs/WIRING_MAP.md` | End-to-end capability wiring matrix, canonical helpers ("do not reinvent"), and loose-wire backlog |
 | `docs/AEGIS_DELEGATION_PROTOCOL.md` | Standard Mission Spec template and post-execution review checklist for Aegis self-coding |
@@ -35,6 +36,7 @@
 |---|---|
 | `mod.rs` | `CognitiveRouter`, `decide`, `decide_excluding`, `decide_excluding_providers`, `STICKY_DECISION_TTL` (240s), `health_snap` |
 | `health.rs` | `AccountTier`, `FailureClass`, `RateLimitHeaders` (`x-ratelimit-*`), `KeyHealthMatrix`, 60s TPM window, `HealthSnapshot` |
+| `fair_share.rs` | `FairShareTracker` — sliding-window hourly/daily budget for non-master tenants using shared global keys (BYOK & masters exempt) |
 | `scoring.rs` | `compute_model_score`, `cost_band` (Band 0/1/2), `should_escalate_frugal` |
 | `benchmarks.rs` | `BenchmarkFeed::load_bundled`, `score_for_task`, `bayesian_blended_quality` (`total >= 3` threshold) |
 | `rate_tracker.rs` | `ModelUsageTracker`, `ttft_samples` (`record_ttft_ms`/`observed_ttft_ms`), outcomes, circuits (`checked_sub` safe on fresh Windows boot) |

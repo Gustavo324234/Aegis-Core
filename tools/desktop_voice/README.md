@@ -10,7 +10,7 @@ pip install -r tools/desktop_voice/requirements.txt
 
 ## Uso en Windows
 
-Con `run_voice_daemon.bat` o directamente:
+Con `scripts\run_voice_daemon.bat` o directamente:
 
 ```bash
 python tools/desktop_voice/aegis_voice_daemon.py --url http://127.0.0.1:8000 --tenant default --passphrase TU_CLAVE

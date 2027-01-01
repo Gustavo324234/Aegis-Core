@@ -558,9 +558,11 @@ impl ChronosDaemon {
                         )
                         .await;
                     }
-                    if let Some(ws_root) =
-                        night_shift::resolve_project_root_for_tenant(&tenant_id, &session_key)
-                    {
+                    if let Some(ws_root) = night_shift::resolve_project_root_for_tenant(
+                        &tenant_id,
+                        &session_key,
+                        false,
+                    ) {
                         let prewarm_root = ws_root.clone();
                         tokio::spawn(async move {
                             let _ = night_shift::maybe_prewarm_worktree(&prewarm_root).await;
