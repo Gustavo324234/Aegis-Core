@@ -250,4 +250,107 @@ mod tests {
         assert!(template.contains("Contexto importante"));
         assert!(template.contains("2026-04-26"));
     }
+
+    #[test]
+    fn test_readonly_skill_index_and_traversal_guard() {
+        let dir = tempdir().unwrap();
+        let skill_dir = dir.path().join("release_notes");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: release_notes\ndescription: Draft concise release notes\n---\n# Body\nFollow changelog format.",
+        )
+        .unwrap();
+
+        let index = load_readonly_skill_index(dir.path());
+        assert_eq!(index.len(), 1);
+        assert_eq!(index[0].name, "release_notes");
+        assert_eq!(index[0].description, "Draft concise release notes");
+
+        let body = read_skill_body(dir.path(), "release_notes").unwrap();
+        assert!(body.contains("Follow changelog format."));
+        assert!(read_skill_body(dir.path(), "../secret").is_none());
+        assert!(read_skill_body(dir.path(), "a/b").is_none());
+    }
+}
+
+/// Summary metadata for a declarative read-only Markdown skill (`SKILL.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillSummary {
+    pub name: String,
+    pub description: String,
+    pub path: PathBuf,
+}
+
+fn parse_skill_frontmatter(raw: &str) -> (Option<String>, Option<String>, &str) {
+    let trimmed = raw.trim_start();
+    if let Some(rest) = trimmed.strip_prefix("---") {
+        if let Some(end_idx) = rest.find("\n---") {
+            let fm = &rest[..end_idx];
+            let body = rest[end_idx + 4..].trim_start();
+            let mut name = None;
+            let mut desc = None;
+            for line in fm.lines() {
+                if let Some(v) = line.strip_prefix("name:") {
+                    name = Some(v.trim().trim_matches('"').trim_matches('\'').to_string());
+                } else if let Some(v) = line.strip_prefix("description:") {
+                    desc = Some(v.trim().trim_matches('"').trim_matches('\'').to_string());
+                }
+            }
+            return (name, desc, body);
+        }
+    }
+    (None, None, raw)
+}
+
+/// Scans `<skills_dir>/<skill_name>/SKILL.md` in read-only mode and returns a
+/// compact index suitable for injection without loading full skill bodies.
+pub fn load_readonly_skill_index(skills_dir: &Path) -> Vec<SkillSummary> {
+    let Ok(entries) = std::fs::read_dir(skills_dir) else {
+        return Vec::new();
+    };
+    let mut skills = Vec::new();
+    for entry in entries.flatten() {
+        let dir_path = entry.path();
+        if !dir_path.is_dir() {
+            continue;
+        }
+        let skill_file = dir_path.join("SKILL.md");
+        if !skill_file.is_file() {
+            continue;
+        }
+        let Ok(content) = std::fs::read_to_string(&skill_file) else {
+            continue;
+        };
+        let (fm_name, fm_desc, _) = parse_skill_frontmatter(&content);
+        let fallback_name = entry.file_name().to_string_lossy().into_owned();
+        skills.push(SkillSummary {
+            name: fm_name.filter(|s| !s.is_empty()).unwrap_or(fallback_name),
+            description: fm_desc.unwrap_or_default(),
+            path: skill_file,
+        });
+    }
+    skills.sort_by(|a, b| a.name.cmp(&b.name));
+    skills
+}
+
+/// Reads a single read-only skill body by safe folder name, rejecting path
+/// traversal attempts and symlink escapes outside `skills_dir`.
+pub fn read_skill_body(skills_dir: &Path, name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+    {
+        return None;
+    }
+    let base_canon = std::fs::canonicalize(skills_dir).ok()?;
+    let target_canon = std::fs::canonicalize(skills_dir.join(trimmed).join("SKILL.md")).ok()?;
+    if !target_canon.starts_with(&base_canon) {
+        return None;
+    }
+    let content = std::fs::read_to_string(target_canon).ok()?;
+    let (_, _, body) = parse_skill_frontmatter(&content);
+    Some(body.to_string())
 }
