@@ -147,16 +147,22 @@ impl CognitiveHAL {
                 .collect();
             if let Some(ref module_skey) = module_skey_opt {
                 if is_video_req {
-                    if let Ok(db) = crate::enclave::TenantDB::open(&module_tenant, module_skey) {
-                        if db
-                            .get_kv("module_active:aegis.domain.video")
-                            .unwrap_or(None)
-                            .as_deref()
-                            != Some("true")
-                        {
-                            let _ = db.set_kv("module_active:aegis.domain.video", "true");
-                        }
-                    }
+                    let _ = crate::enclave::TenantDB::with_async(
+                        module_tenant.clone(),
+                        module_skey.clone(),
+                        |db| {
+                            if db
+                                .get_kv("module_active:aegis.domain.video")
+                                .unwrap_or(None)
+                                .as_deref()
+                                != Some("true")
+                            {
+                                let _ = db.set_kv("module_active:aegis.domain.video", "true");
+                            }
+                            Ok(())
+                        },
+                    )
+                    .await;
                 }
                 let wants_dev_module = [
                     "dev studio",
@@ -169,16 +175,22 @@ impl CognitiveHAL {
                 .iter()
                 .any(|kw| prompt_lc.contains(kw));
                 if wants_dev_module {
-                    if let Ok(db) = crate::enclave::TenantDB::open(&module_tenant, module_skey) {
-                        if db
-                            .get_kv("module_active:aegis.domain.dev")
-                            .unwrap_or(None)
-                            .as_deref()
-                            != Some("true")
-                        {
-                            let _ = db.set_kv("module_active:aegis.domain.dev", "true");
-                        }
-                    }
+                    let _ = crate::enclave::TenantDB::with_async(
+                        module_tenant.clone(),
+                        module_skey.clone(),
+                        |db| {
+                            if db
+                                .get_kv("module_active:aegis.domain.dev")
+                                .unwrap_or(None)
+                                .as_deref()
+                                != Some("true")
+                            {
+                                let _ = db.set_kv("module_active:aegis.domain.dev", "true");
+                            }
+                            Ok(())
+                        },
+                    )
+                    .await;
                 }
                 if wants_modules_domain {
                     if let Some(r) = self.router_ref.read().await.clone() {
@@ -273,27 +285,37 @@ impl CognitiveHAL {
                     .or_else(|| dir_path.join(".git").exists().then(|| dir_path.clone()))
                 {
                     let root_str = git_root.to_string_lossy().to_string();
-                    if let Ok(db) = crate::enclave::TenantDB::open(&module_tenant, skey) {
-                        let _ = crate::workspace::config::WorkspaceConfig::set(
-                            &db,
-                            "project_root",
-                            &root_str,
-                        );
-                        if let Some(repo) =
-                            crate::workspace::config::detect_github_repo_from_git_config(&git_root)
-                        {
+                    let root_for_db = root_str.clone();
+                    let git_root_for_db = git_root.clone();
+                    let _ = crate::enclave::TenantDB::with_async(
+                        module_tenant.clone(),
+                        skey.clone(),
+                        move |db| {
                             let _ = crate::workspace::config::WorkspaceConfig::set(
-                                &db,
-                                "github_repo",
-                                &repo,
+                                db,
+                                "project_root",
+                                &root_for_db,
                             );
-                        }
-                        info!(
-                            pid = %pid,
-                            project_root = %root_str,
-                            "CHAL: auto-bound workspace project_root from chat prompt"
-                        );
-                    }
+                            if let Some(repo) =
+                                crate::workspace::config::detect_github_repo_from_git_config(
+                                    &git_root_for_db,
+                                )
+                            {
+                                let _ = crate::workspace::config::WorkspaceConfig::set(
+                                    db,
+                                    "github_repo",
+                                    &repo,
+                                );
+                            }
+                            Ok(())
+                        },
+                    )
+                    .await;
+                    info!(
+                        pid = %pid,
+                        project_root = %root_str,
+                        "CHAL: auto-bound workspace project_root from chat prompt"
+                    );
                 }
             }
 

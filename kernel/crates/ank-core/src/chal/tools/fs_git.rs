@@ -61,23 +61,23 @@ impl CognitiveHAL {
                     Some(t) => t.clone(),
                     None => return "{\"error\":\"no_tenant_id\"}".to_string(),
                 };
-                let Some(session_key) = Self::valid_pcb_session_key(pcb) else {
+                let Some(session_key) = Self::valid_pcb_session_key(pcb).map(str::to_string) else {
                     return "{\"error\":\"missing_session_key\"}".to_string();
                 };
 
-                match crate::enclave::TenantDB::open(&tenant_id, session_key) {
-                    Ok(db) => match db.add_approved_path(&path) {
-                        Ok(_) => serde_json::json!({
-                            "status": "approved",
-                            "path": path
-                        })
-                        .to_string(),
-                        Err(e) => {
-                            format!("{{\"error\":\"persist_failed\",\"detail\":\"{}\"}}", e)
-                        }
-                    },
+                let path_for_db = path.clone();
+                match crate::enclave::TenantDB::with_async(tenant_id, session_key, move |db| {
+                    db.add_approved_path(&path_for_db)
+                })
+                .await
+                {
+                    Ok(()) => serde_json::json!({
+                        "status": "approved",
+                        "path": path
+                    })
+                    .to_string(),
                     Err(e) => {
-                        format!("{{\"error\":\"enclave_open_failed\",\"detail\":\"{}\"}}", e)
+                        format!("{{\"error\":\"persist_failed\",\"detail\":\"{}\"}}", e)
                     }
                 }
             }
@@ -928,20 +928,25 @@ impl CognitiveHAL {
                     .unwrap_or("")
                     .trim();
                 let tenant_id = pcb.tenant_id.as_deref().unwrap_or("default");
-                let Some(session_key) = Self::valid_pcb_session_key(pcb) else {
+                let Some(session_key) = Self::valid_pcb_session_key(pcb).map(str::to_string) else {
                     return serde_json::json!({
                         "error": "missing_session_key",
                         "message": "No hay clave de sesión válida para abrir el enclave del tenant."
                     })
                     .to_string();
                 };
-                let settings = match crate::enclave::TenantDB::open(tenant_id, session_key)
-                    .and_then(|db| {
+                let is_master = pcb.is_master;
+                let settings = match crate::enclave::TenantDB::with_async(
+                    tenant_id.to_string(),
+                    session_key,
+                    move |db| {
                         crate::workspace::config::WorkspaceConfig::load_all_for_tenant(
-                            &db,
-                            pcb.is_master,
+                            db, is_master,
                         )
-                    }) {
+                    },
+                )
+                .await
+                {
                     Ok(s) => s,
                     Err(e) => {
                         return serde_json::json!({
