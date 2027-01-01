@@ -220,6 +220,14 @@ pub struct ChangePasswordResponse {
 }
 
 #[derive(Deserialize, ToSchema)]
+pub struct ExtraSetupKey {
+    #[schema(example = "groq")]
+    pub provider: String,
+    #[schema(format = "password", example = "gsk_...")]
+    pub api_key: String,
+}
+
+#[derive(Deserialize, ToSchema)]
 pub struct QuickPersonalSetupRequest {
     #[schema(example = "alex")]
     pub username: String,
@@ -233,6 +241,8 @@ pub struct QuickPersonalSetupRequest {
     pub model_name: Option<String>,
     #[schema(example = "SETUP-XXXX-XXXX")]
     pub setup_token: Option<String>,
+    #[serde(default)]
+    pub extra_keys: Vec<ExtraSetupKey>,
 }
 
 #[derive(serde::Serialize, ToSchema)]
@@ -813,6 +823,72 @@ async fn execute_quick_personal_bootstrap(
     Ok((username, ip))
 }
 
+fn provider_endpoint_and_default_model(canonical: &str) -> (&'static str, &'static str) {
+    match canonical {
+        "ollama" => ("http://localhost:11434/v1/chat/completions", "llama3.2"),
+        "gemini" => (
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            "gemini-2.5-flash",
+        ),
+        "openrouter" => (
+            "https://openrouter.ai/api/v1/chat/completions",
+            "openrouter/free",
+        ),
+        "groq" => (
+            "https://api.groq.com/openai/v1/chat/completions",
+            "openai/gpt-oss-120b",
+        ),
+        "cerebras" => (
+            "https://api.cerebras.ai/v1/chat/completions",
+            "llama-3.3-70b",
+        ),
+        "sambanova" => (
+            "https://api.sambanova.ai/v1/chat/completions",
+            "Meta-Llama-3.3-70B-Instruct",
+        ),
+        "github" => (
+            "https://models.inference.ai.azure.com/chat/completions",
+            "gpt-4o-mini",
+        ),
+        "mistral" => (
+            "https://api.mistral.ai/v1/chat/completions",
+            "mistral-small-latest",
+        ),
+        "cohere" => (
+            "https://api.cohere.com/compatibility/v1/chat/completions",
+            "command-r-plus",
+        ),
+        "nvidia" => (
+            "https://integrate.api.nvidia.com/v1/chat/completions",
+            "meta/llama-3.3-70b-instruct",
+        ),
+        "fireworks" => (
+            "https://api.fireworks.ai/inference/v1/chat/completions",
+            "accounts/fireworks/models/llama-v3p3-70b-instruct",
+        ),
+        "together" => (
+            "https://api.together.xyz/v1/chat/completions",
+            "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+        ),
+        "deepseek" => (
+            "https://api.deepseek.com/v1/chat/completions",
+            "deepseek-chat",
+        ),
+        "anthropic" => (
+            "https://openrouter.ai/api/v1/chat/completions",
+            "anthropic/claude-sonnet-4-6",
+        ),
+        "openai" => (
+            "https://api.openai.com/v1/chat/completions",
+            "openai/gpt-4o-mini",
+        ),
+        _ => (
+            "https://openrouter.ai/api/v1/chat/completions",
+            "openrouter/free",
+        ),
+    }
+}
+
 #[utoipa::path(
     post,
     path = "/api/auth/quick-personal-setup",
@@ -860,37 +936,9 @@ pub async fn quick_personal_setup(
         .unwrap_or(false);
 
     if has_key || canonical_provider == "ollama" {
-        let (api_url, default_model): (String, String) = match canonical_provider.as_str() {
-            "ollama" => (
-                "http://localhost:11434/v1/chat/completions".to_string(),
-                "llama3.2".to_string(),
-            ),
-            "gemini" => (
-                "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-                    .to_string(),
-                "gemini-2.5-flash".to_string(),
-            ),
-            "openrouter" => (
-                "https://openrouter.ai/api/v1/chat/completions".to_string(),
-                "openrouter/free".to_string(),
-            ),
-            "groq" => (
-                "https://api.groq.com/openai/v1/chat/completions".to_string(),
-                "openai/gpt-oss-120b".to_string(),
-            ),
-            "deepseek" => (
-                "https://api.deepseek.com/v1/chat/completions".to_string(),
-                "deepseek-chat".to_string(),
-            ),
-            "anthropic" => (
-                "https://openrouter.ai/api/v1/chat/completions".to_string(),
-                "anthropic/claude-sonnet-4-6".to_string(),
-            ),
-            _ => (
-                "https://api.openai.com/v1/chat/completions".to_string(),
-                "openai/gpt-4o-mini".to_string(),
-            ),
-        };
+        let (api_url_s, default_model_s) = provider_endpoint_and_default_model(&canonical_provider);
+        let api_url = api_url_s.to_string();
+        let default_model = default_model_s.to_string();
 
         let raw_model = body.model_name.unwrap_or(default_model);
         let model = match raw_model.trim() {
@@ -938,6 +986,28 @@ pub async fn quick_personal_setup(
         let router = state.router.read().await;
         let _ = router.add_tenant_key(&username, entry.clone()).await;
         let _ = router.add_global_key(entry).await;
+
+        for extra in body.extra_keys.into_iter().take(5) {
+            let trimmed_key = extra.api_key.trim().to_string();
+            if trimmed_key.is_empty() {
+                continue;
+            }
+            let extra_provider = ank_core::router::normalize_provider_id(&extra.provider);
+            let (extra_url, extra_model) = provider_endpoint_and_default_model(&extra_provider);
+            let extra_entry = ank_core::router::key_pool::ApiKeyEntry {
+                key_id: uuid::Uuid::new_v4().to_string(),
+                provider: extra_provider,
+                api_key: trimmed_key,
+                api_url: Some(extra_url.to_string()),
+                label: Some("Quick Setup Backup Key".to_string()),
+                is_active: true,
+                rate_limited_until: None,
+                active_models: Some(vec![extra_model.to_string()]),
+                is_free_tier: false,
+            };
+            let _ = router.add_tenant_key(&username, extra_entry.clone()).await;
+            let _ = router.add_global_key(extra_entry).await;
+        }
         router.invalidate_all_sticky().await;
     }
 
@@ -1210,5 +1280,31 @@ mod tests {
         .await;
         assert!(matches!(replay, Err(AegisHttpError::Forbidden(_))));
         Ok(())
+    }
+
+    #[test]
+    fn provider_endpoint_resolves_extended_free_and_hybrid_catalog() {
+        let cases = [
+            ("cerebras", "api.cerebras.ai"),
+            ("sambanova", "api.sambanova.ai"),
+            ("github", "models.inference.ai.azure.com"),
+            ("mistral", "api.mistral.ai"),
+            ("groq", "api.groq.com"),
+            ("gemini", "generativelanguage.googleapis.com"),
+            ("openrouter", "openrouter.ai"),
+            ("ollama", "localhost:11434"),
+            ("cohere", "api.cohere.com"),
+            ("nvidia", "integrate.api.nvidia.com"),
+            ("fireworks", "api.fireworks.ai"),
+            ("together", "api.together.xyz"),
+        ];
+        for (provider, expected_host) in cases {
+            let (url, model) = provider_endpoint_and_default_model(provider);
+            assert!(
+                url.contains(expected_host),
+                "provider {provider} mapped to unexpected url {url}"
+            );
+            assert!(!model.is_empty(), "provider {provider} missing model");
+        }
     }
 }
