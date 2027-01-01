@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.104](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.103...ank-core-v0.1.104) (2027-01-01)
+
+
+### Features
+
+* **launch:** complete Phase 1/2/3 launch hardening, /v1 gateway, preview drawer & deploy templates ([#482](https://github.com/Gustavo324234/Aegis-Core/issues/482)) ([8a471c4](https://github.com/Gustavo324234/Aegis-Core/commit/8a471c4417fb04c64f849e1cacea628b06ed7393))
+
 ## [0.1.103](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.102...ank-core-v0.1.103) (2027-01-01)
 
 

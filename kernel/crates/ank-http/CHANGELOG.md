@@ -42,6 +42,13 @@
 
 
 
+## [0.1.114](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.113...ank-http-v0.1.114) (2027-01-01)
+
+
+### Features
+
+* **launch:** complete Phase 1/2/3 launch hardening, /v1 gateway, preview drawer & deploy templates ([#482](https://github.com/Gustavo324234/Aegis-Core/issues/482)) ([8a471c4](https://github.com/Gustavo324234/Aegis-Core/commit/8a471c4417fb04c64f849e1cacea628b06ed7393))
+
 ## [0.1.113](https://github.com/Gustavo324234/Aegis-Core/compare/ank-http-v0.1.112...ank-http-v0.1.113) (2027-01-01)
 
 
