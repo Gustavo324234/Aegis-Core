@@ -454,8 +454,12 @@ impl CognitiveScheduler {
             }
             SchedulerEvent::TerminateProcess(pid) => {
                 info!(pid = %pid, "Manual process termination.");
-                self.process_table.remove(&pid);
-                self.waiting_queue.remove(&pid);
+                if let Some(pcb) = self.process_table.remove(&pid) {
+                    pcb.cancel_token.cancel();
+                }
+                if let Some(pcb) = self.waiting_queue.remove(&pid) {
+                    pcb.cancel_token.cancel();
+                }
                 self.current_running.retain(|id| id != &pid);
             }
             // CORE-092: HAL Runner watchdog — limpia estado huerfano si el canal cierra
@@ -805,6 +809,26 @@ mod tests {
             "PCB debe estar en estado Failed"
         );
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_terminate_process_cancels_token() -> anyhow::Result<()> {
+        let mut scheduler = CognitiveScheduler::new(Arc::new(persistence::MockPersistor));
+        let pcb = PCB::new("cancel-task".into(), 5, "mock".into());
+        let pid = pcb.pid.clone();
+        let token = pcb.cancel_token.clone();
+        scheduler.process_table.insert(pid.clone(), pcb);
+        scheduler.current_running.push(pid.clone());
+
+        assert!(!token.is_cancelled());
+        scheduler
+            .handle_event(SchedulerEvent::TerminateProcess(pid.clone()))
+            .await?;
+
+        assert!(token.is_cancelled(), "TerminateProcess must cancel token");
+        assert!(!scheduler.process_table.contains_key(&pid));
+        assert!(!scheduler.current_running.contains(&pid));
         Ok(())
     }
 }

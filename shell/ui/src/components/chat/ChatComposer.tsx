@@ -15,6 +15,7 @@ import {
     Check,
     X,
     RefreshCw,
+    Square,
 } from 'lucide-react';
 import { useTranslation } from '../../i18n';
 import type { ChatImageAttachment, PendingRetryPrompt } from '../../store/types';
@@ -55,6 +56,7 @@ interface ChatComposerProps {
     onVoiceToggle: () => void;
     onToggleMic: () => Promise<void>;
     onSend: () => void;
+    onStop: () => void;
 }
 
 export const ChatComposer: React.FC<ChatComposerProps> = ({
@@ -90,6 +92,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     onVoiceToggle,
     onToggleMic,
     onSend,
+    onStop,
 }) => {
     const { t, lang } = useTranslation();
     const [showModelPicker, setShowModelPicker] = useState(false);
@@ -370,9 +373,34 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                                         </div>
                                     )}
                                 </div>
-                                <button onClick={onSend} disabled={(!input.trim() && pendingImages.length === 0) || status === 'thinking'} className={cn("p-2 rounded-lg transition-all", (input.trim() || pendingImages.length > 0) ? "bg-aegis-cyan text-black hover:scale-105" : "bg-white/5 text-white/20")}>
-                                    <Send className="w-5 h-5" />
-                                </button>
+                                {status === 'thinking' ? (
+                                    <>
+                                        {input.trim().length > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={onSend}
+                                                className="p-2 rounded-lg transition-all bg-aegis-cyan text-black hover:scale-105"
+                                                title={lang === 'en' ? 'Interrupt & redirect' : 'Interrumpir y redirigir'}
+                                                aria-label={lang === 'en' ? 'Interrupt and redirect' : 'Interrumpir y redirigir'}
+                                            >
+                                                <Send className="w-5 h-5" />
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={onStop}
+                                            className="p-2 rounded-lg transition-all bg-red-500/20 text-red-400 border border-red-500/30 hover:bg-red-500/30 hover:text-red-300"
+                                            title={lang === 'en' ? 'Stop generation' : 'Detener generación'}
+                                            aria-label={lang === 'en' ? 'Stop generation' : 'Detener generación'}
+                                        >
+                                            <Square className="w-4 h-4 fill-current" />
+                                        </button>
+                                    </>
+                                ) : (
+                                    <button onClick={onSend} disabled={!input.trim() && pendingImages.length === 0} className={cn("p-2 rounded-lg transition-all", (input.trim() || pendingImages.length > 0) ? "bg-aegis-cyan text-black hover:scale-105" : "bg-white/5 text-white/20")}>
+                                        <Send className="w-5 h-5" />
+                                    </button>
+                                )}
                             </div>
                         </div>
                     </div>

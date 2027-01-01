@@ -260,6 +260,8 @@ export interface AegisState {
     connect: (tenantId: string, sessionKey: string) => Promise<void>;
     disconnect: () => void;
     sendMessage: (prompt: string, modelOverride?: string | null, isRetry?: boolean, images?: ChatImageAttachment[]) => void;
+    cancelGeneration: () => void;
+    redirectGeneration: (prompt: string) => void;
     retryPendingMessage: (newModelOverride?: string | null) => void;
     dismissPendingRetry: () => void;
     appendToken: (msgId: string, token: string, type: MessageType) => void;

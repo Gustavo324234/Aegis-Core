@@ -22,7 +22,7 @@ import {
     storeRuntime,
 } from '../shared';
 
-export type ChatSlice = Pick<AegisState, 'proactiveProposals' | 'queuedOutbox' | 'fetchProactiveCards' | 'pushProactiveCard' | 'removeProactiveCard' | 'loadChatHistory' | 'loadOlderHistory' | 'clearChatView' | 'setCleanOnOpen' | 'connect' | 'disconnect' | 'sendMessage' | 'retryPendingMessage' | 'dismissPendingRetry' | 'appendToken' | 'setStatus' | 'clearHistory' | 'clearAgentTraces' | 'addSystemMessage'>;
+export type ChatSlice = Pick<AegisState, 'proactiveProposals' | 'queuedOutbox' | 'fetchProactiveCards' | 'pushProactiveCard' | 'removeProactiveCard' | 'loadChatHistory' | 'loadOlderHistory' | 'clearChatView' | 'setCleanOnOpen' | 'connect' | 'disconnect' | 'sendMessage' | 'cancelGeneration' | 'redirectGeneration' | 'retryPendingMessage' | 'dismissPendingRetry' | 'appendToken' | 'setStatus' | 'clearHistory' | 'clearAgentTraces' | 'addSystemMessage'>;
 
 const CONTEXT_PREFIX_RE = /^(?:\[CONTEXT:[^\]\n]*\]\s*)+/i;
 const INTERNAL_TOKEN_MARKER_RE = /(?:__)?(?:TOOL_CALL|WARNING)(?:__)?\s*\{/g;
@@ -332,6 +332,13 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
                     set({ status: 'thinking', liveToolProgress: null });
                     if (pid) set({ activePid: pid });
                     break;
+                case 'stream_cancelled': {
+                    const redirected = Boolean((data as { redirected?: boolean } | null)?.redirected);
+                    if (!redirected) {
+                        set({ status: 'idle', activePid: null, liveToolProgress: null });
+                    }
+                    break;
+                }
                 case 'kernel_event': {
                     const payload = data as Record<string, unknown>;
                     const resolvedPid =
@@ -992,6 +999,49 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
             }));
         }
         socket.send(JSON.stringify(payload));
+    },
+
+    cancelGeneration: () => {
+        clearPendingRetryTimer();
+        stopSpeaking();
+        const { socket, activePid } = get();
+        if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ action: 'cancel', pid: activePid }));
+        }
+        set({ status: 'idle', activePid: null, liveToolProgress: null });
+    },
+
+    redirectGeneration: (prompt) => {
+        const trimmed = prompt.trim();
+        if (!trimmed) {
+            get().cancelGeneration();
+            return;
+        }
+        clearPendingRetryTimer();
+        stopSpeaking();
+        const { socket, activePid, messages } = get();
+        const displayPrompt = trimmed.replace(
+            /\b(gsk_|AIza|sk-or-|sk-ant-|xai-|sk-)[A-Za-z0-9_-]{16,}\b/g,
+            (match) => `${match.slice(0, 4)}••••${match.slice(-4)}`,
+        );
+        set({
+            messages: [
+                ...messages,
+                {
+                    id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    role: 'user',
+                    content: displayPrompt,
+                    type: 'text',
+                    timestamp: Date.now(),
+                },
+            ],
+            status: 'thinking',
+            liveToolProgress: null,
+            pendingRetryPrompt: null,
+        });
+        if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ action: 'redirect', pid: activePid, prompt: trimmed }));
+        }
     },
 
     retryPendingMessage: (newModelOverride) => {

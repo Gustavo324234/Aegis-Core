@@ -25,6 +25,7 @@ param(
     [switch]$NoService,
     [switch]$Silent,
     [switch]$Repair,
+    [switch]$DryRun,
     [int]$Port           = 0
 )
 
@@ -733,6 +734,31 @@ Show-Banner
 $ReleaseTag = Resolve-AegisReleaseTag -Requested $ReleaseTag
 $RELEASE_URL = "https://github.com/$GITHUB_ORG/$GITHUB_REPO/releases/download/$ReleaseTag"
 Write-Step "Canal de release: $ReleaseTag"
+
+if ($DryRun) {
+    Write-Host ""
+    Write-Host "  [DRY RUN] No se realizaron cambios en el sistema." -ForegroundColor Yellow
+    Write-Host ""
+    Write-Host "  Release tag:    $ReleaseTag" -ForegroundColor Cyan
+    Write-Host "  Puerto HTTP:    $script:AEGIS_HTTP_PORT" -ForegroundColor Cyan
+    Write-Host "  InstallDir:     $InstallDir" -ForegroundColor Gray
+    Write-Host "  DataDir:        $DataDir" -ForegroundColor Gray
+    Write-Host "  Env file:       $DataDir\aegis.env" -ForegroundColor Gray
+    Write-Host "  Binario:        $InstallDir\$BIN_NAME" -ForegroundColor Gray
+    Write-Host "  CLI script:     $InstallDir\$CLI_NAME" -ForegroundColor Gray
+    Write-Host "  Descargas planeadas:" -ForegroundColor Gray
+    Write-Host "    - $RELEASE_URL/ank-server-windows-x86_64.zip" -ForegroundColor Gray
+    Write-Host "    - $RELEASE_URL/ui-dist.tar.gz" -ForegroundColor Gray
+    if ($NoService) {
+        Write-Host "  Servicio:       omitido (-NoService)" -ForegroundColor Gray
+    } else {
+        Write-Host "  Servicio:       $SERVICE_NAME (Windows Service)" -ForegroundColor Gray
+    }
+    Write-Host "  PATH:           se agregaria $InstallDir" -ForegroundColor Gray
+    Write-Host ""
+    exit 0
+}
+
 Test-Prerequisites
 New-AegisDirs
 Get-AegisBinaries
