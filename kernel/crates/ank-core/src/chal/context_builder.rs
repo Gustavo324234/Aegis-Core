@@ -64,6 +64,18 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         "usd",
         "dólar",
         "dolar",
+        "spent",
+        "spend",
+        "expense",
+        "budget",
+        "paid",
+        "salary",
+        "income",
+        "groceries",
+        "rent",
+        "money",
+        "cost",
+        "price",
     ];
     if has_any(&recent_window, &finance_kws) {
         push_unique("log_expense_or_entry");
@@ -104,6 +116,21 @@ pub(crate) fn select_chat_tool_names(prompt: &str, history: &[ChatMessage]) -> V
         "horario",
         "clase",
         "pendiente",
+        "remind",
+        "reminder",
+        "alarm",
+        "schedule",
+        "appointment",
+        "tomorrow",
+        "deadline",
+        "meeting",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
     ];
     if has_any(&recent_window, &schedule_kws) {
         push_unique("manage_reminder");
@@ -1303,5 +1330,23 @@ mod piggyback_tests {
             "normal",
             "Compromiso abierto: enviar presupuesto comercial"
         ));
+    }
+
+    #[test]
+    fn select_chat_tool_names_supports_english_and_spanish() {
+        let en_fin = select_chat_tool_names("I spent $45 on groceries today", &[]);
+        assert!(en_fin.contains(&"log_expense_or_entry"));
+        assert!(en_fin.contains(&"query_ledger"));
+
+        let es_fin = select_chat_tool_names("Gasté 5000 en el súper hoy", &[]);
+        assert!(es_fin.contains(&"log_expense_or_entry"));
+
+        let en_rem =
+            select_chat_tool_names("Set a reminder for my dentist appointment tomorrow", &[]);
+        assert!(en_rem.contains(&"manage_reminder"));
+        assert!(en_rem.contains(&"manage_google_calendar"));
+
+        let es_rem = select_chat_tool_names("Recordame mañana llamar al médico", &[]);
+        assert!(es_rem.contains(&"manage_reminder"));
     }
 }
