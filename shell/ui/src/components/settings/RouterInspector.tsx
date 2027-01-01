@@ -29,6 +29,14 @@ interface RouterInspectorSnapshot {
     stats: {
         open_provider_circuits: Record<string, number>;
         open_model_circuits: Record<string, number>;
+        resilience?: {
+            rate_limits_absorbed: number;
+            failures_absorbed: number;
+            failover_rotations: number;
+            free_turns_completed: number;
+            paid_turns_completed: number;
+            free_share_pct?: number | null;
+        };
     };
 }
 
@@ -256,6 +264,36 @@ export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sess
 
             {data && (
                 <>
+                    {data.stats.resilience && (
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            <div className="px-2.5 py-2 rounded-lg bg-black/30 border border-white/5 font-mono">
+                                <p className="text-[9px] uppercase tracking-wider text-white/40">429 absorbidos</p>
+                                <p className="text-sm font-semibold text-amber-300">
+                                    {data.stats.resilience.rate_limits_absorbed}
+                                </p>
+                            </div>
+                            <div className="px-2.5 py-2 rounded-lg bg-black/30 border border-white/5 font-mono">
+                                <p className="text-[9px] uppercase tracking-wider text-white/40">Rotaciones</p>
+                                <p className="text-sm font-semibold text-aegis-cyan">
+                                    {data.stats.resilience.failover_rotations}
+                                </p>
+                            </div>
+                            <div className="px-2.5 py-2 rounded-lg bg-black/30 border border-white/5 font-mono">
+                                <p className="text-[9px] uppercase tracking-wider text-white/40">Fallos absorbidos</p>
+                                <p className="text-sm font-semibold text-rose-300">
+                                    {data.stats.resilience.failures_absorbed}
+                                </p>
+                            </div>
+                            <div className="px-2.5 py-2 rounded-lg bg-black/30 border border-white/5 font-mono">
+                                <p className="text-[9px] uppercase tracking-wider text-white/40">Gratis / Local</p>
+                                <p className="text-sm font-semibold text-emerald-300">
+                                    {typeof data.stats.resilience.free_share_pct === 'number'
+                                        ? `${data.stats.resilience.free_share_pct.toFixed(1)}%`
+                                        : '—'}
+                                </p>
+                            </div>
+                        </div>
+                    )}
                     <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-black/30 border border-white/5 text-[11px] font-mono">
                             <span className="text-white/75">

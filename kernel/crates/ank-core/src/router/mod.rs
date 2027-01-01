@@ -969,6 +969,9 @@ impl CognitiveRouter {
 
         self.enforce_fair_share(pcb, tenant_id, &primary_key.key_id)
             .await?;
+        if has_exclusions {
+            self.tracker.record_failover_rotation();
+        }
         let decision = RoutingDecision {
             model_id: api_model_id,
             provider: primary_effective_provider.clone(),
@@ -1137,6 +1140,10 @@ impl CognitiveRouter {
         err_msg: &str,
     ) {
         let class = health::FailureClass::classify(err_msg);
+        self.tracker.record_classified_failure_metric(matches!(
+            class,
+            health::FailureClass::AccountRateLimit429 { .. }
+        ));
         let trip_provider = self
             .health
             .record_failure(key_id, provider, model_id, class)
@@ -1159,6 +1166,11 @@ impl CognitiveRouter {
     /// Busca una entrada en el catálogo por model_id (CORE-237).
     pub async fn catalog_find(&self, model_id: &str) -> Option<ModelEntry> {
         self.catalog.find(model_id).await
+    }
+
+    /// Returns a snapshot of all models currently registered in the catalog.
+    pub async fn catalog_entries(&self) -> Vec<ModelEntry> {
+        self.catalog.all_entries().await
     }
 
     /// Actualiza el estado de tool_use_support de un modelo en el catálogo (CORE-237).
