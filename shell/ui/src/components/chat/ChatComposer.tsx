@@ -7,6 +7,7 @@ import {
     MicOff,
     Radio,
     Paperclip,
+    FileText,
     Image as ImageIcon,
     Loader2,
     Volume2,
@@ -22,6 +23,13 @@ import type { ChatImageAttachment, PendingRetryPrompt } from '../../store/types'
 import type { PassiveVoiceEventDetail } from '../../store/slices/sirenSlice';
 import { BrowserLivePill } from '../browser/BrowserLivePill';
 import { CatalogModel, MAX_CHAT_IMAGES, cn } from './chatUtils';
+
+export interface PendingFileAttachment {
+    filename: string;
+    extractedText?: string;
+    charCount: number;
+    truncated?: boolean;
+}
 
 interface ChatComposerProps {
     input: string;
@@ -39,6 +47,8 @@ interface ChatComposerProps {
     pendingRetryPrompt: PendingRetryPrompt | null;
     pendingImages: ChatImageAttachment[];
     onSetPendingImages: React.Dispatch<React.SetStateAction<ChatImageAttachment[]>>;
+    pendingFiles: PendingFileAttachment[];
+    onRemovePendingFile: (index: number) => void;
     isUploading: boolean;
     availableModels: CatalogModel[];
     selectedModelId: string | null;
@@ -75,6 +85,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     pendingRetryPrompt,
     pendingImages,
     onSetPendingImages,
+    pendingFiles,
+    onRemovePendingFile,
     isUploading,
     availableModels,
     selectedModelId,
@@ -169,8 +181,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                             <div className="flex items-center gap-2 min-w-0 flex-1 text-amber-200/90">
                                 <RefreshCw className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                                 <span className="truncate">
-                                    Mensaje pendiente: &ldquo;{pendingRetryPrompt.displayPrompt}&rdquo;
-                                    {pendingRetryPrompt.retryAfterSecs ? ` · reintento auto (${pendingRetryPrompt.retryAfterSecs}s)` : ''}
+                                    {t('composer_pending_msg')}: &ldquo;{pendingRetryPrompt.displayPrompt}&rdquo;
+                                    {pendingRetryPrompt.retryAfterSecs ? ` · auto (${pendingRetryPrompt.retryAfterSecs}s)` : ''}
                                 </span>
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">
@@ -179,7 +191,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                                     onClick={() => onRetryPendingMessage(selectedModelId)}
                                     className="px-2.5 py-1 rounded-lg bg-aegis-cyan/20 hover:bg-aegis-cyan/30 text-aegis-cyan border border-aegis-cyan/30 transition-colors"
                                 >
-                                    Reintentar ahora
+                                    {t('composer_retry_now')}
                                 </button>
                                 {selectedModelId !== null && (
                                     <button
@@ -190,14 +202,14 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                                         }}
                                         className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-white/80 border border-white/10 transition-colors"
                                     >
-                                        Usar Auto
+                                        {t('composer_use_auto')}
                                     </button>
                                 )}
                                 <button
                                     type="button"
                                     onClick={onDismissPendingRetry}
                                     className="p-1 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors"
-                                    title="Descartar"
+                                    title={t('composer_dismiss')}
                                 >
                                     <X className="w-3.5 h-3.5" />
                                 </button>
@@ -227,6 +239,32 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                                 ))}
                             </div>
                         )}
+                        {pendingFiles.length > 0 && (
+                            <div className="mb-2 flex flex-wrap gap-2 px-1">
+                                {pendingFiles.map((f, idx) => (
+                                    <div
+                                        key={`pending-file-${idx}-${f.filename}`}
+                                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-aegis-cyan/10 border border-aegis-cyan/30 text-[11px] font-mono text-white/90"
+                                    >
+                                        <FileText className="w-3.5 h-3.5 text-aegis-cyan shrink-0" />
+                                        <span className="max-w-[180px] truncate">{f.filename}</span>
+                                        <span className="text-[10px] text-white/50">
+                                            {f.charCount > 0
+                                                ? `${f.charCount >= 1000 ? `${(f.charCount / 1000).toFixed(1)}k` : f.charCount} chars`
+                                                : 'workspace'}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => onRemovePendingFile(idx)}
+                                            className="p-0.5 rounded hover:bg-white/10 text-white/50 hover:text-white"
+                                            title={t('composer_dismiss')}
+                                        >
+                                            <X className="w-3 h-3" />
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                         <div className={cn(
                             "glass rounded-xl border border-white/10 flex p-2 gap-2 focus-within:border-aegis-cyan/30 transition-all shadow-2xl",
                             isLongInput ? "flex-col items-stretch" : "flex-col sm:flex-row items-stretch sm:items-end"
@@ -237,7 +275,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                                 onChange={(e) => onChangeInput(e.target.value)}
                                 onKeyDown={onKeyPress}
                                 onPaste={(e) => { void onPaste(e); }}
-                                placeholder="Escribí, pegá una imagen o hablá con tu asistente..."
+                                placeholder={t('composer_placeholder')}
                                 className="w-full bg-transparent border-none focus:ring-0 focus:outline-none text-sm py-2 px-3 resize-none max-h-[280px] min-h-[44px] overflow-y-auto leading-relaxed font-mono placeholder:text-white/20"
                                 rows={1}
                             />
@@ -248,11 +286,11 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                                     : "sm:pb-0 sm:px-0 sm:flex-nowrap sm:gap-2"
                             )}>
                                 <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple className="hidden" ref={imageInputRef} onChange={(e) => { if (e.target.files) void onAddImageFiles(e.target.files); }} />
-                                <button type="button" onClick={() => imageInputRef.current?.click()} disabled={pendingImages.length >= MAX_CHAT_IMAGES} className={cn("p-2 rounded-lg transition-all", pendingImages.length > 0 ? "bg-aegis-cyan/20 text-aegis-cyan" : "bg-white/5 text-white/40 hover:text-white hover:bg-white/10")} title="Adjuntar imagen (o Ctrl+V)">
+                                <button type="button" onClick={() => imageInputRef.current?.click()} disabled={pendingImages.length >= MAX_CHAT_IMAGES} className={cn("p-2 rounded-lg transition-all", pendingImages.length > 0 ? "bg-aegis-cyan/20 text-aegis-cyan" : "bg-white/5 text-white/40 hover:text-white hover:bg-white/10")} title={t('composer_attach_image')}>
                                     <ImageIcon className="w-5 h-5" />
                                 </button>
                                 <input type="file" className="hidden" ref={fileInputRef} onChange={(e) => { const f = e.target.files?.[0]; if (f) onFileUpload(f); }} />
-                                <button onClick={() => fileInputRef.current?.click()} disabled={isUploading} className={cn("p-2 rounded-lg transition-all", isUploading ? "text-aegis-cyan animate-pulse" : "bg-white/5 text-white/40 hover:text-white hover:bg-white/10")} title="Adjuntar archivo">
+                                <button onClick={() => fileInputRef.current?.click()} disabled={isUploading} className={cn("p-2 rounded-lg transition-all", isUploading ? "text-aegis-cyan animate-pulse" : "bg-white/5 text-white/40 hover:text-white hover:bg-white/10")} title={t('composer_attach_file')}>
                                     {isUploading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Paperclip className="w-5 h-5" />}
                                 </button>
                                 <button
@@ -263,7 +301,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                                             ? "bg-aegis-cyan/20 text-aegis-cyan hover:bg-aegis-cyan/30 shadow-[0_0_10px_rgba(0,242,254,0.2)]"
                                             : "bg-white/5 text-white/40 hover:text-white hover:bg-white/10"
                                     )}
-                                    title={voiceEnabled ? "Voz del asistente activada (click para silenciar)" : "Activar voz natural del asistente"}
+                                    title={voiceEnabled ? t('composer_voice_on') : t('composer_voice_off')}
                                 >
                                     {voiceEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
                                 </button>
@@ -276,7 +314,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                                         isRecording && status !== 'listening' && status !== 'transcribing' && "bg-red-500/20 text-red-400",
                                         !isRecording && status !== 'listening' && status !== 'transcribing' && "bg-white/5 text-white/40 hover:text-white hover:bg-white/10"
                                     )}
-                                    title={isRecording ? "Detener micrófono" : "Hablar por micrófono"}
+                                    title={isRecording ? t('composer_mic_stop') : t('composer_mic_start')}
                                 >
                                     {status === 'transcribing'
                                         ? <Loader2 className="w-5 h-5 animate-spin" />
@@ -315,7 +353,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                                                 ? "bg-aegis-cyan/10 text-aegis-cyan border border-aegis-cyan/20"
                                                 : "bg-white/5 text-white/40 hover:text-aegis-cyan hover:bg-aegis-cyan/10"
                                         )}
-                                        title="Seleccionar modelo"
+                                        title={t('composer_select_model')}
                                     >
                                         <span className="truncate">
                                             {selectedModelId
@@ -397,7 +435,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                                         </button>
                                     </>
                                 ) : (
-                                    <button onClick={onSend} disabled={!input.trim() && pendingImages.length === 0} className={cn("p-2 rounded-lg transition-all", (input.trim() || pendingImages.length > 0) ? "bg-aegis-cyan text-black hover:scale-105" : "bg-white/5 text-white/20")}>
+                                    <button onClick={onSend} disabled={!input.trim() && pendingImages.length === 0 && pendingFiles.length === 0} className={cn("p-2 rounded-lg transition-all", (input.trim() || pendingImages.length > 0 || pendingFiles.length > 0) ? "bg-aegis-cyan text-black hover:scale-105" : "bg-white/5 text-white/20")}>
                                         <Send className="w-5 h-5" />
                                     </button>
                                 )}
