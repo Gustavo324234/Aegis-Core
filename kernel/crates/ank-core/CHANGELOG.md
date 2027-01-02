@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.106](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.105...ank-core-v0.1.106) (2027-01-02)
+
+
+### Features
+
+* **update,connect:** safe auto-update with SHA-256/rollback, owner update badge & Orion disconnect fix ([#486](https://github.com/Gustavo324234/Aegis-Core/issues/486)) ([ef81b70](https://github.com/Gustavo324234/Aegis-Core/commit/ef81b70c69b7c1f9404909a7df0246b278f530c0))
+
 ## [0.1.105](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.104...ank-core-v0.1.105) (2027-01-02)
 
 
