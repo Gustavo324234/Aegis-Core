@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.47.1](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.47.0...shell-ui-v1.47.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **beta:** resolve VPS updater, Orion-only tunnel, OAuth redirect, key UI/dedup, masking, and router errors ([#484](https://github.com/Gustavo324234/Aegis-Core/issues/484)) ([669dc27](https://github.com/Gustavo324234/Aegis-Core/commit/669dc277d80f0fa2eccbda7cd63274e363b745e7))
+
 ## [1.47.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.46.0...shell-ui-v1.47.0) (2027-01-01)
 
 
