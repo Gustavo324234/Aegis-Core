@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Activity, Copy, Check, Download, ExternalLink, KeyRound, Loader2, LogIn, Plus, Power, RefreshCw, Terminal, Trash2 } from 'lucide-react';
 import { isSafeHttpUrl } from '../../utils/safeUrl';
+import { useTranslation } from '../../i18n';
 
 interface KeyInspectorEntry {
     key_id: string;
@@ -86,9 +87,11 @@ interface VirtualKeyItem {
 }
 
 export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sessionKey }) => {
+    const { lang } = useTranslation();
+    const isEn = lang === 'en';
     const [data, setData] = useState<RouterInspectorSnapshot | null>(null);
     const [throughput, setThroughput] = useState<SystemThroughputStatus | null>(null);
-    const [copiedCurl, setCopiedCurl] = useState(false);
+    const [copiedSnippet, setCopiedSnippet] = useState<'curl' | 'python' | 'node' | null>(null);
     const [virtualKeys, setVirtualKeys] = useState<VirtualKeyItem[]>([]);
     const [newKeyLabel, setNewKeyLabel] = useState('');
     const [createdRawKey, setCreatedRawKey] = useState<string | null>(null);
@@ -637,26 +640,36 @@ export const RouterInspector: React.FC<RouterInspectorProps> = ({ tenantId, sess
                     })()}
 
                     <div className="space-y-2 pt-2 border-t border-white/10">
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="text-[10px] font-mono uppercase tracking-wider text-white/40 flex items-center gap-1.5">
-                                <KeyRound className="w-3 h-3 text-aegis-cyan" /> OpenAI Gateway (/v1) · Virtual Keys (inference only)
+                                <KeyRound className="w-3 h-3 text-aegis-cyan" /> OpenAI Gateway (/v1) · {isEn ? 'Virtual Keys (inference only)' : 'Virtual Keys (solo inferencia)'}
                             </p>
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8000';
-                                    const keyPlaceholder = createdRawKey || 'sk-aegis-your-virtual-key';
-                                    const snippet = `curl ${origin}/v1/chat/completions -H "Authorization: Bearer ${keyPlaceholder}" -H "Content-Type: application/json" -d '{"model":"auto","messages":[{"role":"user","content":"Hello!"}]}'`;
-                                    void navigator.clipboard.writeText(snippet);
-                                    setCopiedCurl(true);
-                                    setTimeout(() => setCopiedCurl(false), 1500);
-                                }}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-white/10 bg-white/5 text-[9px] font-mono text-white/60 hover:text-aegis-cyan hover:border-aegis-cyan/40 transition shrink-0"
-                                title="Copy curl example for /v1/chat/completions"
-                            >
-                                {copiedCurl ? <Check className="w-2.5 h-2.5 text-emerald-400" /> : <Copy className="w-2.5 h-2.5" />}
-                                {copiedCurl ? 'Copied curl' : 'Copy curl /v1'}
-                            </button>
+                            <div className="flex items-center gap-1 shrink-0">
+                                {(['curl', 'python', 'node'] as const).map((kind) => (
+                                    <button
+                                        key={kind}
+                                        type="button"
+                                        onClick={() => {
+                                            const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8000';
+                                            const key = createdRawKey || 'sk-aegis-your-virtual-key';
+                                            const snippet =
+                                                kind === 'curl'
+                                                    ? `curl ${origin}/v1/chat/completions -H "Authorization: Bearer ${key}" -H "Content-Type: application/json" -d '{"model":"auto","messages":[{"role":"user","content":"Hello!"}]}'`
+                                                    : kind === 'python'
+                                                    ? `from openai import OpenAI\nclient = OpenAI(base_url="${origin}/v1", api_key="${key}")\nresp = client.chat.completions.create(model="auto", messages=[{"role":"user","content":"Hello!"}])\nprint(resp.choices[0].message.content)`
+                                                    : `import OpenAI from "openai";\nconst client = new OpenAI({ baseURL: "${origin}/v1", apiKey: "${key}" });\nconst resp = await client.chat.completions.create({ model: "auto", messages: [{ role: "user", content: "Hello!" }] });\nconsole.log(resp.choices[0].message.content);`;
+                                            void navigator.clipboard.writeText(snippet);
+                                            setCopiedSnippet(kind);
+                                            setTimeout(() => setCopiedSnippet(null), 1500);
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-white/10 bg-white/5 text-[9px] font-mono text-white/60 hover:text-aegis-cyan hover:border-aegis-cyan/40 transition"
+                                        title={`Copy ${kind} example for /v1/chat/completions`}
+                                    >
+                                        {copiedSnippet === kind ? <Check className="w-2.5 h-2.5 text-emerald-400" /> : <Copy className="w-2.5 h-2.5" />}
+                                        {copiedSnippet === kind ? (isEn ? 'Copied' : 'Copiado') : kind}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
                         <div className="flex items-center gap-1.5">
                             <input

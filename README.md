@@ -139,7 +139,7 @@ Browser / Channels (Web UI, Telegram, WhatsApp, MCP)
 Key design choices:
 - **LLMs as probabilistic compute units:** A deterministic Rust scheduler handles retries, rate limits, isolation, and tool boundaries.
 - **Zero-panic CI discipline:** Non-test Rust code denies `clippy::unwrap_used` and `clippy::expect_used` in CI.
-- **Deep dives:** [ARCHITECTURE.md](ARCHITECTURE.md) · [docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md) · [docs/architecture/router_v3.md](docs/architecture/router_v3.md) · [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md)
+- **Deep dives:** [ARCHITECTURE.md](ARCHITECTURE.md) · [docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md) · [docs/architecture/router_v3.md](docs/architecture/router_v3.md) · [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md) · [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
 
 ---
 

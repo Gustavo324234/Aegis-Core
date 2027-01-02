@@ -243,6 +243,47 @@ impl TenantDB {
         Ok(results)
     }
 
+    /// Lexical token-scored search over `personal_facts` inside SQLCipher.
+    /// Falls back to most-recent facts when `query` is empty.
+    pub fn search_personal_facts(&self, query: &str, limit: u32) -> Result<Vec<serde_json::Value>> {
+        let trimmed = query.trim().to_lowercase();
+        if trimmed.is_empty() {
+            return self.get_personal_facts(limit);
+        }
+        let tokens: Vec<&str> = trimmed
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|t| t.len() >= 2)
+            .collect();
+        let all = self.get_personal_facts(200)?;
+        let mut scored: Vec<(usize, serde_json::Value)> = all
+            .into_iter()
+            .filter_map(|item| {
+                let hay = format!(
+                    "{} {}",
+                    item.get("category").and_then(|v| v.as_str()).unwrap_or(""),
+                    item.get("fact").and_then(|v| v.as_str()).unwrap_or("")
+                )
+                .to_lowercase();
+                let hits = if tokens.is_empty() {
+                    usize::from(hay.contains(&trimmed))
+                } else {
+                    tokens.iter().filter(|t| hay.contains(**t)).count()
+                };
+                if hits > 0 {
+                    Some((hits, item))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        Ok(scored
+            .into_iter()
+            .take(limit as usize)
+            .map(|(_, v)| v)
+            .collect())
+    }
+
     pub fn delete_personal_fact(&self, id: i64) -> Result<bool> {
         let rows = self
             .connection

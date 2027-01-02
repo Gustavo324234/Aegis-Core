@@ -24,6 +24,10 @@ pub fn router() -> Router<AppState> {
         )
         .route("/night-shift", axum::routing::put(update_night_shift))
         .route("/night-shift/run-now", post(run_night_shift_now))
+        .route(
+            "/skills",
+            get(list_workspace_skills).post(save_workspace_skill),
+        )
 }
 
 // ── GET /api/workspace/config ─────────────────────────────────────────────────
@@ -885,6 +889,105 @@ async fn run_night_shift_now(
     Ok(Json(json!({ "summary": summary })))
 }
 
+#[derive(Deserialize)]
+struct SaveSkillBody {
+    slug: String,
+    description: String,
+    body: String,
+}
+
+fn validate_skill_slug(raw: &str) -> Result<String, &'static str> {
+    let slug = raw.trim().to_ascii_lowercase();
+    if slug.is_empty() || slug.len() > 48 {
+        return Err("slug must be 1..=48 characters");
+    }
+    let bytes = slug.as_bytes();
+    if !bytes[0].is_ascii_alphanumeric() {
+        return Err("slug must start with an ASCII letter or digit");
+    }
+    if !bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-' || *b == b'_')
+    {
+        return Err("slug may contain only lowercase letters, digits, '-' or '_'");
+    }
+    Ok(slug)
+}
+
+async fn list_workspace_skills(
+    State(state): State<AppState>,
+    auth: CitadelAuthenticated,
+) -> Result<Json<Value>, AegisHttpError> {
+    let root = crate::routes::fs::resolve_tenant_project_root(
+        &state.config.data_dir,
+        &auth.tenant_id,
+        auth.is_master,
+        None,
+    )
+    .map_err(|e| AegisHttpError::BadRequest(e.to_string()))?;
+    let skills_dir = root.join(".aegis").join("skills");
+    let skills: Vec<Value> = ank_core::agents::instructions::load_readonly_skill_index(&skills_dir)
+        .into_iter()
+        .map(|s| json!({ "name": s.name, "description": s.description }))
+        .collect();
+    Ok(Json(
+        json!({ "skills": skills, "can_save": auth.is_master }),
+    ))
+}
+
+async fn save_workspace_skill(
+    State(state): State<AppState>,
+    auth: CitadelAuthenticated,
+    Json(req): Json<SaveSkillBody>,
+) -> Result<Json<Value>, AegisHttpError> {
+    if !auth.is_master {
+        return Err(AegisHttpError::Forbidden(
+            "Only the server owner can persist workspace skills".to_string(),
+        ));
+    }
+    let slug = validate_skill_slug(&req.slug)
+        .map_err(|msg| AegisHttpError::BadRequest(msg.to_string()))?;
+    let desc = req
+        .description
+        .replace(['\r', '\n', '"'], " ")
+        .trim()
+        .to_string();
+    if desc.is_empty() || desc.chars().count() > 200 {
+        return Err(AegisHttpError::BadRequest(
+            "description must be 1..=200 characters".to_string(),
+        ));
+    }
+    let body = req.body.trim();
+    if body.is_empty() || body.len() > 32_000 {
+        return Err(AegisHttpError::BadRequest(
+            "body must be 1..=32000 bytes".to_string(),
+        ));
+    }
+
+    let root = crate::routes::fs::resolve_tenant_project_root(
+        &state.config.data_dir,
+        &auth.tenant_id,
+        auth.is_master,
+        None,
+    )
+    .map_err(|e| AegisHttpError::BadRequest(e.to_string()))?;
+    let target_dir = root.join(".aegis").join("skills").join(&slug);
+    fs::create_dir_all(&target_dir)
+        .await
+        .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("create skill dir failed: {}", e)))?;
+    let skill_path = target_dir.join("SKILL.md");
+    let content = format!("---\nname: {slug}\ndescription: \"{desc}\"\n---\n\n{body}\n");
+    fs::write(&skill_path, content)
+        .await
+        .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("write SKILL.md failed: {}", e)))?;
+
+    Ok(Json(json!({
+        "saved": true,
+        "name": slug,
+        "description": desc,
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::check_workspace_upload_quota;
@@ -959,5 +1062,18 @@ mod tests {
             super::extract_uploaded_text("doc.docx", &docx_bytes).expect("docx extract");
         assert_eq!(docx_text, "Hello & welcome\nSecond line");
         assert!(!docx_trunc);
+    }
+
+    #[test]
+    fn validate_skill_slug_rejects_traversal_and_invalid_chars() {
+        assert_eq!(
+            super::validate_skill_slug("Release_Notes-1").expect("valid"),
+            "release_notes-1"
+        );
+        assert!(super::validate_skill_slug("").is_err());
+        assert!(super::validate_skill_slug("../evil").is_err());
+        assert!(super::validate_skill_slug("-leading-dash").is_err());
+        assert!(super::validate_skill_slug("a/b").is_err());
+        assert!(super::validate_skill_slug(&"a".repeat(49)).is_err());
     }
 }

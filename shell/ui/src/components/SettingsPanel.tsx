@@ -1,12 +1,13 @@
 import React, { useState, useCallback, useEffect, Suspense, lazy } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Settings, X, Cpu, Globe, Sparkles, Terminal, QrCode } from 'lucide-react';
+import { Settings, X, Cpu, Globe, Sparkles, Terminal, QrCode, Brain } from 'lucide-react';
 import { useTranslation } from '../i18n';
 import { useAegisStore } from '../store/useAegisStore';
 import { AssistantProfileTab } from './settings/AssistantProfileTab';
 import { MotorAiTab } from './settings/MotorAiTab';
 import { AccountTab } from './settings/AccountTab';
 import { SystemTab } from './settings/SystemTab';
+import { MemoryTab } from './settings/MemoryTab';
 
 const ConnectionQR = lazy(() =>
     import('./ConnectionQR').then((m) => ({ default: m.ConnectionQR })),
@@ -18,18 +19,22 @@ interface SettingsPanelProps {
     sessionKey: string;
 }
 
-type TabId = 'perfil' | 'motor' | 'cuenta' | 'sistema';
+type TabId = 'perfil' | 'motor' | 'memoria' | 'cuenta' | 'sistema';
 
-const TABS = (t: (key: string) => string): { id: TabId; label: string; icon: React.ReactNode }[] => [
+const TABS = (
+    t: (key: string) => string,
+    isEn: boolean,
+): { id: TabId; label: string; icon: React.ReactNode }[] => [
     { id: 'perfil', label: t('tab_assistant'), icon: <Sparkles className="w-4 h-4" /> },
     { id: 'motor', label: t('tab_motor'), icon: <Cpu className="w-4 h-4" /> },
+    { id: 'memoria', label: isEn ? 'Memory' : 'Memoria', icon: <Brain className="w-4 h-4" /> },
     { id: 'cuenta', label: t('tab_account'), icon: <Globe className="w-4 h-4" /> },
     { id: 'sistema', label: t('tab_system'), icon: <Terminal className="w-4 h-4" /> },
 ];
 
 
 const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, tenantId, sessionKey }) => {
-    const { t } = useTranslation();
+    const { t, lang } = useTranslation();
     const isOwner = useAegisStore((s) => s.isOwner);
     const [activeTab, setActiveTab] = useState<TabId>('perfil');
     const [openConnect, setOpenConnect] = useState(false);
@@ -59,7 +64,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, tenantId, sessio
             active = false;
         };
     }, [isOwner, tenantId, sessionKey]);
-    const tabs = TABS(t);
+    const tabs = TABS(t, lang === 'en');
 
     return (
         <motion.div
@@ -137,6 +142,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, tenantId, sessio
                         >
                             {activeTab === 'perfil' && <AssistantProfileTab tenantId={tenantId} sessionKey={sessionKey} />}
                             {activeTab === 'motor' && <MotorAiTab tenantId={tenantId} sessionKey={sessionKey} openConnect={openConnect} />}
+                            {activeTab === 'memoria' && <MemoryTab tenantId={tenantId} sessionKey={sessionKey} />}
                             {activeTab === 'cuenta' && <AccountTab tenantId={tenantId} sessionKey={sessionKey} onClose={onClose} onOpenOrion={openOrionPanel} onOpenQR={() => setShowQR(true)} />}
                             {activeTab === 'sistema' && <SystemTab tenantId={tenantId} sessionKey={sessionKey} />}
                         </motion.div>

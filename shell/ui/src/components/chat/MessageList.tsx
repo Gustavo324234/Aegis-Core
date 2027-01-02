@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Settings, AlertCircle, Loader2, ArrowUp, History, Copy, Check, Download, Eye, ThumbsUp, ThumbsDown } from 'lucide-react';
+import { Settings, AlertCircle, Loader2, ArrowUp, History, Copy, Check, Download, Eye, ThumbsUp, ThumbsDown, BookmarkPlus, X } from 'lucide-react';
 import { CodePreviewDrawer } from './CodePreviewDrawer';
 import { Message } from '../../store/useAegisStore';
 import { useTranslation } from '../../i18n';
@@ -151,11 +151,12 @@ const MARKDOWN_COMPONENTS: Components = {
 const CodeBlockToolbar: React.FC<{
     code: string;
     language: string;
-    onPreview?: (code: string, lang: 'html' | 'svg') => void;
+    onPreview?: (code: string, lang: 'html' | 'svg' | 'mermaid') => void;
 }> = ({ code, language, onPreview }) => {
     const [copied, setCopied] = useState(false);
     const lowerLang = language.toLowerCase();
-    const canPreview = (lowerLang === 'html' || lowerLang === 'svg') && Boolean(onPreview);
+    const canPreview =
+        (lowerLang === 'html' || lowerLang === 'svg' || lowerLang === 'mermaid') && Boolean(onPreview);
 
     const handleCopy = async () => {
         try {
@@ -185,7 +186,7 @@ const CodeBlockToolbar: React.FC<{
                 {canPreview && (
                     <button
                         type="button"
-                        onClick={() => onPreview?.(code, lowerLang as 'html' | 'svg')}
+                        onClick={() => onPreview?.(code, lowerLang as 'html' | 'svg' | 'mermaid')}
                         className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-aegis-cyan hover:bg-aegis-cyan/15"
                         title="Preview"
                     >
@@ -218,7 +219,7 @@ const CodeBlockToolbar: React.FC<{
 };
 
 function buildMarkdownComponents(
-    onPreviewCode: (code: string, lang: 'html' | 'svg') => void,
+    onPreviewCode: (code: string, lang: 'html' | 'svg' | 'mermaid') => void,
 ): Components {
     return {
         ...MARKDOWN_COMPONENTS,
@@ -258,8 +259,10 @@ const MessageItem: React.FC<{
     skipInitialAnim?: boolean;
     precedingUserPrompt?: string | null;
     isGenerating?: boolean;
+    isOwner?: boolean;
     lastRoutingModelId?: string | null;
     onRetryWithAlternateModel?: (prompt: string, failedModelId?: string | null) => void;
+    onSaveAsSkill?: (content: string) => void;
     onSelectSuggestion: (suggestion: string) => void;
     onOpenVideoStudio?: (projectId: string) => void;
     markdownComponents: Components;
@@ -275,6 +278,7 @@ const MessageItem: React.FC<{
     isGenerating,
     lastRoutingModelId,
     onRetryWithAlternateModel,
+    onSaveAsSkill,
     onSelectSuggestion,
     onOpenVideoStudio,
     markdownComponents,
@@ -491,6 +495,17 @@ const MessageItem: React.FC<{
                                     <span>{lang === 'en' ? 'Retry' : 'Otro modelo'}</span>
                                 )}
                             </button>
+                            {onSaveAsSkill && (
+                                <button
+                                    type="button"
+                                    onClick={() => onSaveAsSkill(cleanContent)}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono text-white/25 hover:text-aegis-cyan hover:bg-aegis-cyan/10 transition-colors"
+                                    title={lang === 'en' ? 'Save solution as SKILL.md template' : 'Guardar solución como plantilla SKILL.md'}
+                                >
+                                    <BookmarkPlus className="w-3 h-3" />
+                                    <span className="hidden sm:inline">Skill</span>
+                                </button>
+                            )}
                         </>
                     )}
                 </div>
@@ -558,6 +573,7 @@ interface MessageListProps {
     onSelectSuggestion: (suggestion: string) => void;
     onOpenVideoStudio: (projectId: string) => void;
     isGenerating?: boolean;
+    isOwner?: boolean;
     lastRoutingModelId?: string | null;
     onRetryWithAlternateModel?: (prompt: string, failedModelId?: string | null) => void;
 }
@@ -583,15 +599,67 @@ export const MessageList: React.FC<MessageListProps> = ({
     onSelectSuggestion,
     onOpenVideoStudio,
     isGenerating,
+    isOwner,
     lastRoutingModelId,
     onRetryWithAlternateModel,
 }) => {
-    const { t } = useTranslation();
-    const [previewState, setPreviewState] = useState<{ code: string; language: 'html' | 'svg' } | null>(null);
+    const { t, lang } = useTranslation();
+    const isEn = lang === 'en';
+    const [previewState, setPreviewState] = useState<{ code: string; language: 'html' | 'svg' | 'mermaid' } | null>(null);
+    const [skillDraft, setSkillDraft] = useState<{ slug: string; description: string; body: string } | null>(null);
+    const [skillStatus, setSkillStatus] = useState<string | null>(null);
     const markdownComponents = React.useMemo(
         () => buildMarkdownComponents((code, language) => setPreviewState({ code, language })),
         [],
     );
+
+    const openSkillDraft = (content: string) => {
+        setSkillStatus(null);
+        setSkillDraft({
+            slug: `workflow-${new Date().toISOString().slice(0, 10)}`,
+            description: content.replace(/\s+/g, ' ').trim().slice(0, 90),
+            body: content,
+        });
+    };
+
+    const downloadSkillMd = () => {
+        if (!skillDraft) return;
+        const safeSlug = skillDraft.slug.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-') || 'custom-skill';
+        const safeDesc = skillDraft.description.replace(/[\r\n"]+/g, ' ').trim();
+        const md = `---\nname: ${safeSlug}\ndescription: "${safeDesc}"\n---\n\n${skillDraft.body.trim()}\n`;
+        const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${safeSlug}-SKILL.md`;
+        a.click();
+        URL.revokeObjectURL(url);
+        setSkillStatus(isEn ? 'Downloaded SKILL.md draft.' : 'Borrador SKILL.md descargado.');
+    };
+
+    const saveSkillToWorkspace = async () => {
+        if (!skillDraft || !tenantId || !sessionKey) return;
+        setSkillStatus(isEn ? 'Saving...' : 'Guardando...');
+        try {
+            const res = await fetch('/api/workspace/skills', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-citadel-tenant': tenantId,
+                    'x-citadel-key': sessionKey,
+                },
+                body: JSON.stringify(skillDraft),
+            });
+            if (res.ok) {
+                setSkillStatus(isEn ? 'Saved to .aegis/skills/.' : 'Guardado en .aegis/skills/.');
+            } else {
+                const err = (await res.json().catch(() => ({}))) as { error?: string; detail?: string };
+                setSkillStatus(err.detail || err.error || (isEn ? 'Save failed.' : 'No se pudo guardar.'));
+            }
+        } catch {
+            setSkillStatus(isEn ? 'Network error.' : 'Error de red.');
+        }
+    };
 
     return (
                 <main
@@ -697,8 +765,10 @@ export const MessageList: React.FC<MessageListProps> = ({
                                         skipInitialAnim={safeId.startsWith('hist-')}
                                         precedingUserPrompt={precedingUserPrompt}
                                         isGenerating={isGenerating}
+                                        isOwner={isOwner}
                                         lastRoutingModelId={lastRoutingModelId}
                                         onRetryWithAlternateModel={onRetryWithAlternateModel}
+                                        onSaveAsSkill={openSkillDraft}
                                         onSelectSuggestion={onSelectSuggestion}
                                         onOpenVideoStudio={(pid) => {
                                             onOpenVideoStudio(pid);
@@ -716,6 +786,76 @@ export const MessageList: React.FC<MessageListProps> = ({
                             language={previewState.language}
                             onClose={() => setPreviewState(null)}
                         />
+                    )}
+                    {skillDraft && (
+                        <div
+                            className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+                            onClick={() => setSkillDraft(null)}
+                        >
+                            <div
+                                className="w-full max-w-lg rounded-2xl border border-white/15 bg-[#0b0f17] p-5 shadow-2xl space-y-3"
+                                onClick={(e) => e.stopPropagation()}
+                            >
+                                <div className="flex items-center justify-between">
+                                    <h4 className="text-xs font-mono uppercase tracking-widest text-aegis-cyan flex items-center gap-2">
+                                        <BookmarkPlus className="w-4 h-4" />
+                                        {isEn ? 'Save as SKILL.md template' : 'Guardar como plantilla SKILL.md'}
+                                    </h4>
+                                    <button
+                                        type="button"
+                                        onClick={() => setSkillDraft(null)}
+                                        className="p-1 text-white/40 hover:text-white"
+                                        aria-label="Close"
+                                    >
+                                        <X className="w-4 h-4" />
+                                    </button>
+                                </div>
+                                <input
+                                    type="text"
+                                    value={skillDraft.slug}
+                                    onChange={(e) => setSkillDraft({ ...skillDraft, slug: e.target.value })}
+                                    placeholder="skill-slug"
+                                    className="w-full px-3 py-2 rounded-lg bg-black/40 border border-white/10 text-xs font-mono text-white focus:outline-none focus:border-aegis-cyan"
+                                />
+                                <input
+                                    type="text"
+                                    value={skillDraft.description}
+                                    onChange={(e) => setSkillDraft({ ...skillDraft, description: e.target.value })}
+                                    placeholder={isEn ? 'Short description' : 'Descripción breve'}
+                                    className="w-full px-3 py-2 rounded-lg bg-black/40 border border-white/10 text-xs font-mono text-white focus:outline-none focus:border-aegis-cyan"
+                                />
+                                <textarea
+                                    rows={6}
+                                    value={skillDraft.body}
+                                    onChange={(e) => setSkillDraft({ ...skillDraft, body: e.target.value })}
+                                    className="w-full px-3 py-2 rounded-lg bg-black/40 border border-white/10 text-xs font-mono text-white focus:outline-none focus:border-aegis-cyan"
+                                />
+                                {skillStatus && (
+                                    <p className="text-[11px] font-mono text-emerald-300">{skillStatus}</p>
+                                )}
+                                <div className="flex items-center justify-end gap-2 pt-1">
+                                    <button
+                                        type="button"
+                                        onClick={downloadSkillMd}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 bg-white/5 text-xs font-mono text-white/80 hover:text-white"
+                                    >
+                                        <Download className="w-3.5 h-3.5" />
+                                        {isEn ? 'Download SKILL.md' : 'Descargar SKILL.md'}
+                                    </button>
+                                    {isOwner && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                void saveSkillToWorkspace();
+                                            }}
+                                            className="px-3 py-1.5 rounded-lg bg-aegis-cyan text-black text-xs font-mono font-bold hover:bg-aegis-cyan/90"
+                                        >
+                                            {isEn ? 'Save to workspace' : 'Guardar en workspace'}
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
                     )}
                 </main>
     );

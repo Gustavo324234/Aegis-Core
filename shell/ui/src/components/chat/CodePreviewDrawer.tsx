@@ -1,18 +1,21 @@
 import React, { useState } from 'react';
 import { Check, Copy, Download, Eye, X } from 'lucide-react';
+import { renderMermaidLiteToSvg } from '../../utils/mermaidLiteSvg';
 
 interface CodePreviewDrawerProps {
     code: string;
-    language: 'html' | 'svg';
+    language: 'html' | 'svg' | 'mermaid';
     onClose: () => void;
 }
 
 const STRICT_CSP =
     "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;";
 
-function buildSandboxedSrcDoc(code: string, language: 'html' | 'svg'): string {
+function buildSandboxedSrcDoc(code: string, language: 'html' | 'svg' | 'mermaid'): string {
     const body =
-        language === 'svg'
+        language === 'mermaid'
+            ? `<div style="display:flex;align-items:center;justify-content:center;min-height:100vh;padding:16px;background:#0b0f17;color:#fff;">${renderMermaidLiteToSvg(code)}</div>`
+            : language === 'svg'
             ? `<div style="display:flex;align-items:center;justify-content:center;min-height:100vh;padding:16px;background:#0b0f17;color:#fff;">${code}</div>`
             : code;
     return `<!doctype html><html><head><meta charset="utf-8"/><meta http-equiv="Content-Security-Policy" content="${STRICT_CSP}"/></head><body style="margin:0;background:#ffffff;">${body}</body></html>`;

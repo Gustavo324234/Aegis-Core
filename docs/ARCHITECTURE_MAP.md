@@ -71,6 +71,9 @@
 
 ### `ank-http/src/routes/` & `ank-server/`
 - `router_api.rs` — `/api/router/{keys/*,models,sync,status,stats,v3/inspector,v3/feedback,inference-mode,modules/*}` (includes user thumbs-up/down feedback → `ModelUsageTracker::record_user_feedback` and `aegis doctor [--json]`)
+- `auth.rs` + `citadel.rs` — `HttpOnly; SameSite=Strict` session cookies (`GET /api/auth/session`) & CSWSH `Origin` validation on WebSocket upgrades
+- `workspace.rs` — `/api/workspace/skills` read-only index & owner-gated `POST` saver (`.aegis/skills/<slug>/SKILL.md`)
+- `ank-cli/src/stdio_rpc.rs` — JSON-RPC 2.0 `stdio` adapter (`aegis stdio-rpc`) backed by `/v1` inference gateway
 - `mcp_api.rs` — Auth/owner-gated MCP server registration & tool routes (`SEC-01`)
 - `music_api.rs` — Spotify search/related (`limit=10`)
 - `system_config_api.rs` — TLS key handling (`chmod 600`, `SEC-04`)

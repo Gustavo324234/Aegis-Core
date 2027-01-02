@@ -80,17 +80,18 @@ ISSUES: List[Dict[str, object]] = [
         ),
     },
     {
-        "title": "UI: Show subtle keyboard shortcut hint inside ChatComposer",
+        "title": "UI: Add unit tests for MemoryTab search and 1-click forget flow",
         "labels": ["good first issue"],
         "body": (
-            "Add a localized, unobtrusive hint (`Enter to send · Shift+Enter for newline`) below "
-            "or inside the chat composer footer.\n\n"
+            "Add Vitest + Testing Library coverage verifying that `MemoryTab` fetches "
+            "`/api/personal/facts`, filters by query, and calls `DELETE /api/personal/facts/:id` "
+            "when the user clicks forget.\n\n"
             "**Files to start with:**\n"
-            "- `shell/ui/src/components/chat/ChatComposer.tsx`\n"
-            "- `shell/ui/src/i18n.ts`\n\n"
+            "- `shell/ui/src/components/settings/MemoryTab.tsx`\n"
+            "- `shell/ui/src/__tests__/`\n\n"
             "**Verification:**\n"
             "```bash\n"
-            "cd shell/ui && npx tsc --noEmit && npm run lint && npx vitest run\n"
+            "cd shell/ui && npx vitest run\n"
             "```\n"
         ),
     },
@@ -126,17 +127,16 @@ ISSUES: List[Dict[str, object]] = [
         ),
     },
     {
-        "title": "Skills: Add explicit 'Save as SKILL.md template' button with user confirmation",
+        "title": "Mermaid: Extend mermaidLiteSvg to support sequenceDiagram and LR curved arrows",
         "labels": ["good first issue", "help wanted"],
         "body": (
-            "Let users explicitly export a useful multi-step assistant solution as a downloadable "
-            "read-only `SKILL.md` draft (human-in-the-loop, no silent memory mutation).\n\n"
+            "Extend the pure-TypeScript zero-dependency diagram renderer with basic "
+            "`sequenceDiagram` participant lifelines and cleaner edge label rendering.\n\n"
             "**Files to start with:**\n"
-            "- `shell/ui/src/components/chat/MessageList.tsx`\n"
-            "- `kernel/crates/ank-core/src/agents/instructions.rs`\n\n"
+            "- `shell/ui/src/utils/mermaidLiteSvg.ts`\n\n"
             "**Verification:**\n"
             "```bash\n"
-            "cd shell/ui && npx tsc --noEmit && npm run lint\n"
+            "cd shell/ui && npx tsc --noEmit && npm run lint && npx vitest run\n"
             "```\n"
         ),
     },
@@ -184,16 +184,17 @@ ISSUES: List[Dict[str, object]] = [
         ),
     },
     {
-        "title": "Docs: Add docs/TROUBLESHOOTING.md for Docker, macOS, and reverse proxies",
+        "title": "CLI: Add SSE streaming support to ank-cli stdio-rpc adapter",
         "labels": ["good first issue", "help wanted"],
         "body": (
-            "Create a concise troubleshooting guide covering:\n"
-            "- Reverse proxy WebSocket upgrade headers (Caddy, Nginx)\n"
-            "- macOS Gatekeeper quarantine flag (`xattr -d com.apple.quarantine`)\n"
-            "- Backing up `aegis_data/keys/master_root.key` in Docker Compose\n\n"
+            "Add an optional `stream: true` mode to `chat/completions` in `stdio_rpc.rs` that "
+            "forwards incremental JSON-RPC notification lines as tokens arrive from `/v1`.\n\n"
             "**Files to start with:**\n"
-            "- `docs/TROUBLESHOOTING.md` (new)\n"
-            "- `README.md` (link it)\n"
+            "- `kernel/crates/ank-cli/src/stdio_rpc.rs`\n\n"
+            "**Verification:**\n"
+            "```bash\n"
+            "cargo test -p ank-cli\n"
+            "```\n"
         ),
     },
 ]

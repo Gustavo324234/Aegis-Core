@@ -1,0 +1,43 @@
+name: aegis-os
+services:
+  aegis:
+    image: ghcr.io/gustavo324234/aegis-core:latest
+    container_name: aegis-os
+    restart: unless-stopped
+    ports:
+      - target: 8000
+        published: "8000"
+        protocol: tcp
+    environment:
+      AEGIS_HOST: "0.0.0.0"
+      AEGIS_PORT: "8000"
+      AEGIS_DATA_DIR: "/data"
+    volumes:
+      - type: volume
+        source: aegis_data
+        target: /data
+    x-casaos:
+      envs:
+        - container: AEGIS_ROOT_KEY
+          description:
+            en_us: Optional root key (auto-generated inside /data/keys/master_root.key when empty)
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: aegis
+  category: AI
+  title:
+    en_us: Aegis OS
+  tagline:
+    en_us: Single Rust binary AI router (/v1) + encrypted multi-user chat
+  description:
+    en_us: Pool free-tier and local LLM keys with automatic 429 failover and per-user SQLCipher encryption.
+  icon: https://aegis.orioncrea.com/logo-icon.png
+  port_map: "8000"
+  scheme: http
+  index: /
+  author: Gustavo Aversente
+  project_url: https://github.com/Gustavo324234/Aegis-Core
+volumes:
+  aegis_data:

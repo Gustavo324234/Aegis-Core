@@ -101,6 +101,28 @@ pub(super) async fn get_personal_summary(
     })))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct FactsSearchQuery {
+    pub q: Option<String>,
+    pub limit: Option<u32>,
+}
+
+pub(super) async fn list_facts(
+    State(_state): State<AppState>,
+    auth: CitadelAuthenticated,
+    Query(query): Query<FactsSearchQuery>,
+) -> Result<impl IntoResponse, AegisHttpError> {
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let q = query.q.unwrap_or_default();
+    let facts = TenantDB::with_async(auth.tenant_id, auth.session_key_hash, move |db| {
+        db.search_personal_facts(&q, limit)
+    })
+    .await
+    .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!("Failed to list facts: {}", e)))?;
+
+    Ok(Json(json!({ "facts": facts })))
+}
+
 pub(super) async fn delete_fact(
     State(_state): State<AppState>,
     auth: CitadelAuthenticated,

@@ -308,7 +308,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                                     );
                                 })}
                                 <span className="ml-auto hidden sm:inline text-[9px] font-mono text-white/25">
-                                    Ctrl+K
+                                    {lang === 'en' ? 'Enter send · Shift+Enter newline · Ctrl+K' : 'Enter enviar · Shift+Enter línea · Ctrl+K'}
                                 </span>
                             </div>
                         )}
@@ -326,32 +326,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                                 className="w-full bg-transparent border-none focus:ring-0 focus:outline-none text-sm py-2 px-3 resize-none max-h-[280px] min-h-[44px] overflow-y-auto leading-relaxed font-mono placeholder:text-white/20"
                                 rows={1}
                             />
-                            {onSelectTaskType && (
-                            <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
-                                {agentModes.map((mode) => {
-                                    const active = taskType === mode.id;
-                                    return (
-                                        <button
-                                            key={mode.id}
-                                            type="button"
-                                            onClick={() => onSelectTaskType(mode.id)}
-                                            className={cn(
-                                                'px-2.5 py-1 rounded-full text-[10px] font-mono border transition-colors',
-                                                active
-                                                    ? 'bg-aegis-cyan/15 text-aegis-cyan border-aegis-cyan/40'
-                                                    : 'bg-white/[0.03] text-white/45 border-white/10 hover:text-white/80 hover:border-white/25',
-                                            )}
-                                        >
-                                            {lang === 'en' ? mode.labelEn : mode.labelEs}
-                                        </button>
-                                    );
-                                })}
-                                <span className="ml-auto hidden sm:inline text-[9px] font-mono text-white/25">
-                                    Ctrl+K
-                                </span>
-                            </div>
-                        )}
-                        <div className={cn(
+                            <div className={cn(
                                 "flex flex-wrap items-center justify-end gap-1.5 px-2 pb-1",
                                 isLongInput
                                     ? "border-t border-white/5 pt-1.5 sm:gap-2"

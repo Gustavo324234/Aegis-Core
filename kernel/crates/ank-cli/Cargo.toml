@@ -26,3 +26,7 @@ dirs = { workspace = true }
 ed25519-dalek = { workspace = true }
 hex = { workspace = true }
 rand = "0.8"
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/ank-server-{ target }.tar.gz"
+bin-dir = "ank-cli-{ target }{ binary-ext }"

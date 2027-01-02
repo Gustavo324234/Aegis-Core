@@ -18,6 +18,7 @@ mod env;
 mod grpc;
 mod plugins;
 mod service;
+mod stdio_rpc;
 mod update;
 
 use cli::{AdminCommands, Cli, Commands};
@@ -67,6 +68,16 @@ async fn main() -> Result<()> {
         }
         Commands::Diag => {
             run_diagnostic_report()?;
+            return Ok(());
+        }
+        Commands::StdioRpc {
+            base_url,
+            virtual_key,
+        } => {
+            let resolved_base = base_url
+                .clone()
+                .unwrap_or_else(|| format!("http://127.0.0.1:{}", get_http_port()));
+            stdio_rpc::run_stdio_rpc(&resolved_base, virtual_key.as_deref())?;
             return Ok(());
         }
         Commands::Update { beta, stable } => {

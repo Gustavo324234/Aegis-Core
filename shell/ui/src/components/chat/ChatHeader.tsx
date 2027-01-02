@@ -1,5 +1,5 @@
 import React from 'react';
-import { Settings, LogOut, LayoutDashboard, Eraser, Globe } from 'lucide-react';
+import { Settings, LogOut, LayoutDashboard, Eraser, Globe, Download } from 'lucide-react';
 import { useAegisStore } from '../../store/useAegisStore';
 import { useTranslation } from '../../i18n';
 import { AssistantAvatar } from '../AssistantAvatar';
@@ -42,6 +42,7 @@ interface ChatHeaderProps {
     onOpenSettings: () => void;
     onOpenDashboard: () => void;
     onClearChatView: () => Promise<void>;
+    onExportMarkdown?: () => void;
     onLogout: () => void;
 }
 
@@ -56,9 +57,10 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
     onOpenSettings,
     onOpenDashboard,
     onClearChatView,
+    onExportMarkdown,
     onLogout,
 }) => {
-    const { t } = useTranslation();
+    const { t, lang } = useTranslation();
 
     return (
                 <header className="shrink-0 border-b border-white/5 flex items-center justify-between px-4 sm:px-6 bg-black/50 backdrop-blur-2xl z-50" style={{ height: '52px' }}>
@@ -82,6 +84,16 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
 
                     <div className="flex items-center gap-2">
                         <AgentBadge />
+                        {hasMessages && onExportMarkdown && (
+                            <button
+                                onClick={onExportMarkdown}
+                                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/10 text-[11px] font-mono text-white/65 hover:text-aegis-cyan hover:border-aegis-cyan/30 transition-all"
+                                title={lang === 'en' ? 'Export chat as Markdown' : 'Exportar chat a Markdown'}
+                            >
+                                <Download className="w-3.5 h-3.5" />
+                                <span className="hidden lg:inline">.md</span>
+                            </button>
+                        )}
                         {hasMessages && (
                             <button
                                 onClick={() => { void onClearChatView(); }}

@@ -28,7 +28,7 @@ const ChatTerminal: React.FC = () => {
     const { t } = useTranslation();
     const {
         messages, sendMessage, cancelGeneration, redirectGeneration, status, isRecording, startSirenStream, stopSirenStream,
-        tenantId, sessionKey, addSystemMessage, logout, fetchSirenConfig, lastRoutingInfo, taskType, setTaskType,
+        tenantId, sessionKey, isOwner, addSystemMessage, logout, fetchSirenConfig, lastRoutingInfo, taskType, setTaskType,
         voiceEnabled, setVoiceEnabled, agentName, wakePhrase, fetchAgentName,
         inputMode, setInputMode, isWakewordListening,
         nextHistoryBeforeIndex, hasMoreHistory, isLoadingHistory, cleanOnOpen, historyPrependedSeq,
@@ -47,6 +47,7 @@ const ChatTerminal: React.FC = () => {
             stopSirenStream: s.stopSirenStream,
             tenantId: s.tenantId,
             sessionKey: s.sessionKey,
+            isOwner: s.isOwner,
             addSystemMessage: s.addSystemMessage,
             logout: s.logout,
             fetchSirenConfig: s.fetchSirenConfig,
@@ -533,6 +534,21 @@ const ChatTerminal: React.FC = () => {
                     onOpenSettings={() => setShowSettings(true)}
                     onOpenDashboard={() => useAegisStore.getState().setCurrentView('dashboard')}
                     onClearChatView={clearChatView}
+                    onExportMarkdown={() => {
+                        const dateStr = new Date().toISOString().slice(0, 10);
+                        const lines = messages
+                            .filter((m) => m.type === 'text' && m.content.trim().length > 0)
+                            .map((m) => `## ${m.role === 'user' ? 'User' : m.role === 'assistant' ? (agentName || 'Aegis') : 'System'}\n\n${m.content.trim()}\n`);
+                        const blob = new Blob([`# Aegis OS Chat (${dateStr})\n\n${lines.join('\n---\n\n')}`], {
+                            type: 'text/markdown;charset=utf-8',
+                        });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `aegis-chat-${dateStr}.md`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                    }}
                     onLogout={logout}
                 />
 
@@ -559,6 +575,7 @@ const ChatTerminal: React.FC = () => {
                         textareaRef.current?.focus();
                     }}
                     isGenerating={status === 'thinking'}
+                    isOwner={isOwner}
                     lastRoutingModelId={lastRoutingInfo?.model_id ?? null}
                     onRetryWithAlternateModel={(promptText, failedModelId) => {
                         const alt = failedModelId

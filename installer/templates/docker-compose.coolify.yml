@@ -1,0 +1,30 @@
+# Aegis OS — Coolify Deployment Template
+# Set your domain on the Coolify service pointing to container port 8000.
+# WebSockets are required for /ws/chat and /ws/agents.
+
+services:
+  aegis:
+    image: ghcr.io/gustavo324234/aegis-core:latest
+    restart: unless-stopped
+    expose:
+      - "8000"
+    environment:
+      AEGIS_HOST: "0.0.0.0"
+      AEGIS_PORT: "8000"
+      AEGIS_DATA_DIR: "/data"
+      # Optional: ank-server auto-generates /data/keys/master_root.key if unset.
+      AEGIS_ROOT_KEY: "${AEGIS_ROOT_KEY:-}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+    volumes:
+      - aegis_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  aegis_data:
