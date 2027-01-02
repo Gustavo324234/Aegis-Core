@@ -69,6 +69,34 @@ export const PROVIDER_PRESETS = {
     keyLink: "https://ollama.com/settings/api-keys",
     provider: "ollama_cloud"
   },
+  lm_studio: {
+    label: "LM Studio (Local)",
+    url: "http://localhost:1234/v1/chat/completions",
+    model: "local-model",
+    keyLink: null,
+    provider: "lm_studio"
+  },
+  llama_cpp: {
+    label: "llama.cpp Server",
+    url: "http://localhost:8080/v1/chat/completions",
+    model: "local-model",
+    keyLink: null,
+    provider: "llama_cpp"
+  },
+  vllm: {
+    label: "vLLM (Local)",
+    url: "http://localhost:8001/v1/chat/completions",
+    model: "local-model",
+    keyLink: null,
+    provider: "vllm"
+  },
+  mlx: {
+    label: "MLX Server (Apple Silicon)",
+    url: "http://localhost:8080/v1/chat/completions",
+    model: "local-model",
+    keyLink: null,
+    provider: "mlx"
+  },
   gemini: {
     label: "Gemini",
     url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
@@ -128,6 +156,10 @@ export const PROVIDER_SHORT_LABELS: Record<ProviderType, string> = {
   openrouter: "OpenRouter",
   ollama: "Ollama",
   ollama_cloud: "Ollama Cloud",
+  lm_studio: "LM Studio",
+  llama_cpp: "llama.cpp",
+  vllm: "vLLM",
+  mlx: "MLX",
   gemini: "Gemini",
   cerebras: "Cerebras",
   sambanova: "SambaNova",

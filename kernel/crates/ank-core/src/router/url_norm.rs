@@ -39,6 +39,11 @@ pub fn normalize_provider_id(raw: &str) -> String {
         // Ollama variants
         "ollama" => "ollama".to_string(),
         "ollamacloud" => "ollama_cloud".to_string(),
+        // Local OpenAI-compatible inference servers
+        "lmstudio" => "lm_studio".to_string(),
+        "llama.cpp" | "llamacpp" | "llamaserver" => "llama_cpp".to_string(),
+        "vllm" => "vllm".to_string(),
+        "mlx" | "mlxlocal" | "mlxlm" => "mlx".to_string(),
         // Mistral
         "mistral" | "mistralai" => "mistral".to_string(),
         // DeepSeek
@@ -87,6 +92,10 @@ pub(super) fn provider_default_chat_url(provider: &str) -> String {
         "groq" => "https://api.groq.com/openai/v1/chat/completions".to_string(),
         "ollama" => "http://localhost:11434/v1/chat/completions".to_string(),
         "ollama_cloud" => "https://ollama.com/v1/chat/completions".to_string(),
+        "lm_studio" => "http://localhost:1234/v1/chat/completions".to_string(),
+        "llama_cpp" => "http://localhost:8080/v1/chat/completions".to_string(),
+        "vllm" => "http://localhost:8001/v1/chat/completions".to_string(),
+        "mlx" => "http://localhost:8080/v1/chat/completions".to_string(),
         "anthropic" => "https://api.anthropic.com/v1/chat/completions".to_string(),
         "deepseek" => "https://api.deepseek.com/v1/chat/completions".to_string(),
         "mistral" => "https://api.mistral.ai/v1/chat/completions".to_string(),
@@ -115,7 +124,10 @@ pub(super) fn entry_api_url(entry: &ModelEntry) -> String {
 pub(crate) fn normalize_chat_api_url(provider: &str, url: String) -> String {
     let p = normalize_provider_id(provider);
     let trimmed = url.trim_end_matches('/');
-    if p == "ollama" || p == "ollama_cloud" {
+    if matches!(
+        p.as_str(),
+        "ollama" | "ollama_cloud" | "lm_studio" | "llama_cpp" | "vllm" | "mlx"
+    ) {
         if let Some(base) = trimmed.strip_suffix("/api/chat") {
             return format!("{}/v1/chat/completions", base.trim_end_matches('/'));
         }

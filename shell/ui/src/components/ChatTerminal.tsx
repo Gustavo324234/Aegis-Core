@@ -28,7 +28,7 @@ const ChatTerminal: React.FC = () => {
     const { t } = useTranslation();
     const {
         messages, sendMessage, cancelGeneration, redirectGeneration, status, isRecording, startSirenStream, stopSirenStream,
-        tenantId, sessionKey, addSystemMessage, logout, fetchSirenConfig, lastRoutingInfo,
+        tenantId, sessionKey, addSystemMessage, logout, fetchSirenConfig, lastRoutingInfo, taskType, setTaskType,
         voiceEnabled, setVoiceEnabled, agentName, wakePhrase, fetchAgentName,
         inputMode, setInputMode, isWakewordListening,
         nextHistoryBeforeIndex, hasMoreHistory, isLoadingHistory, cleanOnOpen, historyPrependedSeq,
@@ -51,6 +51,8 @@ const ChatTerminal: React.FC = () => {
             logout: s.logout,
             fetchSirenConfig: s.fetchSirenConfig,
             lastRoutingInfo: s.lastRoutingInfo,
+            taskType: s.taskType,
+            setTaskType: s.setTaskType,
             voiceEnabled: s.voiceEnabled,
             setVoiceEnabled: s.setVoiceEnabled,
             agentName: s.agentName,
@@ -556,6 +558,18 @@ const ChatTerminal: React.FC = () => {
                         setInput(suggestion);
                         textareaRef.current?.focus();
                     }}
+                    isGenerating={status === 'thinking'}
+                    lastRoutingModelId={lastRoutingInfo?.model_id ?? null}
+                    onRetryWithAlternateModel={(promptText, failedModelId) => {
+                        const alt = failedModelId
+                            ? availableModels.find(
+                                  (m) =>
+                                      m.model_id !== failedModelId &&
+                                      !m.model_id.endsWith(`/${failedModelId}`),
+                              )
+                            : undefined;
+                        sendMessage(promptText, alt?.model_id ?? null);
+                    }}
                     onOpenVideoStudio={(pid) => {
                         setModulesInitialView('aegis.domain.video');
                         setTargetVideoProjectId(pid);
@@ -629,6 +643,8 @@ const ChatTerminal: React.FC = () => {
                     imageInputRef={imageInputRef}
                     fileInputRef={fileInputRef}
                     onSelectModel={handleSelectModel}
+                    taskType={taskType}
+                    onSelectTaskType={setTaskType}
                     onSetInputMode={setInputMode}
                     onRetryPendingMessage={retryPendingMessage}
                     onDismissPendingRetry={dismissPendingRetry}

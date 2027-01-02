@@ -7,9 +7,10 @@ services:
       - "${AEGIS_GRPC_HOST_BIND:-127.0.0.1}:50051:50051"
     volumes:
       - aegis_data:/data
-      - /etc/aegis:/etc/aegis:ro
     environment:
-      AEGIS_ROOT_KEY: ${AEGIS_ROOT_KEY:?AEGIS_ROOT_KEY is required}
+      # Optional: if unset, ank-server auto-generates and persists a random
+      # master root key at /data/keys/master_root.key inside the aegis_data volume.
+      AEGIS_ROOT_KEY: ${AEGIS_ROOT_KEY:-}
       AEGIS_DATA_DIR: /data
       AEGIS_GRPC_BIND: ${AEGIS_GRPC_BIND:-0.0.0.0}
       AEGIS_MTLS_STRICT: ${AEGIS_MTLS_STRICT:-false}

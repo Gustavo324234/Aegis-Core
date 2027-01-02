@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Settings, AlertCircle, Loader2, ArrowUp, History, Copy, Check, Download, Eye } from 'lucide-react';
+import { Settings, AlertCircle, Loader2, ArrowUp, History, Copy, Check, Download, Eye, ThumbsUp, ThumbsDown } from 'lucide-react';
 import { CodePreviewDrawer } from './CodePreviewDrawer';
 import { Message } from '../../store/useAegisStore';
 import { useTranslation } from '../../i18n';
@@ -256,6 +256,10 @@ const MessageItem: React.FC<{
     avatarId?: string;
     customAvatarUrl?: string;
     skipInitialAnim?: boolean;
+    precedingUserPrompt?: string | null;
+    isGenerating?: boolean;
+    lastRoutingModelId?: string | null;
+    onRetryWithAlternateModel?: (prompt: string, failedModelId?: string | null) => void;
     onSelectSuggestion: (suggestion: string) => void;
     onOpenVideoStudio?: (projectId: string) => void;
     markdownComponents: Components;
@@ -267,15 +271,60 @@ const MessageItem: React.FC<{
     avatarId,
     customAvatarUrl,
     skipInitialAnim,
+    precedingUserPrompt,
+    isGenerating,
+    lastRoutingModelId,
+    onRetryWithAlternateModel,
     onSelectSuggestion,
     onOpenVideoStudio,
     markdownComponents,
 }) => {
+    const { lang } = useTranslation();
+    const [copiedReply, setCopiedReply] = useState(false);
+    const [feedbackSent, setFeedbackSent] = useState<'up' | 'down' | null>(null);
     const isAssistant = message.role === 'assistant';
     const isUser = message.role === 'user';
     const isSystem = message.role === 'system';
     const rawContent = typeof message.content === 'string' ? message.content : String(message.content ?? '');
     const isThought = message.type === 'thought';
+    const modelIdForFeedback = message.routingInfo?.model_id || lastRoutingModelId || null;
+
+    const handleCopyReply = async () => {
+        try {
+            await navigator.clipboard.writeText(cleanContent);
+            setCopiedReply(true);
+            setTimeout(() => setCopiedReply(false), 1500);
+        } catch {
+            // Ignore clipboard failures.
+        }
+    };
+
+    const submitFeedback = async (helpful: boolean) => {
+        if (feedbackSent !== null) return;
+        setFeedbackSent(helpful ? 'up' : 'down');
+        if (tenantId && sessionKey && modelIdForFeedback) {
+            try {
+                await fetch('/api/router/v3/feedback', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-citadel-tenant': tenantId,
+                        'x-citadel-key': sessionKey,
+                    },
+                    body: JSON.stringify({
+                        model_id: modelIdForFeedback,
+                        task_type: message.routingInfo?.task_type ?? 'chat',
+                        helpful,
+                    }),
+                });
+            } catch {
+                // Non-blocking feedback telemetry.
+            }
+        }
+        if (!helpful && !isGenerating && precedingUserPrompt && onRetryWithAlternateModel) {
+            onRetryWithAlternateModel(precedingUserPrompt, modelIdForFeedback);
+        }
+    };
     const videoExtracted = isThought
         ? { cleanContent: rawContent, videoProjectIds: [] as string[] }
         : extractVideoCardsFromMessage(rawContent, isAssistant);
@@ -376,9 +425,75 @@ const MessageItem: React.FC<{
                         onSelectSuggestion={onSelectSuggestion}
                     />
                 )}
-                <span className="text-[9px] font-mono text-white/10 px-1 mt-0.5">
-                    {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                </span>
+                <div className="flex flex-wrap items-center gap-2 px-1 mt-0.5">
+                    <span className="text-[9px] font-mono text-white/15">
+                        {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                    </span>
+                    {isAssistant && message.type === 'text' && cleanContent.length > 0 && !hasMissionCard && (
+                        <>
+                            {message.routingInfo?.model_id && (
+                                <span
+                                    className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/10 text-white/40 max-w-[180px] truncate"
+                                    title={message.routingInfo.provider}
+                                >
+                                    {message.routingInfo.model_id.split('/').slice(-1)[0]}
+                                </span>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    void handleCopyReply();
+                                }}
+                                className="p-1 rounded text-white/25 hover:text-white/75 hover:bg-white/5 transition-colors"
+                                title={lang === 'en' ? 'Copy reply' : 'Copiar respuesta'}
+                                aria-label={lang === 'en' ? 'Copy reply' : 'Copiar respuesta'}
+                            >
+                                {copiedReply ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    void submitFeedback(true);
+                                }}
+                                disabled={feedbackSent !== null}
+                                className={cn(
+                                    'p-1 rounded transition-colors disabled:opacity-80',
+                                    feedbackSent === 'up'
+                                        ? 'text-emerald-400 bg-emerald-500/10'
+                                        : 'text-white/25 hover:text-emerald-300 hover:bg-white/5',
+                                )}
+                                title={lang === 'en' ? 'Good response (favors this model)' : 'Buena respuesta (favorece este modelo)'}
+                                aria-label={lang === 'en' ? 'Good response' : 'Buena respuesta'}
+                            >
+                                <ThumbsUp className="w-3 h-3" />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    void submitFeedback(false);
+                                }}
+                                disabled={feedbackSent !== null || isGenerating}
+                                className={cn(
+                                    'inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono transition-colors disabled:opacity-60',
+                                    feedbackSent === 'down'
+                                        ? 'text-amber-300 bg-amber-500/10'
+                                        : 'text-white/25 hover:text-amber-300 hover:bg-white/5',
+                                )}
+                                title={
+                                    lang === 'en'
+                                        ? 'Bad response — penalize model and retry with another'
+                                        : 'Mala respuesta — penalizar modelo y reintentar con otro'
+                                }
+                                aria-label={lang === 'en' ? 'Retry with another model' : 'Reintentar con otro modelo'}
+                            >
+                                <ThumbsDown className="w-3 h-3" />
+                                {precedingUserPrompt && !isGenerating && (
+                                    <span>{lang === 'en' ? 'Retry' : 'Otro modelo'}</span>
+                                )}
+                            </button>
+                        </>
+                    )}
+                </div>
             </div>
         </motion.div>
     );
@@ -442,6 +557,9 @@ interface MessageListProps {
     onToggleCleanOnOpen: () => void;
     onSelectSuggestion: (suggestion: string) => void;
     onOpenVideoStudio: (projectId: string) => void;
+    isGenerating?: boolean;
+    lastRoutingModelId?: string | null;
+    onRetryWithAlternateModel?: (prompt: string, failedModelId?: string | null) => void;
 }
 
 export const MessageList: React.FC<MessageListProps> = ({
@@ -464,6 +582,9 @@ export const MessageList: React.FC<MessageListProps> = ({
     onToggleCleanOnOpen,
     onSelectSuggestion,
     onOpenVideoStudio,
+    isGenerating,
+    lastRoutingModelId,
+    onRetryWithAlternateModel,
 }) => {
     const { t } = useTranslation();
     const [previewState, setPreviewState] = useState<{ code: string; language: 'html' | 'svg' } | null>(null);
@@ -554,6 +675,16 @@ export const MessageList: React.FC<MessageListProps> = ({
                                     typeof msg.id === 'string' && msg.id.length > 0
                                         ? msg.id
                                         : `recovered-${idx}-${msg.timestamp ?? idx}`;
+                                let precedingUserPrompt: string | null = null;
+                                if (msg.role === 'assistant') {
+                                    for (let j = idx - 1; j >= 0; j -= 1) {
+                                        const candidate = messages[j];
+                                        if (candidate?.role === 'user' && typeof candidate.content === 'string' && candidate.content.trim().length > 0) {
+                                            precedingUserPrompt = candidate.content;
+                                            break;
+                                        }
+                                    }
+                                }
                                 return (
                                     <MessageItem
                                         key={safeId}
@@ -564,6 +695,10 @@ export const MessageList: React.FC<MessageListProps> = ({
                                         avatarId={avatarId}
                                         customAvatarUrl={customAvatarUrl}
                                         skipInitialAnim={safeId.startsWith('hist-')}
+                                        precedingUserPrompt={precedingUserPrompt}
+                                        isGenerating={isGenerating}
+                                        lastRoutingModelId={lastRoutingModelId}
+                                        onRetryWithAlternateModel={onRetryWithAlternateModel}
                                         onSelectSuggestion={onSelectSuggestion}
                                         onOpenVideoStudio={(pid) => {
                                             onOpenVideoStudio(pid);

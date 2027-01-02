@@ -336,6 +336,85 @@ cmd_trace() {
     '
 }
 
+cmd_doctor() {
+    local json_mode="false"
+    if [[ "${1:-}" == "--json" ]]; then
+        json_mode="true"
+    fi
+
+    local cpu_cores=1
+    if command -v nproc >/dev/null 2>&1; then
+        cpu_cores=$(nproc)
+    elif command -v sysctl >/dev/null 2>&1; then
+        cpu_cores=$(sysctl -n hw.ncpu 2>/dev/null || echo 1)
+    fi
+
+    local ram_gb=0
+    if command -v free >/dev/null 2>&1; then
+        ram_gb=$(free -g | awk '/^Mem:/{print $2}' || echo 0)
+    elif command -v sysctl >/dev/null 2>&1; then
+        local mem_bytes
+        mem_bytes=$(sysctl -n hw.memsize 2>/dev/null || echo 0)
+        ram_gb=$(( mem_bytes / 1024 / 1024 / 1024 ))
+    fi
+
+    local gpu_info="none"
+    if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1; then
+        gpu_info=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -n 1 || echo "NVIDIA GPU")
+    elif [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]]; then
+        gpu_info="Apple Silicon (Metal)"
+    fi
+
+    local recommendation="CloudOnly (free-tier key pool)"
+    if [[ "$gpu_info" != "none" || "$ram_gb" -ge 16 ]]; then
+        recommendation="Hybrid or LocalOnly (local models + free-tier cloud failover)"
+    elif [[ "$ram_gb" -ge 8 ]]; then
+        recommendation="Hybrid (7B Q4 local + free-tier cloud failover)"
+    fi
+
+    local api_ok="false"
+    if curl -fsS --max-time 2 "http://127.0.0.1:${AEGIS_HTTP_PORT}/health" >/dev/null 2>&1; then
+        api_ok="true"
+    fi
+
+    local env_file="/etc/aegis/aegis.env"
+    [[ "$AEGIS_MODE" == "docker" && -f "$INSTALL_DIR/.env" ]] && env_file="$INSTALL_DIR/.env"
+    local env_ok="false"
+    [[ -f "$env_file" ]] && env_ok="true"
+
+    local bin_ver="missing"
+    if [[ -x "$BIN_PATH" ]]; then
+        bin_ver=$("$BIN_PATH" --version 2>/dev/null | head -n 1 || echo "unknown")
+    fi
+
+    local ollama_up="false" lmstudio_up="false" llamacpp_up="false"
+    curl -fsS --max-time 1 "http://127.0.0.1:11434/v1/models" >/dev/null 2>&1 && ollama_up="true"
+    curl -fsS --max-time 1 "http://127.0.0.1:1234/v1/models" >/dev/null 2>&1 && lmstudio_up="true"
+    curl -fsS --max-time 1 "http://127.0.0.1:8080/v1/models" >/dev/null 2>&1 && llamacpp_up="true"
+
+    if [[ "$json_mode" == "true" ]]; then
+        printf '{"mode":"%s","port":%s,"api_healthy":%s,"env_present":%s,"version":"%s","cpu_cores":%s,"ram_gb":%s,"gpu":"%s","recommended_mode":"%s","local_runtimes":{"ollama":%s,"lm_studio":%s,"llama_cpp_or_mlx":%s}}\n' \
+            "$AEGIS_MODE" "$AEGIS_HTTP_PORT" "$api_ok" "$env_ok" "$bin_ver" "$cpu_cores" "$ram_gb" "$gpu_info" "$recommendation" "$ollama_up" "$lmstudio_up" "$llamacpp_up"
+        return 0
+    fi
+
+    printf '%b--- Aegis OS Doctor ---%b\n' "$CYAN" "$NC"
+    if [[ "$api_ok" == "true" ]]; then
+        printf '  %b[OK]%b API health (http://127.0.0.1:%s/health)\n' "$GREEN" "$NC" "$AEGIS_HTTP_PORT"
+    else
+        printf '  %b[FAIL]%b API health unreachable on port %s\n' "$RED" "$NC" "$AEGIS_HTTP_PORT"
+    fi
+    if [[ "$env_ok" == "true" ]]; then
+        printf '  %b[OK]%b Config present (%s)\n' "$GREEN" "$NC" "$env_file"
+    else
+        printf '  %b[WARN]%b Config file not found (%s)\n' "$YELLOW" "$NC" "$env_file"
+    fi
+    printf '  %b[INFO]%b Binary: %s\n' "$CYAN" "$NC" "$bin_ver"
+    printf '  %b[INFO]%b Hardware: %s CPU cores | %s GB RAM | GPU: %s\n' "$CYAN" "$NC" "$cpu_cores" "$ram_gb" "$gpu_info"
+    printf '  %b[INFO]%b Local runtimes: Ollama=%s | LM Studio=%s | llama.cpp/MLX=%s\n' "$CYAN" "$NC" "$ollama_up" "$lmstudio_up" "$llamacpp_up"
+    printf '  %b[TIP]%b  Recommended profile: %s\n' "$GREEN" "$NC" "$recommendation"
+}
+
 cmd_diag() {
     printf '%s================================================================%s\n' "$CYAN" "$NC"
     printf '%s   AEGIS OS - SRE DIAGNOSTIC REPORT%s\n' "$CYAN" "$NC"
@@ -782,6 +861,7 @@ case "${1:-help}" in
     restart)   shift; cmd_stop "$@"; cmd_start "$@" ;;
     status)    shift; cmd_status "$@" ;;
     diag)      shift; cmd_diag "$@" ;;
+    doctor)    shift; cmd_doctor "$@" ;;
     logs)      shift; cmd_logs "$@" ;;
     trace)     shift; cmd_trace "$@" ;;
     update)      shift; cmd_update "$@" ;;
@@ -804,6 +884,7 @@ case "${1:-help}" in
             echo "  restart       Restart Aegis service"
             echo "  status        Check status and health"
             echo "  diag          Run deep diagnostic report"
+            echo "  doctor [--json] Hardware check, local runtime probe & profile recommendation"
             echo "  version       Show installed core version"
             echo "  logs [N]      Follow logs (default 100)"
             echo "  trace [OPTS]  Follow filtered model-routing events only (no JSON walls)"

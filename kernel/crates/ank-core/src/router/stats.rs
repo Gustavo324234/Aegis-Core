@@ -61,6 +61,8 @@ pub struct KeyInspectorEntry {
 pub struct RouterInspectorSnapshot {
     pub keys: Vec<KeyInspectorEntry>,
     pub cli_harnesses: Vec<crate::chal::drivers::cli_harness::CliHarnessStatus>,
+    pub can_manage_cli_harnesses: bool,
+    pub cli_installer_available: bool,
     pub stats: RouterStats,
 }
 
@@ -205,9 +207,18 @@ impl CognitiveRouter {
             is_free_tier: k.is_free_tier,
         }));
 
+        let mut cli_harnesses = crate::chal::drivers::cli_harness::detect_installed_harnesses();
+        if !is_master {
+            cli_harnesses.retain(|h| h.installed && h.enabled);
+        }
+        let cli_installer_available =
+            is_master && crate::chal::drivers::cli_harness::is_cli_installer_available();
+
         RouterInspectorSnapshot {
             keys,
-            cli_harnesses: crate::chal::drivers::cli_harness::detect_installed_harnesses(),
+            cli_harnesses,
+            can_manage_cli_harnesses: is_master,
+            cli_installer_available,
             stats: self.stats().await,
         }
     }

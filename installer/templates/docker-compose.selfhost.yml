@@ -9,15 +9,16 @@ services:
     environment:
       AEGIS_HOST: "0.0.0.0"
       AEGIS_PORT: "8000"
-      AEGIS_DATA_DIR: "/var/lib/aegis"
-      # Set a strong random master key before deploying in production:
+      AEGIS_DATA_DIR: "/data"
+      # Optional: if unset, ank-server auto-generates /data/keys/master_root.key
+      # inside the persistent volume. Set explicitly for external secret management:
       # AEGIS_ROOT_KEY: "${AEGIS_ROOT_KEY}"
       # Optional shared free-tier provider keys (Router v3 rotates automatically):
       # GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
       # GROQ_API_KEY: "${GROQ_API_KEY:-}"
       # OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
     volumes:
-      - aegis_data:/var/lib/aegis
+      - aegis_data:/data
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
       interval: 30s

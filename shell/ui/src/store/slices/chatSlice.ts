@@ -377,7 +377,17 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
                         (typeof pid === 'string' && pid.trim()) ||
                         get().activePid ||
                         'kernel-direct';
-                    if (payload.routing_info) get().setLastRoutingInfo(payload.routing_info as RoutingInfo);
+                    if (payload.routing_info) {
+                        const info = payload.routing_info as RoutingInfo;
+                        get().setLastRoutingInfo(info);
+                        set((state) => ({
+                            messages: state.messages.map((m) =>
+                                m.id === resolvedPid && m.role === 'assistant'
+                                    ? { ...m, routingInfo: info }
+                                    : m,
+                            ),
+                        }));
+                    }
                     if (payload.thought) { get().appendToken(resolvedPid, String(payload.thought), 'thought'); set({ status: 'thinking' }); }
                     else if (payload.output) {
                         if (get().pendingRetryPrompt || get().lastSubmittedPrompt) {
@@ -1101,6 +1111,7 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
                     ...lastMessage,
                     id: lastId,
                     content: (lastMessage.content ?? '') + safeText,
+                    routingInfo: lastMessage.routingInfo ?? state.lastRoutingInfo ?? undefined,
                 };
                 return { messages: updatedMessages };
             }
@@ -1111,7 +1122,14 @@ export const createChatSlice = (set: StoreSet, get: StoreGet): ChatSlice => ({
             return {
                 messages: [
                     ...state.messages,
-                    { id: nextId, role: 'assistant', content: safeText, type, timestamp: Date.now() },
+                    {
+                        id: nextId,
+                        role: 'assistant',
+                        content: safeText,
+                        type,
+                        timestamp: Date.now(),
+                        routingInfo: type === 'text' ? (state.lastRoutingInfo ?? undefined) : undefined,
+                    },
                 ],
             };
         });

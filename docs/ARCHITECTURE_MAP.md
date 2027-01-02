@@ -70,7 +70,7 @@
 - `scheduler/` & `chronos/` — PCB scheduling, persistence, anticipatory daemon, and `chronos/night_shift.rs` (24/7 idle/overnight mission scheduler & Morning Briefings)
 
 ### `ank-http/src/routes/` & `ank-server/`
-- `router_api.rs` — `/api/router/{keys/*,models,sync,status,stats,v3/inspector,inference-mode,modules/*}`
+- `router_api.rs` — `/api/router/{keys/*,models,sync,status,stats,v3/inspector,v3/feedback,inference-mode,modules/*}` (includes user thumbs-up/down feedback → `ModelUsageTracker::record_user_feedback` and `aegis doctor [--json]`)
 - `mcp_api.rs` — Auth/owner-gated MCP server registration & tool routes (`SEC-01`)
 - `music_api.rs` — Spotify search/related (`limit=10`)
 - `system_config_api.rs` — TLS key handling (`chmod 600`, `SEC-04`)

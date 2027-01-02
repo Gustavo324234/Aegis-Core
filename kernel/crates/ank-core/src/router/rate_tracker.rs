@@ -50,6 +50,9 @@ pub struct ModelUsageTracker {
     failover_rotations: AtomicU64,
     free_turns_completed: AtomicU64,
     paid_turns_completed: AtomicU64,
+    /// Explicit user feedback counters (`👍` / `👎`) for trace-driven routing.
+    user_thumbs_up: AtomicU64,
+    user_thumbs_down: AtomicU64,
 }
 
 /// Observable resilience metrics exposed via `/api/router/stats` and the
@@ -62,6 +65,10 @@ pub struct ResilienceMetrics {
     pub free_turns_completed: u64,
     pub paid_turns_completed: u64,
     pub free_share_pct: Option<f64>,
+    #[serde(default)]
+    pub user_thumbs_up: u64,
+    #[serde(default)]
+    pub user_thumbs_down: u64,
 }
 
 /// EWMA (α = 0.3) over a sample window, oldest → newest. None when empty.
@@ -129,6 +136,8 @@ impl ModelUsageTracker {
             failover_rotations: AtomicU64::new(0),
             free_turns_completed: AtomicU64::new(0),
             paid_turns_completed: AtomicU64::new(0),
+            user_thumbs_up: AtomicU64::new(0),
+            user_thumbs_down: AtomicU64::new(0),
         }
     }
 
@@ -155,6 +164,19 @@ impl ModelUsageTracker {
         }
     }
 
+    /// Record explicit user feedback (`👍` / `👎`) for a `(model, task)` pair.
+    /// Thumbs-down penalizes only that model in the 5-minute scoring window and
+    /// task outcomes without tripping the provider-wide circuit breaker.
+    pub async fn record_user_feedback(&self, model_id: &str, task: TaskType, helpful: bool) {
+        if helpful {
+            self.user_thumbs_up.fetch_add(1, Ordering::Relaxed);
+            self.record_success_for_task(model_id, task).await;
+        } else {
+            self.user_thumbs_down.fetch_add(1, Ordering::Relaxed);
+            self.record_model_failure_for_task(model_id, task).await;
+        }
+    }
+
     /// Return snapshot of observable resilience metrics.
     pub fn resilience_metrics(&self) -> ResilienceMetrics {
         let free = self.free_turns_completed.load(Ordering::Relaxed);
@@ -172,6 +194,8 @@ impl ModelUsageTracker {
             free_turns_completed: free,
             paid_turns_completed: paid,
             free_share_pct,
+            user_thumbs_up: self.user_thumbs_up.load(Ordering::Relaxed),
+            user_thumbs_down: self.user_thumbs_down.load(Ordering::Relaxed),
         }
     }
 
@@ -974,5 +998,29 @@ mod tests {
         assert_eq!(m.free_turns_completed, 3);
         assert_eq!(m.paid_turns_completed, 1);
         assert_eq!(m.free_share_pct, Some(75.0));
+    }
+
+    #[tokio::test]
+    async fn user_feedback_updates_outcomes_error_window_and_metrics() {
+        let t = ModelUsageTracker::new();
+        t.record_user_feedback("groq/llama-test", TaskType::Code, true)
+            .await;
+        t.record_user_feedback("groq/llama-test", TaskType::Code, false)
+            .await;
+
+        let m = t.resilience_metrics();
+        assert_eq!(m.user_thumbs_up, 1);
+        assert_eq!(m.user_thumbs_down, 1);
+        let o = t
+            .outcomes_for("groq/llama-test")
+            .await
+            .expect("outcomes recorded");
+        assert_eq!(o.successes, 1);
+        assert_eq!(o.failures, 1);
+        assert_eq!(t.recent_errors("groq/llama-test").await, 1);
+        assert!(
+            !t.is_provider_circuit_open("groq").await,
+            "thumbs-down must not open provider-wide circuit"
+        );
     }
 }

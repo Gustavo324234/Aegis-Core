@@ -8,7 +8,7 @@
 >
 > One Rust binary. Multi-user, encrypted per user. Bring your free keys (Gemini, Groq, Cerebras, OpenRouter, GitHub Models… 14+ providers) — Aegis rotates accounts and providers before you hit the 429 wall.
 
-[🇪🇸 Leer en Español](README.es.md) · [🗺️ Architecture Map](docs/ARCHITECTURE_MAP.md) · [⚡ Router v3 Spec](docs/architecture/router_v3.md) · [🗺️ Roadmap](ROADMAP.md) · [🤝 Contribute](CONTRIBUTING.md)
+[🇪🇸 Leer en Español](README.es.md) · [🗺️ Architecture Map](docs/ARCHITECTURE_MAP.md) · [⚡ Router v3 Spec](docs/architecture/router_v3.md) · [📊 Benchmarks](docs/BENCHMARK.md) · [🤝 Contribute](CONTRIBUTING.md)
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Build & Test](https://github.com/Gustavo324234/Aegis-Core/actions/workflows/publish-native.yml/badge.svg)](https://github.com/Gustavo324234/Aegis-Core/actions)
@@ -28,7 +28,23 @@ If you run a personal or small-team AI assistant on free or low-cost API tiers, 
 1. **Resilient Router v3 across free tiers:** Pool multiple accounts and 14+ OpenAI-compatible providers (Gemini, Groq, Cerebras, SambaNova, GitHub Models, Mistral, DeepSeek, OpenRouter, Anthropic, OpenAI, xAI, Ollama, and Ollama Cloud) plus optional local CLI harnesses. Errors isolate to the failing key, proactive `x-ratelimit-*` headers cool down near-exhausted keys before a `429`, and failed turns rotate cleanly mid-loop.
 2. **One binary, multi-user, encrypted per user:** Install `ank-server` on your VPS or home server and give accounts to your family or small team. Each user gets an isolated, SQLCipher-encrypted database enclave with no Python or Node runtime required for the core server.
 3. **Persistent memory and non-blocking agents:** Keep one continuous conversation while background workers handle longer tasks (files, commands, web searches) and report back without freezing your chat.
-4. **Channels where you already are:** Embedded React Web UI (including a live Router v3 Inspector), plus beta integrations for Telegram, WhatsApp, MCP, and Google Calendar.
+4. **Drop-in OpenAI-compatible `/v1` gateway:** Create scoped, inference-only virtual keys (`sk-aegis-...`) in **Settings → Engine → Router v3 Inspector** and point your IDE, CLI, or scripts at `http://localhost:8000/v1` to reuse the same anti-`429` pool (no tools, workspace, or memory access exposed).
+5. **Channels where you already are:** Embedded React Web UI (including a live Router v3 Inspector), plus beta integrations for Telegram, WhatsApp, MCP, and Google Calendar.
+
+---
+
+## Use Aegis as an OpenAI-Compatible Gateway (`/v1`)
+
+Already have editors, scripts, or tools that speak the OpenAI API? Point them at Aegis with a stateless virtual key (`sk-aegis-...`) generated in **Settings → Engine → Router v3 Inspector**:
+
+```bash
+curl http://localhost:8000/v1/chat/completions \
+  -H "Authorization: Bearer sk-aegis-your-virtual-key" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"auto","messages":[{"role":"user","content":"Hello!"}]}'
+```
+
+Virtual keys are strictly **inference-only** (`scope: inference`): they reuse Router v3 failover and `x-ratelimit-*` cooldowns without exposing shell commands, files, or tenant memory. See reproducible resilience and isolation numbers in [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
 ---
 
@@ -38,7 +54,15 @@ Pre-built native binaries are published for Linux (`x86_64`, `arm64`), macOS (`a
 
 > **Security note:** Inspect install scripts before piping them into a shell if you prefer, and terminate HTTPS in front of Aegis (reverse proxy/tunnel or `AEGIS_TLS_CERT`) for any deployment outside localhost. See [SECURITY.md](SECURITY.md).
 
-### Linux / macOS
+### Linux & macOS (Local user install — no `sudo`)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Gustavo324234/Aegis-Core/main/installer/install.sh | bash
+```
+
+Installs into `~/.local/bin` and `~/.local/share/aegis` with SHA-256 verification. Works on Linux (`x86_64`, `arm64`) and macOS (Apple Silicon `arm64` & Intel `x86_64`).
+
+### Linux Server / VPS (`systemd` daemon)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Gustavo324234/Aegis-Core/main/installer/install.sh | sudo bash
@@ -50,12 +74,14 @@ curl -fsSL https://raw.githubusercontent.com/Gustavo324234/Aegis-Core/main/insta
 irm https://raw.githubusercontent.com/Gustavo324234/Aegis-Core/main/installer/install.ps1 | iex
 ```
 
-### Docker Compose
+### Docker Compose (zero-config)
 
 ```bash
 curl -fsSL -o docker-compose.yml https://raw.githubusercontent.com/Gustavo324234/Aegis-Core/main/installer/docker-compose.yml
 docker compose up -d
 ```
+
+No `.env` required: on first boot `ank-server` auto-generates and persists a master root key inside the `aegis_data` volume (you can still pass `AEGIS_ROOT_KEY` explicitly for external secret management).
 
 After startup, open the setup URL printed by the installer (default `http://localhost:8000`), add at least one free API key (e.g. Gemini or OpenRouter) in **Settings → Engine**, and start chatting.
 
@@ -151,8 +177,8 @@ See [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md) for the full command referenc
 
 After 9 months of building Aegis alone, I'm opening it up to collaborators who care about resilient self-hosted AI, Rust systems engineering, or clean local-first UX.
 
-- Pick up a starter task in [GitHub Issues (`good first issue`)](https://github.com/Gustavo324234/Aegis-Core/issues?q=is%3Aopen+label%3A%22good+first+issue%22)
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) for the 5-minute setup guide
+- Pick up a starter task in [GitHub Issues (`good first issue`)](https://github.com/Gustavo324234/Aegis-Core/issues?q=is%3Aopen+label%3A%22good+first+issue%22) or browse the curated catalog in [docs/GOOD_FIRST_ISSUES.md](docs/GOOD_FIRST_ISSUES.md)
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) for the 5-minute setup guide (no CLA — inbound = outbound `AGPL-3.0-only`)
 - Check [docs/DOGFOODING.md](docs/DOGFOODING.md) for honest operational notes
 - Help by reporting bugs, testing free-tier provider quirks, improving docs, or starring the repo
 

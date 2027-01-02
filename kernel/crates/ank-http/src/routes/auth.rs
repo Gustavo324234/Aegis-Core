@@ -882,6 +882,10 @@ fn provider_endpoint_and_default_model(canonical: &str) -> (&'static str, &'stat
             "https://api.openai.com/v1/chat/completions",
             "openai/gpt-4o-mini",
         ),
+        "lm_studio" => ("http://localhost:1234/v1/chat/completions", "local-model"),
+        "llama_cpp" => ("http://localhost:8080/v1/chat/completions", "local-model"),
+        "vllm" => ("http://localhost:8001/v1/chat/completions", "local-model"),
+        "mlx" => ("http://localhost:8080/v1/chat/completions", "local-model"),
         _ => (
             "https://openrouter.ai/api/v1/chat/completions",
             "openrouter/free",
@@ -935,7 +939,11 @@ pub async fn quick_personal_setup(
         .map(|k| !k.trim().is_empty())
         .unwrap_or(false);
 
-    if has_key || canonical_provider == "ollama" {
+    let is_local_keyless = matches!(
+        canonical_provider.as_str(),
+        "ollama" | "lm_studio" | "llama_cpp" | "vllm" | "mlx"
+    );
+    if has_key || is_local_keyless {
         let (api_url_s, default_model_s) = provider_endpoint_and_default_model(&canonical_provider);
         let api_url = api_url_s.to_string();
         let default_model = default_model_s.to_string();
@@ -949,7 +957,7 @@ pub async fn quick_personal_setup(
             .api_key
             .map(|k| k.trim().to_string())
             .filter(|k| !k.is_empty())
-            .unwrap_or_else(|| "ollama".to_string());
+            .unwrap_or_else(|| canonical_provider.clone());
 
         let bare_hal_model = ank_core::router::bare_model_id(&model, &canonical_provider);
 
@@ -1297,6 +1305,10 @@ mod tests {
             ("nvidia", "integrate.api.nvidia.com"),
             ("fireworks", "api.fireworks.ai"),
             ("together", "api.together.xyz"),
+            ("lm_studio", "localhost:1234"),
+            ("llama_cpp", "localhost:8080"),
+            ("vllm", "localhost:8001"),
+            ("mlx", "localhost:8080"),
         ];
         for (provider, expected_host) in cases {
             let (url, model) = provider_endpoint_and_default_model(provider);
