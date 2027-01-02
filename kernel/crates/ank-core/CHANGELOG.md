@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.105](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.104...ank-core-v0.1.105) (2027-01-02)
+
+
+### Bug Fixes
+
+* **beta:** resolve VPS updater, Orion-only tunnel, OAuth redirect, key UI/dedup, masking, and router errors ([#484](https://github.com/Gustavo324234/Aegis-Core/issues/484)) ([669dc27](https://github.com/Gustavo324234/Aegis-Core/commit/669dc277d80f0fa2eccbda7cd63274e363b745e7))
+
 ## [0.1.104](https://github.com/Gustavo324234/Aegis-Core/compare/ank-core-v0.1.103...ank-core-v0.1.104) (2027-01-01)
 
 
