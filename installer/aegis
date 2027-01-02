@@ -371,11 +371,13 @@ cmd_update() {
     # último build de main.
     local CHANNEL="stable"
     local TAG="latest"
+    local FORCE_UPDATE="false"
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --beta|--nightly) CHANNEL="nightly"; TAG="nightly"; shift ;;
             --stable)         CHANNEL="stable";  TAG="latest";  shift ;;
+            --force)          FORCE_UPDATE="true"; shift ;;
             *) shift ;;
         esac
     done
@@ -495,6 +497,17 @@ cmd_update() {
 
     printf 'Última disponible: %b%s%b (%s)\n\n' "$GREEN" "${remote_tag:-unknown}" "$NC" "${remote_date:-unknown}"
 
+    local STAMP_FILE="/var/lib/aegis/.installed_release"
+    local REMOTE_STAMP="${TAG}|${remote_date:-unknown}"
+    if [[ "$FORCE_UPDATE" != "true" && -f "$STAMP_FILE" ]]; then
+        local CURRENT_STAMP
+        CURRENT_STAMP=$(cat "$STAMP_FILE" 2>/dev/null || true)
+        if [[ "$CURRENT_STAMP" == "$REMOTE_STAMP" ]]; then
+            printf '%bAegis ya está actualizado (%s).%b\n' "$GREEN" "${TAG}" "$NC"
+            exit 0
+        fi
+    fi
+
     printf "  → Deteniendo servicio...\n"
     sudo systemctl stop "$SERVICE_NAME" 2>/dev/null || true
 
@@ -506,6 +519,24 @@ cmd_update() {
         printf '%bSugerencia: probá el canal nightly con '"'"'sudo aegis update --nightly'"'"'.%b\n' "$YELLOW" "$NC"
         sudo systemctl start "$SERVICE_NAME"
         exit 1
+    fi
+
+    local checksum_tmp="/tmp/ank-sha256.txt"
+    if curl -sL --fail "${RELEASE_URL}/SHA256SUMS.txt" -o "$checksum_tmp" 2>/dev/null \
+        || curl -sL --fail "${RELEASE_URL}/checksums.txt" -o "$checksum_tmp" 2>/dev/null; then
+        local expected_sha actual_sha
+        expected_sha=$(grep -E "ank-server-linux-${ARCH}\.tar\.gz$" "$checksum_tmp" | awk '{print $1}' | head -n 1 || true)
+        if [[ -n "$expected_sha" ]] && command -v sha256sum &>/dev/null; then
+            actual_sha=$(sha256sum /tmp/ank-update.tar.gz | awk '{print $1}')
+            if [[ "$expected_sha" != "$actual_sha" ]]; then
+                printf '%bError: SHA-256 inválido para ank-server-linux-%s.tar.gz (esperado %s, recibido %s).%b\n' "$RED" "$ARCH" "$expected_sha" "$actual_sha" "$NC"
+                rm -f "$checksum_tmp" /tmp/ank-update.tar.gz
+                sudo systemctl start "$SERVICE_NAME" 2>/dev/null || true
+                exit 1
+            fi
+            printf '%b  → SHA-256 verificado.%b\n' "$GREEN" "$NC"
+        fi
+        rm -f "$checksum_tmp"
     fi
 
     tar -xzf /tmp/ank-update.tar.gz -C /tmp/
@@ -526,6 +557,9 @@ cmd_update() {
         exit 1
     fi
 
+    if [[ -f "$BIN_PATH" ]]; then
+        sudo cp "$BIN_PATH" "${BIN_PATH}.bak"
+    fi
     sudo mv "/tmp/ank-server-linux-${ARCH}" "$BIN_PATH"
     sudo chmod +x "$BIN_PATH"
     rm -f /tmp/ank-update.tar.gz
@@ -614,36 +648,92 @@ cmd_update() {
         fi
     fi
 
-    # CORE-147: Ensure cloudflared is installed
-    if ! command -v cloudflared &>/dev/null; then
-        printf "  → Instalando cloudflared...\n"
-        local arch_str="amd64"
-        [[ "$(uname -m)" == "aarch64" ]] && arch_str="arm64"
-        local url="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${arch_str}"
-        if sudo curl -L --fail --silent "$url" -o /usr/bin/cloudflared && sudo chmod 755 /usr/bin/cloudflared; then
-            printf '%b  → cloudflared instalado en /usr/bin%b\n' "$GREEN" "$NC"
-        elif sudo curl -L --fail --silent "$url" -o /usr/local/bin/cloudflared && sudo chmod 755 /usr/local/bin/cloudflared; then
-            printf '%b  → cloudflared instalado en /usr/local/bin%b\n' "$GREEN" "$NC"
-        else
-            printf '%b  → cloudflared no disponible — acceso solo LAN%b\n' "$YELLOW" "$NC"
-        fi
-    fi
-
     printf "  → Iniciando servicio...\n"
     sudo systemctl start "$SERVICE_NAME"
 
-    # CORE-459: `systemctl start` returns success for a Type=simple unit that
-    # immediately exits. Re-check the binary so a glibc/link error is never
-    # reported as a completed update.
-    if ! "$BIN_PATH" --version >/dev/null 2>&1; then
-        printf '%bError: la nueva versión no puede ejecutarse en este host.%b\n' "$RED" "$NC"
+    local healthy="false"
+    for _ in $(seq 1 15); do
+        if curl -fsS --max-time 2 "http://127.0.0.1:${AEGIS_HTTP_PORT}/health" >/dev/null 2>&1; then
+            healthy="true"
+            break
+        fi
+        sleep 1
+    done
+
+    if [[ "$healthy" != "true" ]] || ! "$BIN_PATH" --version >/dev/null 2>&1; then
+        printf '%bError: la nueva versión no superó el healthcheck.%b\n' "$RED" "$NC"
+        if [[ -f "${BIN_PATH}.bak" ]]; then
+            printf '%b  → Rollback automático restaurando %s.bak...%b\n' "$YELLOW" "$BIN_PATH" "$NC"
+            sudo systemctl stop "$SERVICE_NAME" 2>/dev/null || true
+            sudo mv "${BIN_PATH}.bak" "$BIN_PATH"
+            sudo chmod +x "$BIN_PATH"
+            sudo systemctl start "$SERVICE_NAME" 2>/dev/null || true
+        fi
         sudo journalctl -u "$SERVICE_NAME" -n 20 --no-pager 2>/dev/null || true
         exit 1
     fi
 
+    sudo mkdir -p /var/lib/aegis
+    printf '%s\n' "$REMOTE_STAMP" | sudo tee "$STAMP_FILE" > /dev/null
+
     printf '\n%b%s%b\n' "$GREEN" "Actualización completada." "$NC"
     printf "Nueva versión: "
     cmd_version
+}
+
+cmd_auto_update() {
+    local sub="${1:-status}"
+    shift || true
+    local channel_flag=""
+    if [[ "${1:-}" == "--nightly" ]]; then
+        channel_flag=" --nightly"
+    fi
+
+    local svc_file="/etc/systemd/system/aegis-update.service"
+    local timer_file="/etc/systemd/system/aegis-update.timer"
+
+    case "$sub" in
+        on)
+            sudo tee "$svc_file" > /dev/null <<EOF
+[Unit]
+Description=Aegis OS automatic update
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/aegis update${channel_flag}
+EOF
+            sudo tee "$timer_file" > /dev/null <<EOF
+[Unit]
+Description=Daily Aegis OS update check
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=1800
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+            sudo systemctl daemon-reload
+            sudo systemctl enable --now aegis-update.timer
+            printf '%bAuto-update activado (diario 04:00 AM + rollback automático).%b\n' "$GREEN" "$NC"
+            ;;
+        off)
+            sudo systemctl disable --now aegis-update.timer 2>/dev/null || true
+            sudo rm -f "$svc_file" "$timer_file"
+            sudo systemctl daemon-reload
+            printf '%bAuto-update desactivado.%b\n' "$YELLOW" "$NC"
+            ;;
+        status|*)
+            if [[ -f "$timer_file" ]]; then
+                systemctl status aegis-update.timer --no-pager || true
+            else
+                echo "Auto-update: desactivado (usá: sudo aegis auto-update on [--nightly])"
+            fi
+            ;;
+    esac
 }
 
 cmd_token() {
@@ -694,7 +784,8 @@ case "${1:-help}" in
     diag)      shift; cmd_diag "$@" ;;
     logs)      shift; cmd_logs "$@" ;;
     trace)     shift; cmd_trace "$@" ;;
-    update)    shift; cmd_update "$@" ;;
+    update)      shift; cmd_update "$@" ;;
+    auto-update) shift; cmd_auto_update "$@" ;;
     tunnel)    shift; cmd_tunnel "$@" ;;
     version)   shift; cmd_version "$@" ;;
     token)     shift; cmd_token "$@" ;;
@@ -718,8 +809,10 @@ case "${1:-help}" in
             echo "  trace [OPTS]  Follow filtered model-routing events only (no JSON walls)"
             echo "                  -n N | --pid proc_xxx | --since \"5m ago\" | --no-follow"
             echo "  tunnel           Manually start Cloudflare Tunnel"
-            echo "  update           Update to latest stable release (installs cloudflared if missing)"
+            echo "  update           Update to latest stable release (SHA-256 + rollback)"
             echo "  update --nightly Update to latest nightly build from main"
+            echo "  update --force   Reinstall even if release stamp matches"
+            echo "  auto-update      Manage daily auto-update timer (on [--nightly]|off|status)"
             echo "  token            Get setup URL"
             echo "  uninstall        Remove Aegis from system"
 

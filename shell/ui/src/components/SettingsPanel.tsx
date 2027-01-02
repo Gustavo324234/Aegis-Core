@@ -1,7 +1,8 @@
-import React, { useState, useCallback, Suspense, lazy } from 'react';
+import React, { useState, useCallback, useEffect, Suspense, lazy } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Settings, X, Cpu, Globe, Sparkles, Terminal, QrCode } from 'lucide-react';
 import { useTranslation } from '../i18n';
+import { useAegisStore } from '../store/useAegisStore';
 import { AssistantProfileTab } from './settings/AssistantProfileTab';
 import { MotorAiTab } from './settings/MotorAiTab';
 import { AccountTab } from './settings/AccountTab';
@@ -29,13 +30,35 @@ const TABS = (t: (key: string) => string): { id: TabId; label: string; icon: Rea
 
 const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, tenantId, sessionKey }) => {
     const { t } = useTranslation();
+    const isOwner = useAegisStore((s) => s.isOwner);
     const [activeTab, setActiveTab] = useState<TabId>('perfil');
     const [openConnect, setOpenConnect] = useState(false);
     const [showQR, setShowQR] = useState(false);
+    const [availableUpdateTag, setAvailableUpdateTag] = useState<string | null>(null);
     const openOrionPanel = useCallback(() => {
         setOpenConnect(true);
         setActiveTab('motor');
     }, []);
+    useEffect(() => {
+        if (!isOwner || !tenantId || !sessionKey) return;
+        let active = true;
+        fetch('/api/system/update-status', {
+            headers: {
+                'x-citadel-tenant': tenantId,
+                'x-citadel-key': sessionKey,
+            },
+        })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d: { update_available?: boolean; latest_tag?: string | null } | null) => {
+                if (active && d?.update_available && d.latest_tag) {
+                    setAvailableUpdateTag(d.latest_tag);
+                }
+            })
+            .catch(() => {});
+        return () => {
+            active = false;
+        };
+    }, [isOwner, tenantId, sessionKey]);
     const tabs = TABS(t);
 
     return (
@@ -57,6 +80,14 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, tenantId, sessio
                         <h3 className="text-sm font-mono font-bold tracking-widest text-aegis-cyan uppercase">
                             {t('settings_panel')}
                         </h3>
+                        {isOwner && availableUpdateTag && (
+                            <span
+                                className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-[10px] font-mono text-amber-200"
+                                title="Run: sudo aegis update"
+                            >
+                                {availableUpdateTag} disponible · sudo aegis update
+                            </span>
+                        )}
                     </div>
                     <div className="flex items-center gap-2">
                         <button
