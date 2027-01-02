@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.48.0](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.47.1...shell-ui-v1.48.0) (2027-01-02)
+
+
+### Features
+
+* **update,connect:** safe auto-update with SHA-256/rollback, owner update badge & Orion disconnect fix ([#486](https://github.com/Gustavo324234/Aegis-Core/issues/486)) ([ef81b70](https://github.com/Gustavo324234/Aegis-Core/commit/ef81b70c69b7c1f9404909a7df0246b278f530c0))
+
 ## [1.47.1](https://github.com/Gustavo324234/Aegis-Core/compare/shell-ui-v1.47.0...shell-ui-v1.47.1) (2027-01-02)
 
 
