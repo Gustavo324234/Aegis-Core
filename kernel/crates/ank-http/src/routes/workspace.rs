@@ -98,6 +98,10 @@ async fn set_config(
                 public_url: Option<String>,
             }
             let config_path = data_dir.join("aegis_connect.json");
+            if token.trim().is_empty() {
+                let _ = std::fs::remove_file(&config_path);
+                return;
+            }
 
             let mut relay_url = None;
             let mut node_id = None;

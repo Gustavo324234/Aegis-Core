@@ -1,4 +1,8 @@
-use crate::{citadel::CitadelError, error::AegisHttpError, state::AppState};
+use crate::{
+    citadel::{CitadelAuthenticated, CitadelError},
+    error::AegisHttpError,
+    state::AppState,
+};
 use ank_core::SchedulerEvent;
 use axum::{
     extract::{ConnectInfo, FromRequestParts, State},
@@ -74,6 +78,7 @@ pub fn system_router() -> Router<AppState> {
     Router::new()
         .route("/state", get(get_public_system_state))
         .route("/sync_version", get(get_sync_version))
+        .route("/update-status", get(get_update_status))
         .route("/connection-info", get(get_connection_info))
         .route("/apk", get(get_local_apk))
         .route("/apk/status", get(get_local_apk_status))
@@ -305,6 +310,104 @@ pub async fn get_public_system_state(
 )]
 pub async fn get_sync_version() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }))
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct UpdateStatusResponse {
+    pub current_version: String,
+    pub latest_tag: Option<String>,
+    pub update_available: bool,
+    pub checked_at: String,
+}
+
+static UPDATE_STATUS_CACHE: std::sync::LazyLock<
+    tokio::sync::RwLock<Option<(std::time::Instant, UpdateStatusResponse)>>,
+> = std::sync::LazyLock::new(|| tokio::sync::RwLock::new(None));
+
+fn parse_semver_triplet(raw: &str) -> Option<(u64, u64, u64)> {
+    let cleaned = raw.trim().trim_start_matches('v').split('-').next()?;
+    let mut parts = cleaned.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+pub(crate) fn is_newer_release_tag(current: &str, candidate_tag: &str) -> bool {
+    match (
+        parse_semver_triplet(current),
+        parse_semver_triplet(candidate_tag),
+    ) {
+        (Some(cur), Some(cand)) => cand > cur,
+        _ => false,
+    }
+}
+
+async fn get_update_status(
+    auth: CitadelAuthenticated,
+) -> Result<Json<UpdateStatusResponse>, AegisHttpError> {
+    if !auth.is_master {
+        return Err(AegisHttpError::Forbidden(
+            "Only the server owner can check update status.".into(),
+        ));
+    }
+
+    const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+    {
+        let cached = UPDATE_STATUS_CACHE.read().await;
+        if let Some((stamped_at, ref payload)) = *cached {
+            if stamped_at.elapsed() < CACHE_TTL {
+                return Ok(Json(payload.clone()));
+            }
+        }
+    }
+
+    let current_version = env!("CARGO_PKG_VERSION").to_string();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(6))
+        .user_agent("aegis-os-update-check")
+        .build()
+        .map_err(|e| AegisHttpError::Internal(anyhow::anyhow!(e)))?;
+
+    let latest_tag = match client
+        .get("https://api.github.com/repos/Gustavo324234/Aegis-Core/releases?per_page=100")
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => resp
+            .json::<Vec<serde_json::Value>>()
+            .await
+            .ok()
+            .and_then(|list| {
+                list.into_iter().find_map(|rel| {
+                    let is_pre = rel
+                        .get("prerelease")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let tag = rel.get("tag_name").and_then(|v| v.as_str())?;
+                    if !is_pre && tag.starts_with('v') {
+                        Some(tag.to_string())
+                    } else {
+                        None
+                    }
+                })
+            }),
+        _ => None,
+    };
+
+    let update_available = latest_tag
+        .as_deref()
+        .is_some_and(|tag| is_newer_release_tag(&current_version, tag));
+    let payload = UpdateStatusResponse {
+        current_version,
+        latest_tag,
+        update_available,
+        checked_at: chrono::Utc::now().to_rfc3339(),
+    };
+
+    let mut cache = UPDATE_STATUS_CACHE.write().await;
+    *cache = Some((std::time::Instant::now(), payload.clone()));
+    Ok(Json(payload))
 }
 
 #[utoipa::path(
@@ -1449,5 +1552,14 @@ mod tests {
         assert!(body.contains("Client Errors (1)"));
         assert!(body.contains("Server Logs Tail (2 lines, sanitized)"));
         assert!(!body.contains("private_tenant_should_not_leak"));
+    }
+
+    #[test]
+    fn is_newer_release_tag_compares_semver_triplets() {
+        assert!(super::is_newer_release_tag("0.1.122", "v0.4.0"));
+        assert!(super::is_newer_release_tag("v0.4.0", "v0.4.1"));
+        assert!(!super::is_newer_release_tag("0.4.0", "v0.4.0"));
+        assert!(!super::is_newer_release_tag("0.4.1", "v0.4.0"));
+        assert!(!super::is_newer_release_tag("0.4.0", "shell-ui-v1.47.0"));
     }
 }

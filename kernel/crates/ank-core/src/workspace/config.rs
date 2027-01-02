@@ -243,7 +243,10 @@ impl WorkspaceConfig {
                     None
                 }
             });
-        let orion_id_token = db.workspace_config_get("orion_id_token")?;
+        let orion_id_token = db
+            .workspace_config_get("orion_id_token")?
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
 
         let terminal_allowlist = db
             .workspace_config_get("terminal_allowlist")?
@@ -327,7 +330,11 @@ impl From<WorkspaceSettings> for WorkspaceSettingsDto {
                 MergeMode::Manual => "manual".to_string(),
             },
             pr_auto_fix_ci: s.pr_auto_fix_ci,
-            orion_id_token_status: if s.orion_id_token.is_some() {
+            orion_id_token_status: if s
+                .orion_id_token
+                .as_deref()
+                .is_some_and(|v| !v.trim().is_empty())
+            {
                 Some("configured")
             } else {
                 None
@@ -406,5 +413,20 @@ mod tests {
             parse_git_credential_password("protocol=https\nhost=github.com\n"),
             None
         );
+    }
+
+    #[test]
+    fn empty_orion_id_token_reports_not_configured() {
+        let dto = WorkspaceSettingsDto::from(WorkspaceSettings {
+            orion_id_token: Some("   ".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(dto.orion_id_token_status, None);
+
+        let dto_active = WorkspaceSettingsDto::from(WorkspaceSettings {
+            orion_id_token: Some("orion_id_tok_live_aegis_demo_1234".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(dto_active.orion_id_token_status, Some("configured"));
     }
 }
