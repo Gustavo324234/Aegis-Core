@@ -723,6 +723,7 @@ impl CognitiveHAL {
                                         "password_must_change": true,
                                         "port": port,
                                         "permissions": (!permissions.is_empty()).then_some(permissions),
+                                        "note": "Share temporary_password with the user so they can sign in and set their own password, or generate a 1-click invite link in Admin Dashboard.",
                                     })
                                     .to_string()
                                 }

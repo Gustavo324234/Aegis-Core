@@ -483,6 +483,7 @@ impl CognitiveHAL {
             )
         };
 
+        let mut last_router_error: Option<SystemError> = None;
         // Try CognitiveRouter first if available — bucle ReAct (CORE-261)
         let router_opt = self.router.read().await.clone();
         if let Some(router_rw) = router_opt {
@@ -528,6 +529,7 @@ impl CognitiveHAL {
                         "CognitiveRouter failed ({}), falling back to legacy heuristic",
                         e
                     );
+                    last_router_error = Some(e);
                 }
             }
         }
@@ -578,6 +580,9 @@ impl CognitiveHAL {
 
         let drivers = self.drivers.read().await;
         let driver = drivers.get(driver_id).ok_or_else(|| {
+            if let Some(router_err) = last_router_error {
+                return router_err;
+            }
             if driver_id == "cloud-driver" {
                 SystemError::HardwareFailure(
                     "Driver cloud no configurado o sin credenciales.".to_string(),

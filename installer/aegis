@@ -364,6 +364,8 @@ cmd_version() {
 }
 
 cmd_update() {
+    # Save original arguments so self-update re-exec preserves `update` + flags.
+    local orig_args=("$@")
     # CORE-329: default = stable. Desde v0.2.0 existe un release estable con
     # todos los assets; nightly queda como canal opt-in para quien quiera el
     # último build de main.
@@ -414,7 +416,7 @@ cmd_update() {
                 sudo mv -f "${self_path}.new" "$self_path"
                 printf '%b  → CLI updated. Re-executing update...%b\n' "$GREEN" "$NC"
                 rm -f "$self_tmp"
-                exec "$self_path" "$@"
+                exec "$self_path" update "${orig_args[@]}"
             fi
         else
             printf '%b  → Skipped self-update: downloaded file is not a bash script%b\n' "$YELLOW" "$NC"

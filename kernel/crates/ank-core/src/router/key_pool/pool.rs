@@ -389,22 +389,28 @@ impl KeyPool {
     }
 
     pub async fn add_tenant_key(&self, tenant_id: &str, entry: ApiKeyEntry) -> anyhow::Result<()> {
-        let entry = sanitize_entry(entry);
-        let json = serde_json::to_string(&entry).context("Failed to serialize ApiKeyEntry")?;
-        let pcb = self.make_pcb(
-            &format!("keypool:tenant:{}:{}", tenant_id, entry.key_id),
-            &json,
-        );
+        let mut entry = sanitize_entry(entry);
+        let pcb = {
+            let mut tenants = self.tenant_keys.write().await;
+            let keys = tenants.entry(tenant_id.to_string()).or_default();
+            // Deduplicate by key_id or identical (provider, api_key), reusing the
+            // existing key_id so SQLite persists a single PCB row instead of duplicating.
+            if let Some(existing) = keys.iter_mut().find(|k| {
+                k.key_id == entry.key_id
+                    || (k.provider == entry.provider && k.api_key == entry.api_key)
+            }) {
+                entry.key_id = existing.key_id.clone();
+                *existing = entry.clone();
+            } else {
+                keys.push(entry.clone());
+            }
+            let json = serde_json::to_string(&entry).context("Failed to serialize ApiKeyEntry")?;
+            self.make_pcb(
+                &format!("keypool:tenant:{}:{}", tenant_id, entry.key_id),
+                &json,
+            )
+        };
         self.persistence.save_pcb(&pcb).await?;
-        let mut tenants = self.tenant_keys.write().await;
-        let keys = tenants.entry(tenant_id.to_string()).or_default();
-        if let Some(existing) = keys.iter_mut().find(|k| {
-            k.key_id == entry.key_id || (k.provider == entry.provider && k.api_key == entry.api_key)
-        }) {
-            *existing = entry;
-        } else {
-            keys.push(entry);
-        }
         Ok(())
     }
 
@@ -932,5 +938,48 @@ impl KeyPool {
         let mut pcb = crate::pcb::PCB::new(pid.to_string(), 0, json.to_string());
         pcb.pid = pid.to_string();
         pcb
+    }
+}
+
+#[cfg(test)]
+mod dedup_tests {
+    use super::*;
+    use crate::scheduler::persistence::MockPersistor;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn add_tenant_key_deduplicates_and_reuses_key_id() -> anyhow::Result<()> {
+        let pool = KeyPool::new(Arc::new(MockPersistor));
+        let first = ApiKeyEntry {
+            key_id: "id-1".to_string(),
+            provider: "gemini".to_string(),
+            api_key: "AIzaSyTestDuplicateKey1234567890".to_string(),
+            api_url: None,
+            label: Some("First".to_string()),
+            is_active: true,
+            rate_limited_until: None,
+            active_models: None,
+            is_free_tier: true,
+        };
+        let second = ApiKeyEntry {
+            key_id: "id-2".to_string(),
+            provider: "gemini".to_string(),
+            api_key: "AIzaSyTestDuplicateKey1234567890".to_string(),
+            api_url: None,
+            label: Some("Updated".to_string()),
+            is_active: true,
+            rate_limited_until: None,
+            active_models: None,
+            is_free_tier: true,
+        };
+
+        pool.add_tenant_key("tavo", first).await?;
+        pool.add_tenant_key("tavo", second).await?;
+
+        let keys = pool.list_tenant_keys("tavo").await;
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].key_id, "id-1");
+        assert_eq!(keys[0].label.as_deref(), Some("Updated"));
+        Ok(())
     }
 }

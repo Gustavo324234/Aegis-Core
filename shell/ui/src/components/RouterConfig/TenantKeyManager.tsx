@@ -673,6 +673,27 @@ const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string; initial
         }
     };
 
+    const handleToggleFreeTier = async (keyId: string, nextFree: boolean) => {
+        setKeys(prev => prev.map(k =>
+            k.key_id === keyId ? { ...k, is_free_tier: nextFree } : k
+        ));
+        try {
+            const res = await fetch(`/api/router/keys/tenant/${encodeURIComponent(keyId)}?tenant_id=${encodeURIComponent(tenantId)}`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-citadel-key': sessionKey,
+                },
+                body: JSON.stringify({ is_free_tier: nextFree }),
+            });
+            if (!res.ok) {
+                await fetchKeys();
+            }
+        } catch {
+            await fetchKeys();
+        }
+    };
+
     const handleDelete = async (keyId: string) => {
         if (!confirm('¿Eliminar esta clave personal?')) return;
         try {
@@ -796,7 +817,10 @@ const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string; initial
                     <Cloud className="w-3.5 h-3.5" />
                     Aegis Connect
                     {orionStatus === 'configured' && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
+                        <span
+                            className={`w-1.5 h-1.5 rounded-full animate-pulse ${tunnelUrl ? 'bg-green-500' : 'bg-amber-400'}`}
+                            title={tunnelUrl ? 'Túnel activo' : 'Token guardado · sin conexión al relay'}
+                        />
                     )}
                     {activeTab === 'connect' && (
                         <motion.div layoutId="activeTabUnderline" className="absolute bottom-0 left-0 right-0 h-0.5 bg-aegis-cyan" />
@@ -871,13 +895,13 @@ const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string; initial
                                 <table className="w-full text-xs font-mono">
                                     <thead>
                                         <tr className="text-white/30 uppercase tracking-widest border-b border-white/5">
-                                            <th className="text-left py-2 pr-4">Identificador</th>
-                                            <th className="text-left py-2 pr-4">Proveedor</th>
-                                            <th className="text-left py-2 pr-4">Clasificación</th>
-                                            <th className="text-left py-2 pr-4">Modelos Habilitados</th>
-                                            <th className="text-left py-2 pr-4">Salud API</th>
-                                            <th className="text-left py-2 pr-4">Estado</th>
-                                            <th className="text-right py-2">Acciones</th>
+                                            <th className="text-left py-2 pr-3">Identificador</th>
+                                            <th className="text-left py-2 pr-3">Proveedor</th>
+                                            <th className="text-left py-2 pr-3">Clasificación</th>
+                                            <th className="text-left py-2 pr-3">Modelos Habilitados</th>
+                                            <th className="text-left py-2 pr-3">Salud API</th>
+                                            <th className="text-left py-2 pr-3">Estado</th>
+                                            <th className="text-right py-2 pl-3 sticky right-0 bg-[#0b0f17]/95 backdrop-blur">Acciones</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -886,14 +910,19 @@ const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string; initial
                                             const health = keyHealthState[k.key_id];
                                             return (
                                                 <tr key={k.key_id} className="border-b border-white/5 hover:bg-white/[0.02]">
-                                                    <td className="py-3 pr-4 text-white font-bold">{k.label || '—'}</td>
-                                                    <td className="py-3 pr-4 text-aegis-cyan uppercase">{k.provider}</td>
-                                                    <td className="py-3 pr-4">
-                                                        <span className={`px-2 py-0.5 rounded text-[9px] font-bold border uppercase ${k.is_free_tier ? 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10' : 'text-purple-400 border-purple-500/30 bg-purple-500/10'}`}>
+                                                    <td className="py-3 pr-3 text-white font-bold">{k.label || '—'}</td>
+                                                    <td className="py-3 pr-3 text-aegis-cyan uppercase">{k.provider}</td>
+                                                    <td className="py-3 pr-3">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => void handleToggleFreeTier(k.key_id, !k.is_free_tier)}
+                                                            title="Click para cambiar entre FREE y PAID"
+                                                            className={`px-2 py-0.5 rounded text-[9px] font-bold border uppercase transition-opacity hover:opacity-80 ${k.is_free_tier ? 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10' : 'text-purple-400 border-purple-500/30 bg-purple-500/10'}`}
+                                                        >
                                                             {k.is_free_tier ? 'FREE' : 'PAID'}
-                                                        </span>
+                                                        </button>
                                                     </td>
-                                                    <td className="py-3 pr-4 text-white/40 truncate max-w-[200px]" title={k.active_models?.join(', ')}>
+                                                    <td className="py-3 pr-3 text-white/40 truncate max-w-[160px]" title={k.active_models?.join(', ')}>
                                                         {k.active_models && k.active_models.length > 0 ? (
                                                             <>
                                                                 {k.active_models.slice(0, 2).join(', ')}
@@ -936,8 +965,8 @@ const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string; initial
                                                             </button>
                                                         )}
                                                     </td>
-                                                    <td className="py-3 text-right">
-                                                        <div className="flex items-center justify-end gap-2">
+                                                    <td className="py-3 pl-3 text-right sticky right-0 bg-[#0b0f17]/95 backdrop-blur">
+                                                        <div className="flex items-center justify-end gap-1.5">
                                                             <button
                                                                 type="button"
                                                                 onClick={() => handleTestKeyHealth(k)}
@@ -993,19 +1022,19 @@ const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string; initial
                         </div>
 
                         {orionStatus === 'configured' ? (
-                            <div className="p-6 rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.02] space-y-4">
-                                <div className="flex items-center justify-between">
+                            <div className={`p-6 rounded-2xl border space-y-4 ${tunnelUrl ? 'border-emerald-500/20 bg-emerald-500/[0.02]' : 'border-amber-500/30 bg-amber-500/[0.03]'}`}>
+                                <div className="flex items-center justify-between gap-2">
                                     <div className="flex items-center gap-3">
                                         <span className="relative flex h-3 w-3">
-                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                                            <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
+                                            <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${tunnelUrl ? 'bg-emerald-400' : 'bg-amber-400'}`}></span>
+                                            <span className={`relative inline-flex rounded-full h-3 w-3 ${tunnelUrl ? 'bg-emerald-500' : 'bg-amber-500'}`}></span>
                                         </span>
-                                        <h4 className="text-xs font-mono font-bold tracking-widest uppercase text-emerald-400">
-                                            Túnel Activo con Orion ID
+                                        <h4 className={`text-xs font-mono font-bold tracking-widest uppercase ${tunnelUrl ? 'text-emerald-400' : 'text-amber-300'}`}>
+                                            {tunnelUrl ? 'Túnel Activo con Orion ID' : 'Token guardado · Sin conexión al relay'}
                                         </h4>
                                     </div>
-                                    <span className="text-[9px] font-mono px-2 py-0.5 border border-emerald-500/30 rounded text-emerald-400 bg-emerald-500/10 uppercase tracking-widest font-bold">
-                                        Persistente
+                                    <span className={`text-[9px] font-mono px-2 py-0.5 border rounded uppercase tracking-widest font-bold ${tunnelUrl ? 'border-emerald-500/30 text-emerald-400 bg-emerald-500/10' : 'border-amber-500/30 text-amber-300 bg-amber-500/10'}`}>
+                                        {tunnelUrl ? 'Persistente' : 'Sin relay'}
                                     </span>
                                 </div>
 
@@ -1038,19 +1067,29 @@ const TenantKeyManager: React.FC<{ tenantId: string; sessionKey: string; initial
                                     </div>
                                 </div>
 
-                                <div className="pt-2 border-t border-white/5 flex justify-between items-center">
+                                <div className="pt-2 border-t border-white/5 flex flex-wrap justify-between items-center gap-2">
                                     <span className="text-[8px] font-mono text-white/20 uppercase tracking-widest">
                                         Aegis Connect v1.0.0
                                     </span>
-                                    <button
-                                        type="button"
-                                        disabled={isSavingOrion}
-                                        onClick={handleDisconnectOrion}
-                                        className="px-4 py-2 border border-red-500/20 hover:border-red-500/40 rounded-xl hover:bg-red-500/10 transition-all text-[9px] font-mono text-red-400 hover:text-red-500 uppercase tracking-widest font-bold flex items-center gap-1.5"
-                                    >
-                                        {isSavingOrion ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
-                                        Desconectar
-                                    </button>
+                                    <div className="flex items-center gap-2">
+                                        <button
+                                            type="button"
+                                            disabled={isSavingOrion}
+                                            onClick={handleDisconnectOrion}
+                                            className="px-3 py-2 border border-amber-500/25 hover:border-amber-500/45 rounded-xl hover:bg-amber-500/10 transition-all text-[9px] font-mono text-amber-300 uppercase tracking-widest font-bold"
+                                        >
+                                            Cambiar token
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={isSavingOrion}
+                                            onClick={handleDisconnectOrion}
+                                            className="px-4 py-2 border border-red-500/20 hover:border-red-500/40 rounded-xl hover:bg-red-500/10 transition-all text-[9px] font-mono text-red-400 hover:text-red-500 uppercase tracking-widest font-bold flex items-center gap-1.5"
+                                        >
+                                            {isSavingOrion ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
+                                            Desconectar
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         ) : (
