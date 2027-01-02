@@ -38,3 +38,7 @@ windows-service = { workspace = true }
 full_local       = ["ank-core/full_local"]
 embed-ui         = ["ank-http/embed-ui"]
 vendored-openssl = ["openssl"]
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/ank-server-{ target }.tar.gz"
+bin-dir = "{ bin }{ binary-ext }"

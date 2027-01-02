@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Shield, Loader2, Sparkles, User, Lock, Key, CheckCircle2, AlertCircle, Plus, Trash2 } from 'lucide-react';
+import { Shield, Loader2, Sparkles, User, Lock, Key, CheckCircle2, AlertCircle, Plus, Trash2, ExternalLink } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAegisStore } from '../store/useAegisStore';
 import { useTranslation } from '../i18n';
@@ -18,24 +18,28 @@ interface ProviderOption {
     defaultModel: string;
     requiresKey: boolean;
     placeholder: string;
+    keyUrl?: string;
 }
 
 const BASE_PROVIDERS: ProviderOption[] = [
-    { id: 'gemini', nameEs: 'Google Gemini (Gratis AI Studio)', nameEn: 'Google Gemini (Free AI Studio)', defaultModel: 'gemini-2.5-flash', requiresKey: true, placeholder: 'AIzaSy...' },
-    { id: 'groq', nameEs: 'Groq (Gratis ultra rápido)', nameEn: 'Groq (Free ultra-fast)', defaultModel: 'openai/gpt-oss-120b', requiresKey: true, placeholder: 'gsk_...' },
-    { id: 'openrouter', nameEs: 'OpenRouter (Gratis :free o Pagos)', nameEn: 'OpenRouter (Free :free or Paid)', defaultModel: 'openrouter/free', requiresKey: true, placeholder: 'sk-or-v1-...' },
-    { id: 'cerebras', nameEs: 'Cerebras (Gratis ultra rápido)', nameEn: 'Cerebras (Free ultra-fast)', defaultModel: 'llama-3.3-70b', requiresKey: true, placeholder: 'csk-...' },
-    { id: 'sambanova', nameEs: 'SambaNova (Tier gratuito)', nameEn: 'SambaNova (Free tier)', defaultModel: 'Meta-Llama-3.3-70B-Instruct', requiresKey: true, placeholder: 'sn_...' },
-    { id: 'github', nameEs: 'GitHub Models (Gratis con PAT)', nameEn: 'GitHub Models (Free with PAT)', defaultModel: 'gpt-4o-mini', requiresKey: true, placeholder: 'ghp_...' },
-    { id: 'mistral', nameEs: 'Mistral AI (Tier gratuito)', nameEn: 'Mistral AI (Free tier)', defaultModel: 'mistral-small-latest', requiresKey: true, placeholder: 'mis-...' },
-    { id: 'cohere', nameEs: 'Cohere (Trial gratuito)', nameEn: 'Cohere (Free trial)', defaultModel: 'command-r-plus', requiresKey: true, placeholder: 'co_...' },
-    { id: 'nvidia', nameEs: 'NVIDIA NIM (Créditos gratis)', nameEn: 'NVIDIA NIM (Free credits)', defaultModel: 'meta/llama-3.3-70b-instruct', requiresKey: true, placeholder: 'nvapi-...' },
-    { id: 'fireworks', nameEs: 'Fireworks AI', nameEn: 'Fireworks AI', defaultModel: 'accounts/fireworks/models/llama-v3p3-70b-instruct', requiresKey: true, placeholder: 'fw_...' },
-    { id: 'together', nameEs: 'Together AI', nameEn: 'Together AI', defaultModel: 'meta-llama/Llama-3.3-70B-Instruct-Turbo', requiresKey: true, placeholder: 'tgp_...' },
-    { id: 'deepseek', nameEs: 'DeepSeek (Económico)', nameEn: 'DeepSeek (Low-cost)', defaultModel: 'deepseek-chat', requiresKey: true, placeholder: 'sk-...' },
+    { id: 'gemini', nameEs: 'Google Gemini (Gratis AI Studio)', nameEn: 'Google Gemini (Free AI Studio)', defaultModel: 'gemini-2.5-flash', requiresKey: true, placeholder: 'AIzaSy...', keyUrl: 'https://aistudio.google.com/apikey' },
+    { id: 'groq', nameEs: 'Groq (Gratis ultra rápido)', nameEn: 'Groq (Free ultra-fast)', defaultModel: 'openai/gpt-oss-120b', requiresKey: true, placeholder: 'gsk_...', keyUrl: 'https://console.groq.com/keys' },
+    { id: 'openrouter', nameEs: 'OpenRouter (Gratis :free o Pagos)', nameEn: 'OpenRouter (Free :free or Paid)', defaultModel: 'openrouter/free', requiresKey: true, placeholder: 'sk-or-v1-...', keyUrl: 'https://openrouter.ai/keys' },
+    { id: 'cerebras', nameEs: 'Cerebras (Gratis ultra rápido)', nameEn: 'Cerebras (Free ultra-fast)', defaultModel: 'llama-3.3-70b', requiresKey: true, placeholder: 'csk-...', keyUrl: 'https://cloud.cerebras.ai/' },
+    { id: 'sambanova', nameEs: 'SambaNova (Tier gratuito)', nameEn: 'SambaNova (Free tier)', defaultModel: 'Meta-Llama-3.3-70B-Instruct', requiresKey: true, placeholder: 'sn_...', keyUrl: 'https://cloud.sambanova.ai/apis' },
+    { id: 'github', nameEs: 'GitHub Models (Gratis con PAT)', nameEn: 'GitHub Models (Free with PAT)', defaultModel: 'gpt-4o-mini', requiresKey: true, placeholder: 'ghp_...', keyUrl: 'https://github.com/settings/tokens' },
+    { id: 'mistral', nameEs: 'Mistral AI (Tier gratuito)', nameEn: 'Mistral AI (Free tier)', defaultModel: 'mistral-small-latest', requiresKey: true, placeholder: 'mis-...', keyUrl: 'https://console.mistral.ai/api-keys/' },
+    { id: 'cohere', nameEs: 'Cohere (Trial gratuito)', nameEn: 'Cohere (Free trial)', defaultModel: 'command-r-plus', requiresKey: true, placeholder: 'co_...', keyUrl: 'https://dashboard.cohere.com/api-keys' },
+    { id: 'nvidia', nameEs: 'NVIDIA NIM (Créditos gratis)', nameEn: 'NVIDIA NIM (Free credits)', defaultModel: 'meta/llama-3.3-70b-instruct', requiresKey: true, placeholder: 'nvapi-...', keyUrl: 'https://build.nvidia.com/' },
+    { id: 'fireworks', nameEs: 'Fireworks AI', nameEn: 'Fireworks AI', defaultModel: 'accounts/fireworks/models/llama-v3p3-70b-instruct', requiresKey: true, placeholder: 'fw_...', keyUrl: 'https://fireworks.ai/account/api-keys' },
+    { id: 'together', nameEs: 'Together AI', nameEn: 'Together AI', defaultModel: 'meta-llama/Llama-3.3-70B-Instruct-Turbo', requiresKey: true, placeholder: 'tgp_...', keyUrl: 'https://api.together.xyz/settings/api-keys' },
+    { id: 'deepseek', nameEs: 'DeepSeek (Económico)', nameEn: 'DeepSeek (Low-cost)', defaultModel: 'deepseek-chat', requiresKey: true, placeholder: 'sk-...', keyUrl: 'https://platform.deepseek.com/api_keys' },
     { id: 'ollama', nameEs: 'Ollama Local (Gratis sin API Key)', nameEn: 'Ollama Local (Free, no API key)', defaultModel: 'llama3.2', requiresKey: false, placeholder: '' },
-    { id: 'openai', nameEs: 'OpenAI', nameEn: 'OpenAI', defaultModel: 'openai/gpt-4o-mini', requiresKey: true, placeholder: 'sk-proj-...' },
-    { id: 'anthropic', nameEs: 'Anthropic Claude (vía OpenRouter)', nameEn: 'Anthropic Claude (via OpenRouter)', defaultModel: 'anthropic/claude-sonnet-4-6', requiresKey: true, placeholder: 'sk-or-v1-...' },
+    { id: 'lm_studio', nameEs: 'LM Studio Local (Sin API Key)', nameEn: 'LM Studio Local (No API key)', defaultModel: 'local-model', requiresKey: false, placeholder: '' },
+    { id: 'llama_cpp', nameEs: 'llama.cpp Server Local (Sin API Key)', nameEn: 'llama.cpp Server Local (No API key)', defaultModel: 'local-model', requiresKey: false, placeholder: '' },
+    { id: 'mlx', nameEs: 'MLX Local (Apple Silicon, Sin API Key)', nameEn: 'MLX Local (Apple Silicon, No API key)', defaultModel: 'local-model', requiresKey: false, placeholder: '' },
+    { id: 'openai', nameEs: 'OpenAI', nameEn: 'OpenAI', defaultModel: 'openai/gpt-4o-mini', requiresKey: true, placeholder: 'sk-proj-...', keyUrl: 'https://platform.openai.com/api-keys' },
+    { id: 'anthropic', nameEs: 'Anthropic Claude (vía OpenRouter)', nameEn: 'Anthropic Claude (via OpenRouter)', defaultModel: 'anthropic/claude-sonnet-4-6', requiresKey: true, placeholder: 'sk-or-v1-...', keyUrl: 'https://openrouter.ai/keys' },
 ];
 
 export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupToken, onSwitchToEnterprise }) => {
@@ -368,10 +372,23 @@ export const PersonalQuickSetup: React.FC<PersonalQuickSetupProps> = ({ setupTok
                         {/* API Key (if required) */}
                         {activeProvider.requiresKey && (
                             <div className="space-y-1.5">
-                                <label className="text-[11px] font-mono uppercase tracking-wider text-white/60 flex items-center gap-1.5">
-                                    <Key className="w-3.5 h-3.5 text-emerald-400" />
-                                    <span>{t('pqs_api_key_label', { name: activeProvider.name })}</span>
-                                </label>
+                                <div className="flex items-center justify-between gap-2">
+                                    <label className="text-[11px] font-mono uppercase tracking-wider text-white/60 flex items-center gap-1.5 min-w-0 truncate">
+                                        <Key className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                        <span className="truncate">{t('pqs_api_key_label', { name: activeProvider.name })}</span>
+                                    </label>
+                                    {activeProvider.keyUrl && (
+                                        <a
+                                            href={activeProvider.keyUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1 text-[10px] font-mono text-aegis-cyan hover:text-aegis-cyan/80 transition-colors shrink-0 whitespace-nowrap"
+                                        >
+                                            <span>{lang === 'en' ? 'Get free API key' : 'Obtener API key gratis'}</span>
+                                            <ExternalLink className="w-2.5 h-2.5" />
+                                        </a>
+                                    )}
+                                </div>
                                 <input
                                     type="password"
                                     value={apiKey}

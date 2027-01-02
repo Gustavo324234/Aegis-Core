@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Settings, AlertCircle, Loader2, ArrowUp, History, Copy, Check, Download, Eye } from 'lucide-react';
+import { Settings, AlertCircle, Loader2, ArrowUp, History, Copy, Check, Download, Eye, ThumbsUp, ThumbsDown, BookmarkPlus, X } from 'lucide-react';
 import { CodePreviewDrawer } from './CodePreviewDrawer';
 import { Message } from '../../store/useAegisStore';
 import { useTranslation } from '../../i18n';
@@ -151,11 +151,12 @@ const MARKDOWN_COMPONENTS: Components = {
 const CodeBlockToolbar: React.FC<{
     code: string;
     language: string;
-    onPreview?: (code: string, lang: 'html' | 'svg') => void;
+    onPreview?: (code: string, lang: 'html' | 'svg' | 'mermaid') => void;
 }> = ({ code, language, onPreview }) => {
     const [copied, setCopied] = useState(false);
     const lowerLang = language.toLowerCase();
-    const canPreview = (lowerLang === 'html' || lowerLang === 'svg') && Boolean(onPreview);
+    const canPreview =
+        (lowerLang === 'html' || lowerLang === 'svg' || lowerLang === 'mermaid') && Boolean(onPreview);
 
     const handleCopy = async () => {
         try {
@@ -185,7 +186,7 @@ const CodeBlockToolbar: React.FC<{
                 {canPreview && (
                     <button
                         type="button"
-                        onClick={() => onPreview?.(code, lowerLang as 'html' | 'svg')}
+                        onClick={() => onPreview?.(code, lowerLang as 'html' | 'svg' | 'mermaid')}
                         className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-aegis-cyan hover:bg-aegis-cyan/15"
                         title="Preview"
                     >
@@ -218,7 +219,7 @@ const CodeBlockToolbar: React.FC<{
 };
 
 function buildMarkdownComponents(
-    onPreviewCode: (code: string, lang: 'html' | 'svg') => void,
+    onPreviewCode: (code: string, lang: 'html' | 'svg' | 'mermaid') => void,
 ): Components {
     return {
         ...MARKDOWN_COMPONENTS,
@@ -256,6 +257,12 @@ const MessageItem: React.FC<{
     avatarId?: string;
     customAvatarUrl?: string;
     skipInitialAnim?: boolean;
+    precedingUserPrompt?: string | null;
+    isGenerating?: boolean;
+    isOwner?: boolean;
+    lastRoutingModelId?: string | null;
+    onRetryWithAlternateModel?: (prompt: string, failedModelId?: string | null) => void;
+    onSaveAsSkill?: (content: string) => void;
     onSelectSuggestion: (suggestion: string) => void;
     onOpenVideoStudio?: (projectId: string) => void;
     markdownComponents: Components;
@@ -267,15 +274,61 @@ const MessageItem: React.FC<{
     avatarId,
     customAvatarUrl,
     skipInitialAnim,
+    precedingUserPrompt,
+    isGenerating,
+    lastRoutingModelId,
+    onRetryWithAlternateModel,
+    onSaveAsSkill,
     onSelectSuggestion,
     onOpenVideoStudio,
     markdownComponents,
 }) => {
+    const { lang } = useTranslation();
+    const [copiedReply, setCopiedReply] = useState(false);
+    const [feedbackSent, setFeedbackSent] = useState<'up' | 'down' | null>(null);
     const isAssistant = message.role === 'assistant';
     const isUser = message.role === 'user';
     const isSystem = message.role === 'system';
     const rawContent = typeof message.content === 'string' ? message.content : String(message.content ?? '');
     const isThought = message.type === 'thought';
+    const modelIdForFeedback = message.routingInfo?.model_id || lastRoutingModelId || null;
+
+    const handleCopyReply = async () => {
+        try {
+            await navigator.clipboard.writeText(cleanContent);
+            setCopiedReply(true);
+            setTimeout(() => setCopiedReply(false), 1500);
+        } catch {
+            // Ignore clipboard failures.
+        }
+    };
+
+    const submitFeedback = async (helpful: boolean) => {
+        if (feedbackSent !== null) return;
+        setFeedbackSent(helpful ? 'up' : 'down');
+        if (tenantId && sessionKey && modelIdForFeedback) {
+            try {
+                await fetch('/api/router/v3/feedback', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-citadel-tenant': tenantId,
+                        'x-citadel-key': sessionKey,
+                    },
+                    body: JSON.stringify({
+                        model_id: modelIdForFeedback,
+                        task_type: message.routingInfo?.task_type ?? 'chat',
+                        helpful,
+                    }),
+                });
+            } catch {
+                // Non-blocking feedback telemetry.
+            }
+        }
+        if (!helpful && !isGenerating && precedingUserPrompt && onRetryWithAlternateModel) {
+            onRetryWithAlternateModel(precedingUserPrompt, modelIdForFeedback);
+        }
+    };
     const videoExtracted = isThought
         ? { cleanContent: rawContent, videoProjectIds: [] as string[] }
         : extractVideoCardsFromMessage(rawContent, isAssistant);
@@ -376,9 +429,86 @@ const MessageItem: React.FC<{
                         onSelectSuggestion={onSelectSuggestion}
                     />
                 )}
-                <span className="text-[9px] font-mono text-white/10 px-1 mt-0.5">
-                    {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                </span>
+                <div className="flex flex-wrap items-center gap-2 px-1 mt-0.5">
+                    <span className="text-[9px] font-mono text-white/15">
+                        {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                    </span>
+                    {isAssistant && message.type === 'text' && cleanContent.length > 0 && !hasMissionCard && (
+                        <>
+                            {message.routingInfo?.model_id && (
+                                <span
+                                    className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/10 text-white/40 max-w-[180px] truncate"
+                                    title={message.routingInfo.provider}
+                                >
+                                    {message.routingInfo.model_id.split('/').slice(-1)[0]}
+                                </span>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    void handleCopyReply();
+                                }}
+                                className="p-1 rounded text-white/25 hover:text-white/75 hover:bg-white/5 transition-colors"
+                                title={lang === 'en' ? 'Copy reply' : 'Copiar respuesta'}
+                                aria-label={lang === 'en' ? 'Copy reply' : 'Copiar respuesta'}
+                            >
+                                {copiedReply ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    void submitFeedback(true);
+                                }}
+                                disabled={feedbackSent !== null}
+                                className={cn(
+                                    'p-1 rounded transition-colors disabled:opacity-80',
+                                    feedbackSent === 'up'
+                                        ? 'text-emerald-400 bg-emerald-500/10'
+                                        : 'text-white/25 hover:text-emerald-300 hover:bg-white/5',
+                                )}
+                                title={lang === 'en' ? 'Good response (favors this model)' : 'Buena respuesta (favorece este modelo)'}
+                                aria-label={lang === 'en' ? 'Good response' : 'Buena respuesta'}
+                            >
+                                <ThumbsUp className="w-3 h-3" />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    void submitFeedback(false);
+                                }}
+                                disabled={feedbackSent !== null || isGenerating}
+                                className={cn(
+                                    'inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono transition-colors disabled:opacity-60',
+                                    feedbackSent === 'down'
+                                        ? 'text-amber-300 bg-amber-500/10'
+                                        : 'text-white/25 hover:text-amber-300 hover:bg-white/5',
+                                )}
+                                title={
+                                    lang === 'en'
+                                        ? 'Bad response — penalize model and retry with another'
+                                        : 'Mala respuesta — penalizar modelo y reintentar con otro'
+                                }
+                                aria-label={lang === 'en' ? 'Retry with another model' : 'Reintentar con otro modelo'}
+                            >
+                                <ThumbsDown className="w-3 h-3" />
+                                {precedingUserPrompt && !isGenerating && (
+                                    <span>{lang === 'en' ? 'Retry' : 'Otro modelo'}</span>
+                                )}
+                            </button>
+                            {onSaveAsSkill && (
+                                <button
+                                    type="button"
+                                    onClick={() => onSaveAsSkill(cleanContent)}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono text-white/25 hover:text-aegis-cyan hover:bg-aegis-cyan/10 transition-colors"
+                                    title={lang === 'en' ? 'Save solution as SKILL.md template' : 'Guardar solución como plantilla SKILL.md'}
+                                >
+                                    <BookmarkPlus className="w-3 h-3" />
+                                    <span className="hidden sm:inline">Skill</span>
+                                </button>
+                            )}
+                        </>
+                    )}
+                </div>
             </div>
         </motion.div>
     );
@@ -442,6 +572,10 @@ interface MessageListProps {
     onToggleCleanOnOpen: () => void;
     onSelectSuggestion: (suggestion: string) => void;
     onOpenVideoStudio: (projectId: string) => void;
+    isGenerating?: boolean;
+    isOwner?: boolean;
+    lastRoutingModelId?: string | null;
+    onRetryWithAlternateModel?: (prompt: string, failedModelId?: string | null) => void;
 }
 
 export const MessageList: React.FC<MessageListProps> = ({
@@ -464,13 +598,68 @@ export const MessageList: React.FC<MessageListProps> = ({
     onToggleCleanOnOpen,
     onSelectSuggestion,
     onOpenVideoStudio,
+    isGenerating,
+    isOwner,
+    lastRoutingModelId,
+    onRetryWithAlternateModel,
 }) => {
-    const { t } = useTranslation();
-    const [previewState, setPreviewState] = useState<{ code: string; language: 'html' | 'svg' } | null>(null);
+    const { t, lang } = useTranslation();
+    const isEn = lang === 'en';
+    const [previewState, setPreviewState] = useState<{ code: string; language: 'html' | 'svg' | 'mermaid' } | null>(null);
+    const [skillDraft, setSkillDraft] = useState<{ slug: string; description: string; body: string } | null>(null);
+    const [skillStatus, setSkillStatus] = useState<string | null>(null);
     const markdownComponents = React.useMemo(
         () => buildMarkdownComponents((code, language) => setPreviewState({ code, language })),
         [],
     );
+
+    const openSkillDraft = (content: string) => {
+        setSkillStatus(null);
+        setSkillDraft({
+            slug: `workflow-${new Date().toISOString().slice(0, 10)}`,
+            description: content.replace(/\s+/g, ' ').trim().slice(0, 90),
+            body: content,
+        });
+    };
+
+    const downloadSkillMd = () => {
+        if (!skillDraft) return;
+        const safeSlug = skillDraft.slug.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-') || 'custom-skill';
+        const safeDesc = skillDraft.description.replace(/[\r\n"]+/g, ' ').trim();
+        const md = `---\nname: ${safeSlug}\ndescription: "${safeDesc}"\n---\n\n${skillDraft.body.trim()}\n`;
+        const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${safeSlug}-SKILL.md`;
+        a.click();
+        URL.revokeObjectURL(url);
+        setSkillStatus(isEn ? 'Downloaded SKILL.md draft.' : 'Borrador SKILL.md descargado.');
+    };
+
+    const saveSkillToWorkspace = async () => {
+        if (!skillDraft || !tenantId || !sessionKey) return;
+        setSkillStatus(isEn ? 'Saving...' : 'Guardando...');
+        try {
+            const res = await fetch('/api/workspace/skills', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-citadel-tenant': tenantId,
+                    'x-citadel-key': sessionKey,
+                },
+                body: JSON.stringify(skillDraft),
+            });
+            if (res.ok) {
+                setSkillStatus(isEn ? 'Saved to .aegis/skills/.' : 'Guardado en .aegis/skills/.');
+            } else {
+                const err = (await res.json().catch(() => ({}))) as { error?: string; detail?: string };
+                setSkillStatus(err.detail || err.error || (isEn ? 'Save failed.' : 'No se pudo guardar.'));
+            }
+        } catch {
+            setSkillStatus(isEn ? 'Network error.' : 'Error de red.');
+        }
+    };
 
     return (
                 <main
@@ -554,6 +743,16 @@ export const MessageList: React.FC<MessageListProps> = ({
                                     typeof msg.id === 'string' && msg.id.length > 0
                                         ? msg.id
                                         : `recovered-${idx}-${msg.timestamp ?? idx}`;
+                                let precedingUserPrompt: string | null = null;
+                                if (msg.role === 'assistant') {
+                                    for (let j = idx - 1; j >= 0; j -= 1) {
+                                        const candidate = messages[j];
+                                        if (candidate?.role === 'user' && typeof candidate.content === 'string' && candidate.content.trim().length > 0) {
+                                            precedingUserPrompt = candidate.content;
+                                            break;
+                                        }
+                                    }
+                                }
                                 return (
                                     <MessageItem
                                         key={safeId}
@@ -564,6 +763,12 @@ export const MessageList: React.FC<MessageListProps> = ({
                                         avatarId={avatarId}
                                         customAvatarUrl={customAvatarUrl}
                                         skipInitialAnim={safeId.startsWith('hist-')}
+                                        precedingUserPrompt={precedingUserPrompt}
+                                        isGenerating={isGenerating}
+                                        isOwner={isOwner}
+                                        lastRoutingModelId={lastRoutingModelId}
+                                        onRetryWithAlternateModel={onRetryWithAlternateModel}
+                                        onSaveAsSkill={openSkillDraft}
                                         onSelectSuggestion={onSelectSuggestion}
                                         onOpenVideoStudio={(pid) => {
                                             onOpenVideoStudio(pid);
@@ -581,6 +786,76 @@ export const MessageList: React.FC<MessageListProps> = ({
                             language={previewState.language}
                             onClose={() => setPreviewState(null)}
                         />
+                    )}
+                    {skillDraft && (
+                        <div
+                            className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+                            onClick={() => setSkillDraft(null)}
+                        >
+                            <div
+                                className="w-full max-w-lg rounded-2xl border border-white/15 bg-[#0b0f17] p-5 shadow-2xl space-y-3"
+                                onClick={(e) => e.stopPropagation()}
+                            >
+                                <div className="flex items-center justify-between">
+                                    <h4 className="text-xs font-mono uppercase tracking-widest text-aegis-cyan flex items-center gap-2">
+                                        <BookmarkPlus className="w-4 h-4" />
+                                        {isEn ? 'Save as SKILL.md template' : 'Guardar como plantilla SKILL.md'}
+                                    </h4>
+                                    <button
+                                        type="button"
+                                        onClick={() => setSkillDraft(null)}
+                                        className="p-1 text-white/40 hover:text-white"
+                                        aria-label="Close"
+                                    >
+                                        <X className="w-4 h-4" />
+                                    </button>
+                                </div>
+                                <input
+                                    type="text"
+                                    value={skillDraft.slug}
+                                    onChange={(e) => setSkillDraft({ ...skillDraft, slug: e.target.value })}
+                                    placeholder="skill-slug"
+                                    className="w-full px-3 py-2 rounded-lg bg-black/40 border border-white/10 text-xs font-mono text-white focus:outline-none focus:border-aegis-cyan"
+                                />
+                                <input
+                                    type="text"
+                                    value={skillDraft.description}
+                                    onChange={(e) => setSkillDraft({ ...skillDraft, description: e.target.value })}
+                                    placeholder={isEn ? 'Short description' : 'Descripción breve'}
+                                    className="w-full px-3 py-2 rounded-lg bg-black/40 border border-white/10 text-xs font-mono text-white focus:outline-none focus:border-aegis-cyan"
+                                />
+                                <textarea
+                                    rows={6}
+                                    value={skillDraft.body}
+                                    onChange={(e) => setSkillDraft({ ...skillDraft, body: e.target.value })}
+                                    className="w-full px-3 py-2 rounded-lg bg-black/40 border border-white/10 text-xs font-mono text-white focus:outline-none focus:border-aegis-cyan"
+                                />
+                                {skillStatus && (
+                                    <p className="text-[11px] font-mono text-emerald-300">{skillStatus}</p>
+                                )}
+                                <div className="flex items-center justify-end gap-2 pt-1">
+                                    <button
+                                        type="button"
+                                        onClick={downloadSkillMd}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 bg-white/5 text-xs font-mono text-white/80 hover:text-white"
+                                    >
+                                        <Download className="w-3.5 h-3.5" />
+                                        {isEn ? 'Download SKILL.md' : 'Descargar SKILL.md'}
+                                    </button>
+                                    {isOwner && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                void saveSkillToWorkspace();
+                                            }}
+                                            className="px-3 py-1.5 rounded-lg bg-aegis-cyan text-black text-xs font-mono font-bold hover:bg-aegis-cyan/90"
+                                        >
+                                            {isEn ? 'Save to workspace' : 'Guardar en workspace'}
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
                     )}
                 </main>
     );

@@ -1,5 +1,58 @@
 use super::*;
 
+pub const KV_WA_REQUIRE_PAIRING: &str = "wa_require_pairing";
+pub const KV_WA_PAIRING_STATE: &str = "wa_pairing_state";
+const WA_PAIRING_TTL_SECS: u64 = 600;
+
+fn wa_now_epoch() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Generates a 6-digit one-time pairing code stored in `TenantDB` so unknown
+/// WhatsApp senders can be approved explicitly without burning LLM tokens.
+pub fn start_whatsapp_pairing(db: &TenantDB) -> Result<String> {
+    use argon2::password_hash::rand_core::{OsRng, RngCore};
+    let code = format!("{:06}", OsRng.next_u32() % 1_000_000);
+    let expires_at = wa_now_epoch().saturating_add(WA_PAIRING_TTL_SECS);
+    let state = json!({
+        "code": code,
+        "expires_at": expires_at,
+    });
+    db.set_kv(KV_WA_PAIRING_STATE, &state.to_string())?;
+    db.set_kv(KV_WA_REQUIRE_PAIRING, "true")?;
+    Ok(code)
+}
+
+/// Verifies a submitted 6-digit pairing code in constant time and clears it on match.
+pub fn try_verify_whatsapp_pairing_code(db: &TenantDB, candidate: &str) -> Result<bool> {
+    let trimmed = candidate.trim();
+    if trimmed.len() != 6 || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(false);
+    }
+    let Some(raw) = db.get_kv(KV_WA_PAIRING_STATE)? else {
+        return Ok(false);
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Ok(false);
+    };
+    let Some(code) = val.get("code").and_then(|v| v.as_str()) else {
+        return Ok(false);
+    };
+    let expires_at = val.get("expires_at").and_then(|v| v.as_u64()).unwrap_or(0);
+    if expires_at <= wa_now_epoch() {
+        let _ = db.set_kv(KV_WA_PAIRING_STATE, "");
+        return Ok(false);
+    }
+    if crate::telegram::constant_time_eq(trimmed, code) {
+        let _ = db.set_kv(KV_WA_PAIRING_STATE, "");
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 /// Returns `true` for non-personal WhatsApp sources (channels/newsletters,
 /// broadcast feeds, or numeric-only 15+ digit group/channel IDs).
 pub(crate) fn is_non_personal_whatsapp_source(chat_jid: &str, sender_name: &str) -> bool {
@@ -82,8 +135,29 @@ pub fn classify_inbound_whatsapp(
             Ok(crate::enclave::PersonResolution::Found(_))
         );
 
-    if !known_contact && !has_question && !has_schedule_kw && !has_money_kw {
-        return Ok(InboundWhatsappOutcome::Ignored);
+    if !known_contact {
+        let require_pairing = db
+            .get_kv(KV_WA_REQUIRE_PAIRING)?
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+        if require_pairing {
+            if try_verify_whatsapp_pairing_code(db, text)? {
+                let alias = if !sender_phone.trim().is_empty() {
+                    sender_phone.trim()
+                } else {
+                    sender_name.trim()
+                };
+                if !alias.is_empty() {
+                    let _ = save_contact_alias(db, alias, chat_jid, Some("paired"));
+                }
+                return Ok(InboundWhatsappOutcome::QuickReplyHandled(format!(
+                    "Dispositivo vinculado correctamente ({alias})."
+                )));
+            }
+            return Ok(InboundWhatsappOutcome::Ignored);
+        }
+        if !has_question && !has_schedule_kw && !has_money_kw {
+            return Ok(InboundWhatsappOutcome::Ignored);
+        }
     }
 
     let priority = if known_contact && (has_schedule_kw || has_money_kw || has_question) {
@@ -216,5 +290,39 @@ mod tests {
         )
         .expect("classify group jid");
         assert!(matches!(group_jid, InboundWhatsappOutcome::Ignored));
+    }
+
+    #[test]
+    fn whatsapp_pairing_blocks_unknown_until_valid_code_sent() {
+        let _env = crate::enclave::ScopedTestDataDir::new().expect("scoped test dir");
+        let db =
+            TenantDB::open("t_wa_pairing_test", "key_wa_pairing_test_123").expect("open test db");
+        let code = start_whatsapp_pairing(&db).expect("generate pairing code");
+        assert_eq!(code.len(), 6);
+
+        let blocked = classify_inbound_whatsapp(
+            &db,
+            false,
+            "5491100001111@s.whatsapp.net",
+            "5491100001111",
+            "Unknown",
+            "Hola, agendame una reunión hoy a las 18?",
+        )
+        .expect("classify blocked");
+        assert!(matches!(blocked, InboundWhatsappOutcome::Ignored));
+
+        let paired = classify_inbound_whatsapp(
+            &db,
+            false,
+            "5491100001111@s.whatsapp.net",
+            "5491100001111",
+            "Unknown",
+            &code,
+        )
+        .expect("classify pairing code");
+        assert!(matches!(
+            paired,
+            InboundWhatsappOutcome::QuickReplyHandled(_)
+        ));
     }
 }

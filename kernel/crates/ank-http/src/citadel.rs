@@ -13,6 +13,7 @@ use std::{
 };
 
 pub const CITADEL_TOKEN_PREFIX: &str = "cst_";
+pub const SESSION_COOKIE_NAME: &str = "aegis_session";
 pub const DEFAULT_SESSION_TTL_SECS: u64 = 12 * 3600;
 
 fn configured_session_ttl_secs() -> u64 {
@@ -141,8 +142,97 @@ impl CitadelSessionStore {
     }
 }
 
+/// Extracts the HttpOnly session cookie (`aegis_session=cst_*`) if present.
+pub fn extract_session_cookie(headers: &HeaderMap) -> Option<String> {
+    let cookie_hdr = headers.get("cookie").and_then(|v| v.to_str().ok())?;
+    cookie_hdr
+        .split(';')
+        .filter_map(|part| part.trim().split_once('='))
+        .find(|(name, _)| name.trim() == SESSION_COOKIE_NAME)
+        .map(|(_, val)| val.trim())
+        .filter(|tok| tok.starts_with(CITADEL_TOKEN_PREFIX))
+        .map(str::to_string)
+}
+
+fn is_https_request(headers: &HeaderMap) -> bool {
+    if headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"))
+    {
+        return true;
+    }
+    std::env::var("AEGIS_TLS_CERT")
+        .ok()
+        .is_some_and(|v| !v.trim().is_empty())
+}
+
+/// Builds a `Set-Cookie` header value for a Citadel session token.
+pub fn build_session_cookie(token: &str, max_age_secs: u64, headers: &HeaderMap) -> String {
+    let secure = if is_https_request(headers) {
+        "; Secure"
+    } else {
+        ""
+    };
+    format!(
+        "{SESSION_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age_secs}{secure}"
+    )
+}
+
+/// Builds a `Set-Cookie` header value that clears the Citadel session cookie.
+pub fn build_clear_session_cookie(headers: &HeaderMap) -> String {
+    build_session_cookie("", 0, headers)
+}
+
+fn strip_host_port(raw: &str) -> String {
+    let h = raw.trim().to_ascii_lowercase();
+    if let Some(bracketed) = h.strip_prefix('[') {
+        bracketed.split(']').next().unwrap_or_default().to_string()
+    } else {
+        h.rsplit_once(':')
+            .map(|(left, _)| left)
+            .unwrap_or(h.as_str())
+            .to_string()
+    }
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "::1")
+}
+
+/// Cross-Site WebSocket Hijacking (CSWSH) protection: validates the `Origin`
+/// header against `X-Forwarded-Host`/`Host` when present. Absent `Origin`
+/// (CLI / automation clients) is allowed.
+pub fn is_valid_ws_origin(headers: &HeaderMap) -> bool {
+    let Some(origin_raw) = headers.get("origin").and_then(|v| v.to_str().ok()) else {
+        return true;
+    };
+    let Ok(origin_url) = reqwest::Url::parse(origin_raw.trim()) else {
+        return false;
+    };
+    let Some(origin_host_raw) = origin_url.host_str() else {
+        return false;
+    };
+    let origin_host = strip_host_port(origin_host_raw);
+
+    let expected_raw = headers
+        .get("x-forwarded-host")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .or_else(|| headers.get("host").and_then(|v| v.to_str().ok()));
+
+    let Some(expected_raw) = expected_raw else {
+        return true;
+    };
+    let expected_host = strip_host_port(expected_raw);
+    if origin_host == expected_host {
+        return true;
+    }
+    is_loopback_host(&origin_host) && is_loopback_host(&expected_host)
+}
+
 /// Extrae un token efímero de sesión (`cst_*`) desde `Authorization: Bearer`,
-/// `x-citadel-token` o `x-citadel-key`.
+/// `x-citadel-token`, `x-citadel-key` o cookie `HttpOnly` `aegis_session`.
 pub fn extract_session_token(headers: &HeaderMap) -> Option<String> {
     if let Some(auth) = headers
         .get("authorization")
@@ -169,7 +259,7 @@ pub fn extract_session_token(headers: &HeaderMap) -> Option<String> {
         }
     }
 
-    None
+    extract_session_cookie(headers)
 }
 
 // ── Hash ─────────────────────────────────────────────────────────────────────
@@ -395,6 +485,10 @@ pub fn extract_ws_session_key_and_protocol(
         }
     }
 
+    if let Some(tok) = extract_session_cookie(headers) {
+        return (Some(tok), None);
+    }
+
     (None, None)
 }
 
@@ -471,6 +565,19 @@ pub async fn authenticate_ws_upgrade_with_enclave(
     headers: &axum::http::HeaderMap,
     ws_label: &str,
 ) -> Result<(String, Option<String>), axum::response::Response> {
+    if !is_valid_ws_origin(headers) {
+        tracing::warn!(
+            tenant = %tenant_id,
+            channel = %ws_label,
+            "Rejected cross-origin WebSocket upgrade (CSWSH guard)"
+        );
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Cross-origin WebSocket upgrade rejected" })),
+        )
+            .into_response());
+    }
+
     let (Some(session_key), protocol_header) = extract_ws_session_key_and_protocol(headers) else {
         tracing::warn!(
             tenant = %tenant_id,
@@ -503,6 +610,19 @@ pub async fn authenticate_ws_upgrade_full(
     headers: &axum::http::HeaderMap,
     ws_label: &str,
 ) -> Result<(CitadelAuthenticated, Option<String>), axum::response::Response> {
+    if !is_valid_ws_origin(headers) {
+        tracing::warn!(
+            tenant = %tenant_id,
+            channel = %ws_label,
+            "Rejected cross-origin WebSocket upgrade (CSWSH guard)"
+        );
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Cross-origin WebSocket upgrade rejected" })),
+        )
+            .into_response());
+    }
+
     let (Some(cred), protocol_header) = extract_ws_session_key_and_protocol(headers) else {
         tracing::warn!(
             tenant = %tenant_id,
@@ -833,5 +953,68 @@ mod tests {
         ));
 
         Ok(())
+    }
+
+    #[test]
+    fn session_cookie_and_ws_origin_guard() {
+        let mut hdrs = HeaderMap::new();
+        hdrs.insert(
+            "x-forwarded-proto",
+            axum::http::HeaderValue::from_static("https"),
+        );
+        let built = build_session_cookie("cst_abc123", 3600, &hdrs);
+        assert!(built.contains("aegis_session=cst_abc123"));
+        assert!(built.contains("HttpOnly"));
+        assert!(built.contains("SameSite=Strict"));
+        assert!(built.contains("Secure"));
+
+        let mut cookie_hdrs = HeaderMap::new();
+        cookie_hdrs.insert(
+            "cookie",
+            axum::http::HeaderValue::from_static("other=1; aegis_session=cst_abc123; theme=dark"),
+        );
+        assert_eq!(
+            extract_session_cookie(&cookie_hdrs).as_deref(),
+            Some("cst_abc123")
+        );
+
+        // Absent Origin allowed (CLI / E2E).
+        assert!(is_valid_ws_origin(&HeaderMap::new()));
+
+        // Same-origin allowed.
+        let mut same = HeaderMap::new();
+        same.insert(
+            "host",
+            axum::http::HeaderValue::from_static("aegis.example.com"),
+        );
+        same.insert(
+            "origin",
+            axum::http::HeaderValue::from_static("https://aegis.example.com"),
+        );
+        assert!(is_valid_ws_origin(&same));
+
+        // Cross-origin rejected (CSWSH guard).
+        let mut cross = HeaderMap::new();
+        cross.insert(
+            "host",
+            axum::http::HeaderValue::from_static("aegis.example.com"),
+        );
+        cross.insert(
+            "origin",
+            axum::http::HeaderValue::from_static("https://evil.example"),
+        );
+        assert!(!is_valid_ws_origin(&cross));
+
+        // Loopback dev proxy allowed.
+        let mut local = HeaderMap::new();
+        local.insert(
+            "host",
+            axum::http::HeaderValue::from_static("127.0.0.1:8000"),
+        );
+        local.insert(
+            "origin",
+            axum::http::HeaderValue::from_static("http://localhost:5173"),
+        );
+        assert!(is_valid_ws_origin(&local));
     }
 }

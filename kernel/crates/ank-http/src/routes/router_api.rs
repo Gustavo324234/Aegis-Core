@@ -62,6 +62,7 @@ pub fn router() -> Router<AppState> {
         // router pick X?" instead of digging through server logs.
         .route("/stats", get(router_stats))
         .route("/v3/inspector", get(router_v3_inspector))
+        .route("/v3/feedback", post(submit_router_feedback))
         .route("/v3/harnesses/:id/install", post(install_cli_harness_route))
         .route("/v3/harnesses/:id/login", post(login_cli_harness_route))
         .route("/v3/harnesses/:id/toggle", put(toggle_cli_harness_route))
@@ -859,6 +860,57 @@ async fn router_v3_inspector(
             .inspector_snapshot(&auth.tenant_id, auth.is_master)
             .await,
     ))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct RouterFeedbackRequest {
+    pub model_id: String,
+    #[serde(default)]
+    pub task_type: Option<String>,
+    pub helpful: bool,
+}
+
+/// Record explicit user feedback (`👍`/`👎`) for a `(model, task)` decision.
+/// Negative feedback penalizes the model's short-term error window and evicts
+/// the caller's sticky routing decision so the next turn rotates cleanly.
+async fn submit_router_feedback(
+    State(state): State<AppState>,
+    auth: CitadelAuthenticated,
+    Json(req): Json<RouterFeedbackRequest>,
+) -> Result<Json<serde_json::Value>, AegisHttpError> {
+    let trimmed_model = req.model_id.trim();
+    if trimmed_model.is_empty() || trimmed_model.len() > 160 {
+        return Err(AegisHttpError::BadRequest(
+            "model_id must be 1..=160 characters".to_string(),
+        ));
+    }
+
+    let task = match req
+        .task_type
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("coding") | Some("code") => ank_core::pcb::TaskType::Code,
+        Some("planning") => ank_core::pcb::TaskType::Planning,
+        Some("analysis") => ank_core::pcb::TaskType::Analysis,
+        Some("summarization") => ank_core::pcb::TaskType::Summarization,
+        _ => ank_core::pcb::TaskType::Chat,
+    };
+
+    let router = state.router.read().await;
+    router
+        .tracker_ref()
+        .record_user_feedback(trimmed_model, task, req.helpful)
+        .await;
+    if !req.helpful {
+        router.invalidate_sticky(&auth.tenant_id).await;
+    }
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "evicted_sticky": !req.helpful
+    })))
 }
 
 async fn install_cli_harness_route(

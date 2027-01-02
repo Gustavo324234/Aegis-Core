@@ -35,13 +35,21 @@ opening up to the community — contributions of any kind are genuinely apprecia
 
 ---
 
-## 🎯 Active Contributor Workflow & 24/7 AutoDev
+## 🎯 Your First PR in 45 Minutes
 
-Before picking up a task or writing code:
+You do not need to learn the whole kernel to ship a great contribution. Pick one of these approachable tracks:
 
-1. Read **[AGENTS.md](AGENTS.md)** for zero-panic rules, security invariants, commit attribution, and verification commands.
+1. **React / TypeScript UI (`shell/ui/`):** UI polish, keyboard shortcuts, markdown exports, translations (`i18n.ts`), and Router Inspector views. Fast check: `cd shell/ui && npx tsc --noEmit && npm run lint && npx vitest run`.
+2. **Provider Presets & Catalog (`models.yaml` + `enginePresets.ts`):** Add or verify free-tier/OpenAI-compatible providers and endpoint defaults.
+3. **Self-Contained Rust Modules & Tests (`kernel/crates/`):** Targeted parser/guard helpers and unit tests that compile and run in seconds.
+4. **Python Sandbox (`tools/agent_sandbox/`):** Test prompts, conversational flows, and benchmark scenarios with zero Rust build required.
+
+Browse open starter tasks directly on [GitHub Issues (`good first issue`)](https://github.com/Gustavo324234/Aegis-Core/issues?q=is%3Aopen+label%3A%22good+first+issue%22) or read [docs/GOOD_FIRST_ISSUES.md](docs/GOOD_FIRST_ISSUES.md).
+
+### Contributor Workflow
+
+1. Read **[AGENTS.md](AGENTS.md)** for zero-panic rules, security invariants, and verification commands.
 2. Read **[docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md)** first to locate exact crates, routes, and UI components without broad searches.
-3. Discover real **`Good First Issues`** via **Aegis Dev Studio → Colaboradores & Onboarding**, where `dev_sync_scout_issues` generates up-to-date starter issues directly from the live repository scan.
 
 ### How the 24/7 AutoDev Branch Works (`aegis/autodev`)
 
@@ -73,18 +81,23 @@ Once a prompt or tool flow passes 100% in `tools/agent_sandbox/`, it can be port
 
 ## 🌟 Finding `Good First Issues` & Open Work
 
-Instead of maintaining a static table that quickly goes stale, Aegis generates starter tasks directly from the live repository:
+1. Browse [GitHub Issues labeled `good first issue`](https://github.com/Gustavo324234/Aegis-Core/issues?q=is%3Aopen+label%3A%22good+first+issue%22) or [`help wanted`](https://github.com/Gustavo324234/Aegis-Core/issues?q=is%3Aopen+label%3A%22help+wanted%22).
+2. Read [docs/GOOD_FIRST_ISSUES.md](docs/GOOD_FIRST_ISSUES.md) for curated 45-minute starter tasks with exact file paths and test commands.
+3. Check [governance/TICKETS_MASTER.md](governance/TICKETS_MASTER.md) for broader roadmap context and active epics.
 
-1. Open **Aegis Dev Studio → Colaboradores & Onboarding** and trigger **`dev_sync_scout_issues`** to sync fresh `Good First Issues` grounded in the current codebase.
-2. For broader roadmap context and active epics, check [governance/TICKETS_MASTER.md](governance/TICKETS_MASTER.md).
-3. Review recent verified autonomous commits on the `aegis/autodev` branch if you want to help test, polish, or split improvements into focused PRs.
+---
+
+## Licensing & Independence
+
+- **No CLA required:** Contributions are submitted under the same license as the repository (`AGPL-3.0-only`, inbound = outbound). You retain copyright to your work.
+- **100% standalone:** Aegis OS runs independently on localhost, Docker, or any reverse proxy (Caddy, Nginx, Tailscale) with no mandatory external cloud account.
 
 ---
 
 ## Before You Start
 
 1. Read [AGENTS.md](AGENTS.md) and [docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md).
-2. Check **Aegis Dev Studio → Colaboradores & Onboarding** (`dev_sync_scout_issues`) or [governance/TICKETS_MASTER.md](governance/TICKETS_MASTER.md) for open work.
+2. Pick an open issue from [GitHub Issues (`good first issue`)](https://github.com/Gustavo324234/Aegis-Core/issues?q=is%3Aopen+label%3A%22good+first+issue%22) or [docs/GOOD_FIRST_ISSUES.md](docs/GOOD_FIRST_ISSUES.md).
 3. If your change maps to an open ticket, mention its `CORE-XXX` ID in your PR.
 4. If you're building something new, open an Issue first so we can discuss scope.
 
@@ -192,11 +205,7 @@ The release pipeline reads commit types to generate version bumps:
 - `feat:` → minor
 - `chore:` → no bump
 
-Append the Aegis co-author trailer to every commit (required for autonomous and agent-assisted commits):
-
-```text
-Co-Authored-By: Aegis OS <aegisos@orioncrea.com>
-```
+Human contributors commit normally under their own Git identity — no special `Co-Authored-By` trailer is required. (The `Co-Authored-By: Aegis OS` trailer is appended automatically only when Aegis's autonomous Git bridge authors a commit.)
 
 ---
 

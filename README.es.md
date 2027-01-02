@@ -8,7 +8,7 @@
 >
 > Un solo binario en Rust. Multiusuario y cifrado por usuario. Traé tus claves gratuitas (Gemini, Groq, Cerebras, OpenRouter, GitHub Models… 14+ proveedores) — Aegis rota cuentas y proveedores antes de chocar con el límite `429`.
 
-[🇺🇸 Read in English](README.md) · [🗺️ Mapa de Arquitectura](docs/ARCHITECTURE_MAP.md) · [⚡ Spec Router v3](docs/architecture/router_v3.md) · [🗺️ Roadmap](ROADMAP.md) · [🤝 Contribuir](CONTRIBUTING.md)
+[🇺🇸 Read in English](README.md) · [🗺️ Mapa de Arquitectura](docs/ARCHITECTURE_MAP.md) · [⚡ Spec Router v3](docs/architecture/router_v3.md) · [📊 Benchmarks](docs/BENCHMARK.md) · [🤝 Contribuir](CONTRIBUTING.md)
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Build & Test](https://github.com/Gustavo324234/Aegis-Core/actions/workflows/publish-native.yml/badge.svg)](https://github.com/Gustavo324234/Aegis-Core/actions)
@@ -28,7 +28,23 @@ Si usás un asistente personal o de equipo chico con tiers gratuitos o de bajo c
 1. **Router v3 resiliente sobre tiers gratuitos:** Agrupa múltiples cuentas y 14+ proveedores compatibles con OpenAI (Gemini, Groq, Cerebras, SambaNova, GitHub Models, Mistral, DeepSeek, OpenRouter, Anthropic, OpenAI, xAI, Ollama y Ollama Cloud) además de CLI harnesses locales opcionales. Los errores se aíslan a la clave que falló, las cabeceras `x-ratelimit-*` enfrían claves antes del `429`, y el turno rota de proveedor sin cortar la ejecución.
 2. **Un binario, multiusuario y cifrado por usuario:** Instalá `ank-server` en tu VPS o servidor casero y dale cuenta a tu familia o equipo. Cada usuario tiene su propia base de datos aislada y cifrada con SQLCipher, sin necesitar Python ni Node para el servidor principal.
 3. **Memoria persistente y agentes en segundo plano:** Mantenés una sola conversación continua mientras los workers en segundo plano ejecutan tareas más largas (archivos, comandos, búsquedas) y avisan al terminar sin congelar el chat.
-4. **Canales donde ya estás:** UI web en React embebida (con el Router v3 Inspector en vivo), más integraciones en beta para Telegram, WhatsApp, MCP y Google Calendar.
+4. **Gateway OpenAI-compatible (`/v1`):** Creá virtual keys solo de inferencia (`sk-aegis-...`) en **Settings → Engine → Router v3 Inspector** y apuntá tu IDE, CLI o scripts a `http://localhost:8000/v1` para reutilizar el pool anti-`429` (sin exponer comandos, archivos ni memoria).
+5. **Canales donde ya estás:** UI web en React embebida (con el Router v3 Inspector en vivo), más integraciones en beta para Telegram, WhatsApp, MCP y Google Calendar.
+
+---
+
+## Usá Aegis como Gateway compatible con OpenAI (`/v1`)
+
+¿Ya tenés editores, scripts o herramientas que hablan la API de OpenAI? Apuntalos a Aegis con una virtual key stateless (`sk-aegis-...`) creada en **Settings → Engine → Router v3 Inspector**:
+
+```bash
+curl http://localhost:8000/v1/chat/completions \
+  -H "Authorization: Bearer sk-aegis-tu-virtual-key" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"auto","messages":[{"role":"user","content":"Hola!"}]}'
+```
+
+Las virtual keys son estrictamente **solo inferencia** (`scope: inference`): reutilizan el failover de Router v3 y los cooldowns de `x-ratelimit-*` sin exponer shell, archivos ni memoria del tenant. Mirá los benchmarks reproducibles en [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
 ---
 
@@ -38,7 +54,15 @@ Hay binarios nativos precompilados para Linux (`x86_64`, `arm64`), macOS (`arm64
 
 > **Nota de seguridad:** Si preferís auditar los scripts antes de ejecutarlos, descargalos primero. Para cualquier despliegue fuera de `localhost`, terminá HTTPS delante de Aegis (reverse proxy/túnel o `AEGIS_TLS_CERT`). Ver [SECURITY.md](SECURITY.md).
 
-### Linux / macOS
+### Linux y macOS (instalación local de usuario — sin `sudo`)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Gustavo324234/Aegis-Core/main/installer/install.sh | bash
+```
+
+Instala en `~/.local/bin` y `~/.local/share/aegis` verificando SHA-256. Funciona en Linux (`x86_64`, `arm64`) y macOS (Apple Silicon `arm64` e Intel `x86_64`).
+
+### Servidor Linux / VPS (servicio `systemd`)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Gustavo324234/Aegis-Core/main/installer/install.sh | sudo bash
@@ -50,12 +74,14 @@ curl -fsSL https://raw.githubusercontent.com/Gustavo324234/Aegis-Core/main/insta
 irm https://raw.githubusercontent.com/Gustavo324234/Aegis-Core/main/installer/install.ps1 | iex
 ```
 
-### Docker Compose
+### Docker Compose (zero-config)
 
 ```bash
 curl -fsSL -o docker-compose.yml https://raw.githubusercontent.com/Gustavo324234/Aegis-Core/main/installer/docker-compose.yml
 docker compose up -d
 ```
+
+No requiere `.env`: en el primer arranque `ank-server` auto-genera y persiste una clave raíz dentro del volumen `aegis_data` (también podés definir `AEGIS_ROOT_KEY` explícitamente si gestionás secretos por fuera).
 
 Al iniciar, abrí la URL de configuración que imprime el instalador (por defecto `http://localhost:8000`), agregá al menos una clave gratuita (por ejemplo Gemini u OpenRouter) en **Settings → Engine** y empezá a chatear.
 
@@ -113,7 +139,7 @@ Navegador / Canales (Web UI, Telegram, WhatsApp, MCP)
 Decisiones clave:
 - **LLMs como unidades probabilísticas:** Un scheduler determinístico en Rust maneja reintentos, rate limits, aislamiento y límites de herramientas.
 - **Disciplina zero-panic en CI:** El código Rust de producción niega `clippy::unwrap_used` y `clippy::expect_used` en CI.
-- **Profundizar:** [ARCHITECTURE.md](ARCHITECTURE.md) · [docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md) · [docs/architecture/router_v3.md](docs/architecture/router_v3.md) · [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md)
+- **Profundizar:** [ARCHITECTURE.md](ARCHITECTURE.md) · [docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md) · [docs/architecture/router_v3.md](docs/architecture/router_v3.md) · [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md) · [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
 
 ---
 
@@ -151,8 +177,8 @@ Ver [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md) para la referencia completa y
 
 Después de 9 meses desarrollando Aegis en solitario, lo abro a colaboradores interesados en IA autohospedada resiliente, ingeniería en Rust o UX local-first.
 
-- Elegí una tarea inicial en [GitHub Issues (`good first issue`)](https://github.com/Gustavo324234/Aegis-Core/issues?q=is%3Aopen+label%3A%22good+first+issue%22)
-- Leé [CONTRIBUTING.md](CONTRIBUTING.md) para la guía de arranque de 5 minutos
+- Elegí una tarea inicial en [GitHub Issues (`good first issue`)](https://github.com/Gustavo324234/Aegis-Core/issues?q=is%3Aopen+label%3A%22good+first+issue%22) o explorá el catálogo curado en [docs/GOOD_FIRST_ISSUES.md](docs/GOOD_FIRST_ISSUES.md)
+- Leé [CONTRIBUTING.md](CONTRIBUTING.md) para la guía de arranque de 5 minutos (sin CLA — inbound = outbound `AGPL-3.0-only`)
 - Revisá [docs/DOGFOODING.md](docs/DOGFOODING.md) para notas honestas de operación
 - Podés ayudar reportando bugs, probando particularidades de proveedores gratuitos, mejorando documentación o dejando una estrella
 

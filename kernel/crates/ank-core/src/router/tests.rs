@@ -41,6 +41,40 @@ mod normalize_url_tests {
     }
 
     #[test]
+    fn normalizes_local_openai_compatible_engines() {
+        assert_eq!(
+            super::super::normalize_provider_id("LM Studio"),
+            "lm_studio"
+        );
+        assert_eq!(
+            super::super::normalize_provider_id("llama.cpp"),
+            "llama_cpp"
+        );
+        assert_eq!(
+            super::super::normalize_provider_id("llama-cpp"),
+            "llama_cpp"
+        );
+        assert_eq!(super::super::normalize_provider_id("vLLM"), "vllm");
+        assert_eq!(super::super::normalize_provider_id("mlx-local"), "mlx");
+        assert_eq!(
+            normalize_chat_api_url("lm_studio", "http://localhost:1234".into()),
+            "http://localhost:1234/v1/chat/completions"
+        );
+        assert_eq!(
+            normalize_chat_api_url("llama_cpp", "http://localhost:8080/v1".into()),
+            "http://localhost:8080/v1/chat/completions"
+        );
+        assert_eq!(
+            normalize_chat_api_url("vllm", "http://localhost:8001".into()),
+            "http://localhost:8001/v1/chat/completions"
+        );
+        assert_eq!(
+            normalize_chat_api_url("mlx", "http://localhost:8080".into()),
+            "http://localhost:8080/v1/chat/completions"
+        );
+    }
+
+    #[test]
     fn ignores_non_ollama_providers() {
         // A different provider that happens to end in /api/chat is left alone.
         let url = "https://example.com/api/chat".to_string();

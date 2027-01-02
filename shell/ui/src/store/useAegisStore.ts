@@ -94,6 +94,21 @@ export const useAegisStore = create<AegisState>()(
                         }
                     } catch { /* ignore */ }
                     state.setHydrated(true);
+                    if (!state.sessionKey && typeof window !== 'undefined' && typeof fetch === 'function') {
+                        void fetch('/api/auth/session', { credentials: 'same-origin' })
+                            .then((res) => (res.ok ? res.json() : null))
+                            .then((data: { authenticated?: boolean; tenant_id?: string; role?: string; session_token?: string } | null) => {
+                                if (data?.authenticated && data.tenant_id && data.session_token) {
+                                    const current = useAegisStore.getState();
+                                    if (!current.sessionKey) {
+                                        current.setAuth(data.tenant_id, data.session_token, {
+                                            isOwner: data.role === 'owner' || data.role === 'admin',
+                                        });
+                                    }
+                                }
+                            })
+                            .catch(() => { /* ignore offline resume failure */ });
+                    }
                 }
             },
             partialize: (state) => ({

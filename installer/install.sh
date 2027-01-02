@@ -43,12 +43,15 @@ AI_MODEL=""
 AEGIS_HTTP_PORT="8000"
 ADVANCED_INSTALL="${AEGIS_ADVANCED_INSTALL:-false}"
 DRY_RUN="false"
+USER_INSTALL="false"
+OS_TYPE="linux"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --advanced|-a) ADVANCED_INSTALL="true"; shift ;;
         --docker)      INSTALL_MODE="2"; shift ;;
         --dry-run)     DRY_RUN="true"; shift ;;
+        --user)        USER_INSTALL="true"; shift ;;
         --nightly)     RELEASE_TAG_EXPLICIT="nightly"; shift ;;
         --stable)      RELEASE_TAG_EXPLICIT=""; shift ;;
         --tag)         RELEASE_TAG_EXPLICIT="${2:-}"; shift; [[ $# -gt 0 ]] && shift ;;
@@ -57,10 +60,31 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-log()     { echo "[INFO] $(date '+%H:%M:%S') - $1" >> "$LOG_FILE"; echo -e "${CYAN}  ->${NC} $1"; }
-success() { echo "[OK]   $(date '+%H:%M:%S') - $1" >> "$LOG_FILE"; echo -e "${GREEN}  [OK]${NC} $1"; }
-warn()    { echo "[WARN] $(date '+%H:%M:%S') - $1" >> "$LOG_FILE"; echo -e "${YELLOW}  [!]${NC} $1"; }
-error()   { echo "[ERROR] $(date '+%H:%M:%S') - $1" >> "$LOG_FILE"; echo -e "${RED}[ERROR]${NC} $1" >&2; exit 1; }
+detect_os() {
+    case "$(uname -s)" in
+        Darwin)
+            OS_TYPE="macos"
+            USER_INSTALL="true"
+            ;;
+        Linux)
+            OS_TYPE="linux"
+            if [[ "$EUID" -ne 0 && "$USER_INSTALL" != "true" ]]; then
+                USER_INSTALL="true"
+                echo -e "${CYAN}  ->${NC} Non-root user detected on Linux — switching to local user-mode install (~/.local/bin)."
+                echo -e "${CYAN}  ->${NC} For a systemd server daemon on Ubuntu/Debian, re-run with: sudo bash install.sh"
+            fi
+            ;;
+        *)
+            echo -e "${RED}[ERROR]${NC} Unsupported OS: $(uname -s). Use installer/install.ps1 on Windows." >&2
+            exit 1
+            ;;
+    esac
+}
+
+log()     { [[ -n "${LOG_FILE:-}" ]] && touch "$LOG_FILE" 2>/dev/null && echo "[INFO] $(date '+%H:%M:%S') - $1" >> "$LOG_FILE" || true; echo -e "${CYAN}  ->${NC} $1"; }
+success() { [[ -n "${LOG_FILE:-}" ]] && touch "$LOG_FILE" 2>/dev/null && echo "[OK]   $(date '+%H:%M:%S') - $1" >> "$LOG_FILE" || true; echo -e "${GREEN}  [OK]${NC} $1"; }
+warn()    { [[ -n "${LOG_FILE:-}" ]] && touch "$LOG_FILE" 2>/dev/null && echo "[WARN] $(date '+%H:%M:%S') - $1" >> "$LOG_FILE" || true; echo -e "${YELLOW}  [!]${NC} $1"; }
+error()   { [[ -n "${LOG_FILE:-}" ]] && touch "$LOG_FILE" 2>/dev/null && echo "[ERROR] $(date '+%H:%M:%S') - $1" >> "$LOG_FILE" || true; echo -e "${RED}[ERROR]${NC} $1" >&2; exit 1; }
 
 # CORE-457 — resolve which GitHub release actually ships the installer assets.
 #
@@ -85,14 +109,26 @@ resolve_release_candidates() {
         2>/dev/null || true)
 
     if [[ -n "$api_json" ]]; then
-        # tag_name and prerelease alternate once per release object, so pair them
-        # up and emit only non-prerelease product tags (vX.Y.Z).
+        # Portable JSON extraction (works with GNU grep and macOS BSD awk/sed).
         local stable_tags=""
         stable_tags=$(printf '%s\n' "$api_json" | \
-            grep -oP '"tag_name":\s*"\K[^"]+|"prerelease":\s*\K[a-z]+' | \
-            awk 'NR % 2 == 1 { tag = $1 }
-                 NR % 2 == 0 { if (tag ~ /^v[0-9]/ && $1 == "false") print tag }' \
-            || true)
+            awk '
+                /"tag_name"[[:space:]]*:/ {
+                    line = $0
+                    sub(/.*"tag_name"[[:space:]]*:[[:space:]]*"/, "", line)
+                    sub(/".*/, "", line)
+                    tag = line
+                }
+                /"prerelease"[[:space:]]*:/ {
+                    line = $0
+                    sub(/.*"prerelease"[[:space:]]*:[[:space:]]*/, "", line)
+                    sub(/[^a-z].*/, "", line)
+                    if (tag ~ /^v[0-9]/ && line == "false") {
+                        print tag
+                    }
+                    tag = ""
+                }
+            ' || true)
         local tag
         for tag in $stable_tags; do
             printf '%s\n' "$tag"
@@ -164,11 +200,35 @@ check_root() {
 
 detect_arch() {
     case "$(uname -m)" in
-        x86_64)  ARCH="x86_64" ;;
-        aarch64) ARCH="arm64" ;;
-        *)       error "Unsupported architecture: $(uname -m)" ;;
+        x86_64|amd64)  ARCH="x86_64" ;;
+        aarch64|arm64) ARCH="arm64" ;;
+        *)             error "Unsupported architecture: $(uname -m)" ;;
     esac
-    log "Architecture: ${ARCH}"
+    log "Platform: ${OS_TYPE} / ${ARCH}"
+}
+
+is_port_in_use() {
+    local port="$1"
+    if command -v ss >/dev/null 2>&1; then
+        ss -tln 2>/dev/null | grep -q ":${port} " && return 0
+        return 1
+    fi
+    if command -v lsof >/dev/null 2>&1; then
+        lsof -nP -iTCP:"${port}" -sTCP:LISTEN >/dev/null 2>&1 && return 0
+        return 1
+    fi
+    return 1
+}
+
+pick_free_port_non_interactive() {
+    local p
+    for p in 8000 8080 8090; do
+        if ! is_port_in_use "$p"; then
+            AEGIS_HTTP_PORT="$p"
+            return 0
+        fi
+    done
+    error "Ports 8000, 8080, and 8090 are all in use. Free one port and retry."
 }
 
 # --- System Audit ---
@@ -517,7 +577,7 @@ install_native() {
 
     if [[ "$SETUP_HTTPS" == "true" && "$SETUP_CADDY" == "true" ]]; then
         install_caddy
-    elif [[ "$SETUP_HTTPS" != "true" ]]; then
+    elif [[ "${AEGIS_ENABLE_CLOUDFLARE_TUNNEL:-0}" == "1" ]]; then
         install_cloudflared
     fi
 
@@ -919,8 +979,7 @@ wait_and_show() {
 
         if [[ "$SETUP_HTTPS" != "true" && -z "$tunnel_url" ]]; then
             echo ""
-            echo -e "${YELLOW}  Note: Cloudflare Tunnel is still initializing.${NC}"
-            echo -e "  Run ${CYAN}sudo aegis status${NC} in a few minutes to get the HTTPS URL."
+            echo -e "  ${CYAN}Tip:${NC} Put Aegis behind Caddy, Nginx, Tailscale, or your reverse proxy for HTTPS."
         fi
         echo -e "${GREEN}################################################################${NC}"
         echo ""
@@ -938,12 +997,297 @@ wait_and_show() {
     fi
 }
 
+install_user_mode() {
+    local user_bin_dir="${HOME}/.local/bin"
+    local user_data_dir="${HOME}/.local/share/aegis"
+    local user_ui_dir="${user_data_dir}/ui"
+    local user_config_dir="${HOME}/.config/aegis"
+    local user_env_file="${user_config_dir}/aegis.env"
+    LOG_FILE="${user_data_dir}/install.log"
+
+    mkdir -p "$user_bin_dir" "$user_data_dir/logs" "$user_data_dir/plugins" "$user_data_dir/users" \
+        "$user_ui_dir" "$user_config_dir/agents" "$user_config_dir/modules"
+    touch "$LOG_FILE"
+    chmod 600 "$LOG_FILE"
+
+    print_banner
+    log "Starting user-mode installation (${OS_TYPE}/${ARCH}) — no sudo required."
+    detect_arch
+    pick_free_port_non_interactive
+    log "HTTP port: ${AEGIS_HTTP_PORT}"
+
+    local archive_file=""
+    if [[ "$OS_TYPE" == "macos" ]]; then
+        if ! command -v unzip >/dev/null 2>&1; then
+            error "'unzip' is required on macOS to extract the release archive."
+        fi
+        archive_file="ank-server-macos-${ARCH}.zip"
+    else
+        archive_file="ank-server-linux-${ARCH}.tar.gz"
+    fi
+
+    local release_url=""
+    local candidate=""
+    local tried=""
+    local tmp_dir
+    tmp_dir=$(mktemp -d)
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmp_dir'" EXIT
+
+    while IFS= read -r candidate; do
+        [[ -n "$candidate" ]] || continue
+        tried="${tried} ${candidate}"
+        local candidate_url="https://github.com/${GITHUB_ORG}/${GITHUB_REPO}/releases/download/${candidate}"
+        log "Downloading ${archive_file} (${candidate})..."
+        if curl -L --fail --progress-bar "${candidate_url}/${archive_file}" -o "${tmp_dir}/${archive_file}"; then
+            RELEASE_TAG="$candidate"
+            release_url="$candidate_url"
+            break
+        fi
+        warn "Release '${candidate}' does not ship ${archive_file} — trying next channel..."
+    done < <(resolve_release_candidates)
+
+    [[ -n "$release_url" ]] || error "Could not download ${archive_file} from any release channel (tried:${tried})."
+    success "Release channel: ${RELEASE_TAG}"
+
+    local bin_sha=""
+    bin_sha=$(curl -L --fail --silent "${release_url}/${archive_file}.sha256" | awk '{print $1}' || true)
+    if [[ -n "$bin_sha" ]]; then
+        verify_sha256 "${tmp_dir}/${archive_file}" "$bin_sha"
+    else
+        warn "SHA256 checksum not found for ${archive_file} — continuing with warning."
+    fi
+
+    if [[ "$OS_TYPE" == "macos" ]]; then
+        unzip -oq "${tmp_dir}/${archive_file}" -d "$tmp_dir"
+        mv "${tmp_dir}/ank-server-macos-${ARCH}" "${user_bin_dir}/ank-server"
+        mv "${tmp_dir}/ank-cli-macos-${ARCH}" "${user_bin_dir}/ank-cli"
+        chmod +x "${user_bin_dir}/ank-server" "${user_bin_dir}/ank-cli"
+        xattr -d com.apple.quarantine "${user_bin_dir}/ank-server" "${user_bin_dir}/ank-cli" 2>/dev/null || true
+    else
+        tar -xzf "${tmp_dir}/${archive_file}" -C "$tmp_dir"
+        mv "${tmp_dir}/ank-server-linux-${ARCH}" "${user_bin_dir}/ank-server"
+        mv "${tmp_dir}/ank-cli-linux-${ARCH}" "${user_bin_dir}/ank-cli"
+        chmod +x "${user_bin_dir}/ank-server" "${user_bin_dir}/ank-cli"
+    fi
+
+    if ! "${user_bin_dir}/ank-server" --version >/dev/null 2>&1; then
+        local run_err
+        run_err=$("${user_bin_dir}/ank-server" --version 2>&1 || true)
+        error "Downloaded ank-server binary failed to run: ${run_err}"
+    fi
+    success "ank-server -> ${user_bin_dir}/ank-server"
+
+    log "Downloading UI assets..."
+    curl -L --fail --progress-bar \
+        "${release_url}/ui-dist.tar.gz" -o "${tmp_dir}/ui-dist.tar.gz" \
+        || error "Failed to download UI assets."
+    local ui_sha=""
+    ui_sha=$(curl -L --fail --silent "${release_url}/ui-dist.tar.gz.sha256" | awk '{print $1}' || true)
+    if [[ -n "$ui_sha" ]]; then
+        verify_sha256 "${tmp_dir}/ui-dist.tar.gz" "$ui_sha"
+    fi
+    tar -xzf "${tmp_dir}/ui-dist.tar.gz" -C "$user_ui_dir"
+    success "UI assets -> ${user_ui_dir}"
+
+    local optional_pkg
+    for optional_pkg in "agents-config.tar.gz:${user_config_dir}/agents" "modules-config.tar.gz:${user_config_dir}/modules"; do
+        local pkg_name="${optional_pkg%%:*}"
+        local pkg_dest="${optional_pkg#*:}"
+        if curl -L --fail --silent "${release_url}/${pkg_name}" -o "${tmp_dir}/${pkg_name}" 2>/dev/null; then
+            local pkg_sha=""
+            pkg_sha=$(curl -L --fail --silent "${release_url}/${pkg_name}.sha256" | awk '{print $1}' || true)
+            if [[ -n "$pkg_sha" ]]; then
+                verify_sha256 "${tmp_dir}/${pkg_name}" "$pkg_sha"
+            fi
+            tar -xzf "${tmp_dir}/${pkg_name}" -C "$pkg_dest"
+        fi
+    done
+
+    if [[ ! -f "$user_env_file" ]]; then
+        cat > "$user_env_file" <<EOF
+AEGIS_DATA_DIR=${user_data_dir}
+UI_DIST_PATH=${user_ui_dir}
+AEGIS_AGENTS_CONFIG_DIR=${user_config_dir}/agents
+AEGIS_MODULES_DIR=${user_config_dir}/modules
+AEGIS_HTTP_PORT=${AEGIS_HTTP_PORT}
+ANK_HTTP_PORT=${AEGIS_HTTP_PORT}
+AEGIS_MODEL_PROFILE=${INFERENCE_PROFILE}
+DEFAULT_MODEL_PREF=CloudOnly
+EOF
+        if command -v openssl >/dev/null 2>&1; then
+            printf 'AEGIS_ROOT_KEY=%s\n' "$(openssl rand -hex 32)" >> "$user_env_file"
+        fi
+        chmod 600 "$user_env_file"
+        success "Config written -> ${user_env_file}"
+    else
+        warn "Existing ${user_env_file} preserved."
+    fi
+
+    cat > "${user_bin_dir}/aegis" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+ENV_FILE="${HOME}/.config/aegis/aegis.env"
+DATA_DIR="${HOME}/.local/share/aegis"
+BIN="${HOME}/.local/bin/ank-server"
+PID_FILE="${DATA_DIR}/ank-server.pid"
+LOG_OUT="${DATA_DIR}/logs/ank-server.log"
+
+mkdir -p "${DATA_DIR}/logs"
+if [[ -f "$ENV_FILE" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    source "$ENV_FILE"
+    set +a
+fi
+PORT="${AEGIS_HTTP_PORT:-8000}"
+
+is_running() {
+    [[ -f "$PID_FILE" ]] || return 1
+    local pid
+    pid=$(cat "$PID_FILE" 2>/dev/null || true)
+    [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+}
+
+case "${1:-status}" in
+    start)
+        if is_running; then
+            echo "Aegis is already running (PID $(cat "$PID_FILE")) at http://localhost:${PORT}"
+            exit 0
+        fi
+        nohup "$BIN" >> "$LOG_OUT" 2>&1 &
+        echo $! > "$PID_FILE"
+        echo "Aegis started (PID $!) -> http://localhost:${PORT}"
+        ;;
+    stop)
+        if is_running; then
+            kill "$(cat "$PID_FILE")" 2>/dev/null || true
+            rm -f "$PID_FILE"
+            echo "Aegis stopped."
+        else
+            rm -f "$PID_FILE"
+            echo "Aegis is not running."
+        fi
+        ;;
+    restart)
+        "$0" stop
+        sleep 1
+        "$0" start
+        ;;
+    status)
+        if is_running; then
+            echo "Aegis is running (PID $(cat "$PID_FILE")) -> http://localhost:${PORT}"
+            curl -fsS "http://127.0.0.1:${PORT}/health" 2>/dev/null || true
+            echo ""
+        else
+            echo "Aegis is stopped."
+            exit 1
+        fi
+        ;;
+    logs)
+        tail -n "${2:-100}" -f "$LOG_OUT"
+        ;;
+    version)
+        "$BIN" --version
+        ;;
+    doctor)
+        JSON_MODE="false"
+        if [[ "${2:-}" == "--json" ]]; then
+            JSON_MODE="true"
+        fi
+        CPU_CORES=1
+        if command -v nproc >/dev/null 2>&1; then
+            CPU_CORES=$(nproc)
+        elif command -v sysctl >/dev/null 2>&1; then
+            CPU_CORES=$(sysctl -n hw.ncpu 2>/dev/null || echo 1)
+        fi
+        RAM_GB=0
+        if command -v free >/dev/null 2>&1; then
+            RAM_GB=$(free -g | awk '/^Mem:/{print $2}' || echo 0)
+        elif command -v sysctl >/dev/null 2>&1; then
+            MEM_BYTES=$(sysctl -n hw.memsize 2>/dev/null || echo 0)
+            RAM_GB=$(( MEM_BYTES / 1024 / 1024 / 1024 ))
+        fi
+        GPU_INFO="none"
+        if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1; then
+            GPU_INFO=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -n 1 || echo "NVIDIA GPU")
+        elif [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]]; then
+            GPU_INFO="Apple Silicon (Metal)"
+        fi
+        REC="CloudOnly (free-tier key pool)"
+        if [[ "$GPU_INFO" != "none" || "$RAM_GB" -ge 16 ]]; then
+            REC="Hybrid or LocalOnly (local models + free-tier cloud failover)"
+        elif [[ "$RAM_GB" -ge 8 ]]; then
+            REC="Hybrid (7B Q4 local + free-tier cloud failover)"
+        fi
+        API_OK="false"
+        curl -fsS --max-time 2 "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1 && API_OK="true"
+        OLLAMA_UP="false"; LMSTUDIO_UP="false"; LLAMACPP_UP="false"
+        curl -fsS --max-time 1 "http://127.0.0.1:11434/v1/models" >/dev/null 2>&1 && OLLAMA_UP="true"
+        curl -fsS --max-time 1 "http://127.0.0.1:1234/v1/models" >/dev/null 2>&1 && LMSTUDIO_UP="true"
+        curl -fsS --max-time 1 "http://127.0.0.1:8080/v1/models" >/dev/null 2>&1 && LLAMACPP_UP="true"
+        if [[ "$JSON_MODE" == "true" ]]; then
+            printf '{"mode":"user","port":%s,"api_healthy":%s,"cpu_cores":%s,"ram_gb":%s,"gpu":"%s","recommended_mode":"%s","local_runtimes":{"ollama":%s,"lm_studio":%s,"llama_cpp_or_mlx":%s}}\n' \
+                "$PORT" "$API_OK" "$CPU_CORES" "$RAM_GB" "$GPU_INFO" "$REC" "$OLLAMA_UP" "$LMSTUDIO_UP" "$LLAMACPP_UP"
+        else
+            echo "--- Aegis OS Doctor (user mode) ---"
+            echo "  API healthy:     ${API_OK} (http://127.0.0.1:${PORT}/health)"
+            echo "  Hardware:        ${CPU_CORES} CPU cores | ${RAM_GB} GB RAM | GPU: ${GPU_INFO}"
+            echo "  Local runtimes:  Ollama=${OLLAMA_UP} | LM Studio=${LMSTUDIO_UP} | llama.cpp/MLX=${LLAMACPP_UP}"
+            echo "  Recommended:     ${REC}"
+        fi
+        ;;
+    *)
+        echo "Usage: aegis {start|stop|restart|status|doctor [--json]|logs [N]|version}"
+        ;;
+esac
+EOF
+    chmod +x "${user_bin_dir}/aegis"
+    success "User CLI installed -> ${user_bin_dir}/aegis"
+
+    "${user_bin_dir}/aegis" restart >/dev/null 2>&1 || "${user_bin_dir}/aegis" start
+
+    log "Waiting for Aegis to initialize (max 30s)..."
+    local attempts=0
+    local ready="false"
+    while [[ $attempts -lt 15 ]]; do
+        if curl -s "http://127.0.0.1:${AEGIS_HTTP_PORT}/health" 2>/dev/null | grep -q "Online"; then
+            ready="true"
+            break
+        fi
+        sleep 2
+        attempts=$((attempts + 1))
+    done
+
+    echo ""
+    echo -e "${GREEN}################################################################${NC}"
+    echo -e "${GREEN}#        AEGIS OS — USER-MODE INSTALLATION COMPLETE            #${NC}"
+    echo -e "${GREEN}################################################################${NC}"
+    echo ""
+    if [[ "$ready" == "true" ]]; then
+        echo -e "  Status:    ${GREEN}Online${NC}"
+    else
+        echo -e "  Status:    ${YELLOW}Starting (check: ${user_bin_dir}/aegis logs)${NC}"
+    fi
+    echo -e "  Open URL:  ${CYAN}http://localhost:${AEGIS_HTTP_PORT}${NC}"
+    echo -e "  Config:    ${user_env_file}"
+    echo -e "  Data:      ${user_data_dir}"
+    echo -e "  Logs:      ${user_data_dir}/logs/ank-server.log"
+    echo ""
+    case ":${PATH}:" in
+        *":${user_bin_dir}:"*) ;;
+        *) echo -e "  ${YELLOW}Add to PATH:${NC} export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
+    esac
+    echo -e "  Manage:    ${CYAN}aegis status | aegis logs | aegis stop | aegis restart${NC}"
+    echo -e "${GREEN}################################################################${NC}"
+}
+
 print_dry_run_plan() {
     local arch_detected
     case "$(uname -m)" in
-        x86_64)  arch_detected="x86_64" ;;
-        aarch64) arch_detected="arm64" ;;
-        *)       arch_detected="$(uname -m)" ;;
+        x86_64|amd64)  arch_detected="x86_64" ;;
+        aarch64|arm64) arch_detected="arm64" ;;
+        *)             arch_detected="$(uname -m)" ;;
     esac
 
     local resolved_tag
@@ -951,51 +1295,65 @@ print_dry_run_plan() {
     [[ -z "$resolved_tag" ]] && resolved_tag="nightly"
 
     local candidate_port="8000"
-    if command -v ss &>/dev/null; then
-        for p in 8000 8080 8090; do
-            if ! ss -tln 2>/dev/null | grep -q ":${p} "; then
-                candidate_port="$p"
-                break
-            fi
-        done
-    fi
+    local p
+    for p in 8000 8080 8090; do
+        if ! is_port_in_use "$p"; then
+            candidate_port="$p"
+            break
+        fi
+    done
 
-    local mode_label="native (systemd)"
-    [[ "$INSTALL_MODE" == "2" ]] && mode_label="docker"
     local base_url="https://github.com/${GITHUB_ORG}/${GITHUB_REPO}/releases/download/${resolved_tag}"
+    local server_pkg="ank-server-linux-${arch_detected}.tar.gz"
+    [[ "$OS_TYPE" == "macos" ]] && server_pkg="ank-server-macos-${arch_detected}.zip"
 
     echo -e "${YELLOW}[DRY RUN] No changes will be made to this system.${NC}"
     echo ""
-    echo "  Architecture:   ${arch_detected}"
-    echo "  Install mode:   ${mode_label}"
-    echo "  Release tag:    ${resolved_tag}"
-    echo "  HTTP port:      ${candidate_port} (read-only probe)"
-    echo ""
-    echo "  Planned directories:"
-    echo "    Config dir:   ${CONFIG_DIR}  (env: ${ENV_FILE})"
-    echo "    Binary dir:   ${BIN_DIR}"
-    echo "    Data dir:     ${DATA_DIR}"
-    echo "    UI dist:      ${UI_DIST_PATH}"
-    echo "    Install root: ${INSTALL_ROOT}"
-    echo "    Log file:     ${LOG_FILE}"
-    echo ""
-    echo "  Planned downloads:"
-    echo "    Server:       ${base_url}/ank-server-linux-${arch_detected}.tar.gz"
-    echo "    UI bundle:    ${base_url}/ui-dist.tar.gz"
-    echo ""
-    if [[ "$INSTALL_MODE" == "1" ]]; then
-        echo "  Systemd unit:   /etc/systemd/system/aegis.service"
+    echo "  Platform:       ${OS_TYPE} / ${arch_detected}"
+    if [[ "$USER_INSTALL" == "true" ]]; then
+        echo "  Install mode:   user-mode (no sudo, ~/.local/bin)"
+        echo "  Release tag:    ${resolved_tag}"
+        echo "  HTTP port:      ${candidate_port} (read-only probe)"
+        echo ""
+        echo "  Planned directories:"
+        echo "    Binary dir:   ${HOME}/.local/bin"
+        echo "    Config dir:   ${HOME}/.config/aegis"
+        echo "    Data dir:     ${HOME}/.local/share/aegis"
+        echo "    UI dist:      ${HOME}/.local/share/aegis/ui"
     else
-        echo "  Docker root:    ${INSTALL_ROOT} (docker compose)"
+        local mode_label="native (systemd)"
+        [[ "$INSTALL_MODE" == "2" ]] && mode_label="docker"
+        echo "  Install mode:   ${mode_label}"
+        echo "  Release tag:    ${resolved_tag}"
+        echo "  HTTP port:      ${candidate_port} (read-only probe)"
+        echo ""
+        echo "  Planned directories:"
+        echo "    Config dir:   ${CONFIG_DIR}  (env: ${ENV_FILE})"
+        echo "    Binary dir:   ${BIN_DIR}"
+        echo "    Data dir:     ${DATA_DIR}"
+        echo "    UI dist:      ${UI_DIST_PATH}"
+        echo "    Install root: ${INSTALL_ROOT}"
+        echo "    Log file:     ${LOG_FILE}"
     fi
     echo ""
-    echo "  Run without --dry-run (as root) to perform the installation."
+    echo "  Planned downloads:"
+    echo "    Server:       ${base_url}/${server_pkg}"
+    echo "    UI bundle:    ${base_url}/ui-dist.tar.gz"
+    echo ""
+    echo "  Run without --dry-run to perform the installation."
 }
 
 # --- Main ---
+detect_os
+
 if [[ "$DRY_RUN" == "true" ]]; then
     print_banner
     print_dry_run_plan
+    exit 0
+fi
+
+if [[ "$USER_INSTALL" == "true" ]]; then
+    install_user_mode
     exit 0
 fi
 

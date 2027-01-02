@@ -163,6 +163,12 @@ fn counter_for_harness(id: &str) -> Arc<AtomicUsize> {
     Arc::new(AtomicUsize::new(0))
 }
 
+/// Returns whether `npm` is available on the host so optional CLI harness
+/// installation controls can be hidden on minimal servers without Node.js.
+pub fn is_cli_installer_available() -> bool {
+    resolve_binary_path("npm").is_some()
+}
+
 /// Returns the current number of active subagent runs dispatched to `id`.
 pub fn harness_in_flight(id: &str) -> usize {
     counter_for_harness(id).load(Ordering::Acquire)
@@ -1171,5 +1177,13 @@ mod tests {
             assert_eq!(harness_in_flight(test_id), baseline + 1);
         }
         assert_eq!(harness_in_flight(test_id), baseline);
+    }
+
+    #[test]
+    fn is_cli_installer_available_matches_npm_resolution() {
+        assert_eq!(
+            is_cli_installer_available(),
+            resolve_binary_path("npm").is_some()
+        );
     }
 }

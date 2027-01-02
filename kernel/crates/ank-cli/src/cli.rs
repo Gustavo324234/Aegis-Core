@@ -70,6 +70,15 @@ pub(crate) enum Commands {
         #[arg(long, default_value = "plugin_signer.key")]
         secret: String,
     },
+    /// Adapter JSON-RPC 2.0 sobre stdio para editores e IDEs (usa /v1)
+    StdioRpc {
+        /// URL base de Aegis (default: http://127.0.0.1:8000)
+        #[arg(long, env = "AEGIS_BASE_URL")]
+        base_url: Option<String>,
+        /// Virtual key sk-aegis-... (solo inferencia)
+        #[arg(long, env = "AEGIS_VIRTUAL_KEY")]
+        virtual_key: Option<String>,
+    },
 
     // ── comandos gRPC legados para retrocompatibilidad ───────────────────────
     /// Renderiza la telemetría del sistema (gRPC)

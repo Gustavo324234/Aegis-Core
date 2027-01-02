@@ -17,6 +17,7 @@ const BOOTSTRAP_RATE_BUCKET: &str = "__bootstrap_setup__";
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/bootstrap-status", axum::routing::get(bootstrap_status))
+        .route("/session", axum::routing::get(resume_session))
         .route("/login", post(login))
         .route("/logout", post(logout))
         .route("/setup", post(setup))
@@ -437,6 +438,40 @@ async fn bootstrap_master_with_token(
     Ok(())
 }
 
+pub async fn resume_session(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Json<serde_json::Value> {
+    let token = crate::citadel::extract_session_token(&headers)
+        .or_else(|| crate::citadel::extract_session_cookie(&headers));
+    let Some(tok) = token else {
+        return Json(serde_json::json!({ "authenticated": false }));
+    };
+    match state.session_store.resolve(&tok, None) {
+        Ok(auth) => Json(serde_json::json!({
+            "authenticated": true,
+            "tenant_id": auth.tenant_id,
+            "role": if auth.is_master { "owner" } else { "tenant" },
+            "session_token": tok,
+        })),
+        Err(_) => Json(serde_json::json!({ "authenticated": false })),
+    }
+}
+
+fn attach_session_cookie(
+    mut resp: axum::response::Response,
+    headers: &HeaderMap,
+    token: &str,
+    ttl_secs: u64,
+) -> axum::response::Response {
+    let cookie = crate::citadel::build_session_cookie(token, ttl_secs, headers);
+    if let Ok(val) = axum::http::HeaderValue::from_str(&cookie) {
+        resp.headers_mut()
+            .insert(axum::http::header::SET_COOKIE, val);
+    }
+    resp
+}
+
 #[utoipa::path(
     post,
     path = "/api/auth/login",
@@ -453,7 +488,8 @@ pub async fn login(
     OptionalPeerAddr(peer_addr): OptionalPeerAddr,
     headers: HeaderMap,
     Json(body): Json<AuthRequest>,
-) -> Result<Json<LoginResponse>, AegisHttpError> {
+) -> Result<axum::response::Response, AegisHttpError> {
+    use axum::response::IntoResponse;
     let ip = client_ip(peer_addr, &headers);
 
     match state
@@ -498,13 +534,15 @@ pub async fn login(
                     .unwrap_or(false);
             let role_label = if is_owner { "owner" } else { "tenant" };
             let (token, ttl) = state.session_store.issue(&body.tenant_id, &hash, is_owner);
-            return Ok(Json(LoginResponse {
+            let resp = Json(LoginResponse {
                 message: "Citadel Handshake Successful".to_string(),
                 status: "authenticated".to_string(),
                 role: role_label.to_string(),
-                session_token: Some(token),
+                session_token: Some(token.clone()),
                 expires_in_secs: Some(ttl),
-            }));
+            })
+            .into_response();
+            return Ok(attach_session_cookie(resp, &headers, &token, ttl));
         }
         Err(e) if e.to_string().contains("PASSWORD_MUST_CHANGE") => {
             state.auth_rate_limiter.reset(ip, &body.tenant_id);
@@ -514,7 +552,8 @@ pub async fn login(
                 role: "tenant".to_string(),
                 session_token: None,
                 expires_in_secs: None,
-            }));
+            })
+            .into_response());
         }
         _ => {}
     }
@@ -527,23 +566,33 @@ pub async fn login(
     if is_master {
         state.auth_rate_limiter.reset(ip, &body.tenant_id);
         let (token, ttl) = state.session_store.issue(&body.tenant_id, &hash, true);
-        return Ok(Json(LoginResponse {
+        let resp = Json(LoginResponse {
             message: "Citadel Handshake Successful".to_string(),
             status: "authenticated".to_string(),
             role: "admin".to_string(),
-            session_token: Some(token),
+            session_token: Some(token.clone()),
             expires_in_secs: Some(ttl),
-        }));
+        })
+        .into_response();
+        return Ok(attach_session_cookie(resp, &headers, &token, ttl));
     }
 
     Err(AegisHttpError::Citadel(CitadelError::Unauthorized))
 }
 
-pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Json<LogoutResponse> {
+pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> axum::response::Response {
+    use axum::response::IntoResponse;
     let revoked = extract_session_token(&headers)
+        .or_else(|| crate::citadel::extract_session_cookie(&headers))
         .map(|tok| state.session_store.revoke_token(&tok))
         .unwrap_or(false);
-    Json(LogoutResponse { revoked })
+    let mut resp = Json(LogoutResponse { revoked }).into_response();
+    let clear = crate::citadel::build_clear_session_cookie(&headers);
+    if let Ok(val) = axum::http::HeaderValue::from_str(&clear) {
+        resp.headers_mut()
+            .insert(axum::http::header::SET_COOKIE, val);
+    }
+    resp
 }
 
 #[utoipa::path(
@@ -882,6 +931,10 @@ fn provider_endpoint_and_default_model(canonical: &str) -> (&'static str, &'stat
             "https://api.openai.com/v1/chat/completions",
             "openai/gpt-4o-mini",
         ),
+        "lm_studio" => ("http://localhost:1234/v1/chat/completions", "local-model"),
+        "llama_cpp" => ("http://localhost:8080/v1/chat/completions", "local-model"),
+        "vllm" => ("http://localhost:8001/v1/chat/completions", "local-model"),
+        "mlx" => ("http://localhost:8080/v1/chat/completions", "local-model"),
         _ => (
             "https://openrouter.ai/api/v1/chat/completions",
             "openrouter/free",
@@ -907,7 +960,7 @@ pub async fn quick_personal_setup(
     OptionalPeerAddr(peer_addr): OptionalPeerAddr,
     headers: HeaderMap,
     Json(body): Json<QuickPersonalSetupRequest>,
-) -> Result<Json<QuickPersonalSetupResponse>, AegisHttpError> {
+) -> Result<axum::response::Response, AegisHttpError> {
     let enclave = {
         let citadel = state.citadel.lock().await;
         citadel.enclave.clone()
@@ -935,7 +988,11 @@ pub async fn quick_personal_setup(
         .map(|k| !k.trim().is_empty())
         .unwrap_or(false);
 
-    if has_key || canonical_provider == "ollama" {
+    let is_local_keyless = matches!(
+        canonical_provider.as_str(),
+        "ollama" | "lm_studio" | "llama_cpp" | "vllm" | "mlx"
+    );
+    if has_key || is_local_keyless {
         let (api_url_s, default_model_s) = provider_endpoint_and_default_model(&canonical_provider);
         let api_url = api_url_s.to_string();
         let default_model = default_model_s.to_string();
@@ -949,7 +1006,7 @@ pub async fn quick_personal_setup(
             .api_key
             .map(|k| k.trim().to_string())
             .filter(|k| !k.is_empty())
-            .unwrap_or_else(|| "ollama".to_string());
+            .unwrap_or_else(|| canonical_provider.clone());
 
         let bare_hal_model = ank_core::router::bare_model_id(&model, &canonical_provider);
 
@@ -1011,13 +1068,23 @@ pub async fn quick_personal_setup(
         router.invalidate_all_sticky().await;
     }
 
-    Ok(Json(QuickPersonalSetupResponse {
-        status: "READY".to_string(),
-        tenant_id: username,
-        role: "owner".to_string(),
-        session_token: Some(session_token),
-        expires_in_secs: Some(expires_in_secs),
-    }))
+    let resp = {
+        use axum::response::IntoResponse;
+        Json(QuickPersonalSetupResponse {
+            status: "READY".to_string(),
+            tenant_id: username,
+            role: "owner".to_string(),
+            session_token: Some(session_token.clone()),
+            expires_in_secs: Some(expires_in_secs),
+        })
+        .into_response()
+    };
+    Ok(attach_session_cookie(
+        resp,
+        &headers,
+        &session_token,
+        expires_in_secs,
+    ))
 }
 
 #[cfg(test)]
@@ -1297,6 +1364,10 @@ mod tests {
             ("nvidia", "integrate.api.nvidia.com"),
             ("fireworks", "api.fireworks.ai"),
             ("together", "api.together.xyz"),
+            ("lm_studio", "localhost:1234"),
+            ("llama_cpp", "localhost:8080"),
+            ("vllm", "localhost:8001"),
+            ("mlx", "localhost:8080"),
         ];
         for (provider, expected_host) in cases {
             let (url, model) = provider_endpoint_and_default_model(provider);

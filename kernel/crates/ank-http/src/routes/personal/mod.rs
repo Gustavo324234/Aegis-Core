@@ -30,6 +30,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/summary", get(summary_facts::get_personal_summary))
         .route("/daily-hub", get(daily_hub::get_daily_hub))
+        .route("/facts", get(summary_facts::list_facts))
         .route(
             "/facts/:id",
             delete(summary_facts::delete_fact).put(summary_facts::update_fact),

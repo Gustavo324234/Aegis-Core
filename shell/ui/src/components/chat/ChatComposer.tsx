@@ -19,7 +19,7 @@ import {
     Square,
 } from 'lucide-react';
 import { useTranslation } from '../../i18n';
-import type { ChatImageAttachment, PendingRetryPrompt } from '../../store/types';
+import type { ChatImageAttachment, PendingRetryPrompt, TaskTypeValue } from '../../store/types';
 import type { PassiveVoiceEventDetail } from '../../store/slices/sirenSlice';
 import { BrowserLivePill } from '../browser/BrowserLivePill';
 import { CatalogModel, MAX_CHAT_IMAGES, cn } from './chatUtils';
@@ -56,6 +56,8 @@ interface ChatComposerProps {
     imageInputRef: React.RefObject<HTMLInputElement>;
     fileInputRef: React.RefObject<HTMLInputElement>;
     onSelectModel: (modelId: string | null) => void;
+    taskType?: TaskTypeValue;
+    onSelectTaskType?: (mode: TaskTypeValue) => void;
     onSetInputMode: (mode: 'text' | 'wakeword') => void;
     onRetryPendingMessage: (modelOverride?: string | null) => void;
     onDismissPendingRetry: () => void;
@@ -94,6 +96,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     imageInputRef,
     fileInputRef,
     onSelectModel,
+    taskType = 'chat',
+    onSelectTaskType,
     onSetInputMode,
     onRetryPendingMessage,
     onDismissPendingRetry,
@@ -120,6 +124,24 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
         document.addEventListener('mousedown', handleClickOutside);
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, [showModelPicker]);
+
+    useEffect(() => {
+        const handleGlobalShortcut = (e: KeyboardEvent) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+                e.preventDefault();
+                textareaRef.current?.focus();
+            }
+        };
+        window.addEventListener('keydown', handleGlobalShortcut);
+        return () => window.removeEventListener('keydown', handleGlobalShortcut);
+    }, [textareaRef]);
+
+    const agentModes: Array<{ id: TaskTypeValue; labelEn: string; labelEs: string }> = [
+        { id: 'chat', labelEn: '⚡ Fast', labelEs: '⚡ Rápido' },
+        { id: 'analysis', labelEn: '🔎 Research', labelEs: '🔎 Investigación' },
+        { id: 'coding', labelEn: '💻 Code', labelEs: '💻 Código' },
+        { id: 'planning', labelEn: '🧭 Plan', labelEs: '🧭 Plan' },
+    ];
 
     const handlePickModel = (modelId: string | null) => {
         setShowModelPicker(false);
@@ -263,6 +285,31 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                                         </button>
                                     </div>
                                 ))}
+                            </div>
+                        )}
+                        {onSelectTaskType && (
+                            <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
+                                {agentModes.map((mode) => {
+                                    const active = taskType === mode.id;
+                                    return (
+                                        <button
+                                            key={mode.id}
+                                            type="button"
+                                            onClick={() => onSelectTaskType(mode.id)}
+                                            className={cn(
+                                                'px-2.5 py-1 rounded-full text-[10px] font-mono border transition-colors',
+                                                active
+                                                    ? 'bg-aegis-cyan/15 text-aegis-cyan border-aegis-cyan/40'
+                                                    : 'bg-white/[0.03] text-white/45 border-white/10 hover:text-white/80 hover:border-white/25',
+                                            )}
+                                        >
+                                            {lang === 'en' ? mode.labelEn : mode.labelEs}
+                                        </button>
+                                    );
+                                })}
+                                <span className="ml-auto hidden sm:inline text-[9px] font-mono text-white/25">
+                                    {lang === 'en' ? 'Enter send · Shift+Enter newline · Ctrl+K' : 'Enter enviar · Shift+Enter línea · Ctrl+K'}
+                                </span>
                             </div>
                         )}
                         <div className={cn(

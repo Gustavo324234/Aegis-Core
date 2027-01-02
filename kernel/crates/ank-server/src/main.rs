@@ -105,9 +105,8 @@ pub(crate) async fn run_server_with_shutdown(
         );
     }
 
-    // 2. Leer AEGIS_ROOT_KEY
-    let root_key = std::env::var("AEGIS_ROOT_KEY")
-        .context("FATAL: AEGIS_ROOT_KEY environment variable is missing.")?;
+    // 2. Leer o auto-generar AEGIS_ROOT_KEY (zero-config para Docker / local)
+    let root_key = resolve_or_init_root_key(&data_dir)?;
 
     // 3. Data Dir
     info!("ANK data directory: {}", data_dir.display());
@@ -1073,6 +1072,65 @@ pub(crate) async fn run_server_with_shutdown(
     Ok(())
 }
 
+fn resolve_or_init_root_key(data_dir: &std::path::Path) -> Result<String> {
+    resolve_or_init_root_key_from(std::env::var("AEGIS_ROOT_KEY").ok(), data_dir)
+}
+
+fn resolve_or_init_root_key_from(
+    env_val: Option<String>,
+    data_dir: &std::path::Path,
+) -> Result<String> {
+    if let Some(val) = env_val
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(val);
+    }
+
+    let root_key_path = data_dir.join("keys").join("master_root.key");
+    if root_key_path.exists() {
+        let existing = std::fs::read_to_string(&root_key_path).with_context(|| {
+            format!(
+                "Failed to read persisted master root key at {}",
+                root_key_path.display()
+            )
+        })?;
+        let trimmed = existing.trim();
+        if !trimmed.is_empty() {
+            warn!(
+                "AEGIS_ROOT_KEY not set in environment; loaded persisted master root key from {}. Set AEGIS_ROOT_KEY externally for production backups.",
+                root_key_path.display()
+            );
+            return Ok(trimmed.to_string());
+        }
+    }
+
+    let keys_dir = data_dir.join("keys");
+    std::fs::create_dir_all(&keys_dir)
+        .with_context(|| format!("Failed to create keys directory at {}", keys_dir.display()))?;
+
+    use rand::RngCore;
+    let mut secret_bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut secret_bytes);
+    let generated = hex::encode(secret_bytes);
+
+    ank_core::enclave::write_secret_file(&root_key_path, generated.as_bytes()).with_context(
+        || {
+            format!(
+                "Failed to persist auto-generated master root key at {}",
+                root_key_path.display()
+            )
+        },
+    )?;
+
+    warn!(
+        "AEGIS_ROOT_KEY not set; auto-generated and persisted master root key at {}. Back up this file or set AEGIS_ROOT_KEY in production.",
+        root_key_path.display()
+    );
+
+    Ok(generated)
+}
+
 fn main() -> Result<()> {
     load_env_file();
 
@@ -1118,4 +1176,33 @@ fn main() -> Result<()> {
         .build()?;
 
     rt.block_on(async { run_server().await })
+}
+
+#[cfg(test)]
+mod root_key_tests {
+    use super::resolve_or_init_root_key_from;
+
+    #[test]
+    fn prefers_explicit_env_value_without_touching_disk() {
+        let dir = std::env::temp_dir().join(format!("aegis-root-key-env-{}", uuid::Uuid::new_v4()));
+        let key = resolve_or_init_root_key_from(Some("  explicit-test-key  ".to_string()), &dir)
+            .expect("env key should succeed");
+        assert_eq!(key, "explicit-test-key");
+        assert!(!dir.join("keys").join("master_root.key").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn generates_and_persists_key_when_env_missing() {
+        let dir = std::env::temp_dir().join(format!("aegis-root-key-gen-{}", uuid::Uuid::new_v4()));
+        let first = resolve_or_init_root_key_from(None, &dir).expect("generate key");
+        assert_eq!(first.len(), 64);
+        assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(dir.join("keys").join("master_root.key").exists());
+
+        let second =
+            resolve_or_init_root_key_from(Some("   ".to_string()), &dir).expect("reload key");
+        assert_eq!(second, first);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

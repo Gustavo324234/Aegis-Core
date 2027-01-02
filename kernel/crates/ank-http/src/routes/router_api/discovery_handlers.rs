@@ -10,7 +10,10 @@ use utoipa::ToSchema;
 /// need one but we don't enforce it — if the endpoint needs a key the caller
 /// can still supply it.
 pub(crate) fn is_keyless_provider(provider: &str) -> bool {
-    matches!(provider.to_lowercase().as_str(), "ollama" | "custom")
+    matches!(
+        ank_core::router::normalize_provider_id(provider).as_str(),
+        "ollama" | "lm_studio" | "llama_cpp" | "vllm" | "mlx" | "custom"
+    )
 }
 
 #[derive(Deserialize, ToSchema)]

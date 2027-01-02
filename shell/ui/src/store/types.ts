@@ -110,6 +110,7 @@ export interface Message {
     timestamp: number;
     images?: ChatImageAttachment[];
     missionProgress?: MissionProgressState;
+    routingInfo?: RoutingInfo;
 }
 
 export interface SystemMetrics {
