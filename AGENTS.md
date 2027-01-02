@@ -21,10 +21,6 @@
 - **Tenant isolation:** Every database, workspace, and memory operation must stay strictly scoped to the tenant via SQLCipher (`TenantDB`) and `tenant_id`. Never cross-read or leak data between tenants.
 - **Secrets & local state:** Never read into commits, modify recklessly, or commit `server_data/`, `.env`, `.env.autodev`, tokens, or private keys.
 - **Protected branches:** Never push directly to `main` or `master`. Work on feature branches or the autonomous verification branch (`aegis/autodev`) and review changes via pull requests.
-- **Commit attribution:** Append the following trailer **only** when Aegis itself autonomously authors and commits changes (do not add it to human or external tool commits):
-  ```text
-  Co-Authored-By: Aegis OS <aegisos@orioncrea.com>
-  ```
 
 ## 4. Shell & Verification Commands
 
