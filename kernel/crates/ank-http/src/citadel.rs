@@ -145,17 +145,13 @@ impl CitadelSessionStore {
 /// Extracts the HttpOnly session cookie (`aegis_session=cst_*`) if present.
 pub fn extract_session_cookie(headers: &HeaderMap) -> Option<String> {
     let cookie_hdr = headers.get("cookie").and_then(|v| v.to_str().ok())?;
-    for part in cookie_hdr.split(';') {
-        if let Some((name, val)) = part.trim().split_once('=') {
-            if name.trim() == SESSION_COOKIE_NAME {
-                let tok = val.trim();
-                if tok.starts_with(CITADEL_TOKEN_PREFIX) {
-                    return Some(tok.to_string());
-                }
-            }
-        }
-    }
-    None
+    cookie_hdr
+        .split(';')
+        .filter_map(|part| part.trim().split_once('='))
+        .find(|(name, _)| name.trim() == SESSION_COOKIE_NAME)
+        .map(|(_, val)| val.trim())
+        .filter(|tok| tok.starts_with(CITADEL_TOKEN_PREFIX))
+        .map(str::to_string)
 }
 
 fn is_https_request(headers: &HeaderMap) -> bool {
